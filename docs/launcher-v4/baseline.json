@@ -1,0 +1,40 @@
+{
+  "cli_schema_blob": "babe3be65dcccaba159e03da283bde0585278b85",
+  "delivery_branch": "feature/devtool-unified-launcher-v4-a",
+  "delivery_kind": "existing native launcher v3.2.1; docs-only additive branch",
+  "existing_roadmap_sha256": "c1baeebc6732cf6af1fa0cbb0bd0bee9b8188f5df7963a885f8e2e806e710d1b",
+  "governance": {
+    "contract_sha256": "8a20e810d80611fa699b6952b4ef7cc3a16d27a9deaf928b6a066dd99fb21304",
+    "generation": 25,
+    "revision": "1.87",
+    "snapshot_sha256": "102b9b9cb3bc6dd7f3b047a4058d3faeb94b6ef7d80a2035939cb9724ddf0c5c"
+  },
+  "hf07": {
+    "archive_sha256": "ec3d7f717c227033b5dd0af458cf6e4a60c14a41422abbb97e3b345495f95c98",
+    "device": "PENDING",
+    "hosted": "PENDING",
+    "owner_apply": "UNVERIFIED",
+    "private_source_receipt_commit": "3b9eb98c2fd80bd7e47324441f55370d703178b1",
+    "reconstructed_tree": "ca3bae922fc5070c126bacc30193d2eddc9d0170"
+  },
+  "launcher_blob": "3c574b22da058ff19d19f9784b45a669d96b6a5b",
+  "launcher_version": "3.2.1",
+  "merged_source": "f5b02e22691c39dd9500de5b766659156336b6c6",
+  "merged_tree": "4f034b4c04c2a674a5968d06f562463600a7a3d8",
+  "permissions": {
+    "device_release": "NOT_AUTHORIZED",
+    "local_private_native": "AUTHORIZED",
+    "merge": "NOT_AUTHORIZED",
+    "remote_push_pr": "OWNER_EXPLICIT_APPROVAL_REQUIRED"
+  },
+  "pr56": {
+    "head": "363bfe6b8592095337ccd4cc6ec95141c10f33e0",
+    "head_commit_object_local": false,
+    "session": "e6bd1f2112044da89484b9dbaca6fe94",
+    "state": "OPEN_DRAFT",
+    "tree": "5dce1becaf22723be6df25662c80986fb753b809"
+  },
+  "repository": "Mikeyphw/devtool",
+  "schema": "devtool.launcher-v4.baseline.v1",
+  "tracked_paths": 2215
+}

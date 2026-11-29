@@ -1,0 +1,3524 @@
+{
+  "incidents": {
+    "DT-20261116-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261116-01 \u2014 Detached trusted runtime was rejected by launcher"
+      ],
+      "milestone": "M09",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          37
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          41
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          135
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          719
+        ]
+      ]
+    },
+    "DT-20261117-02": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261117-02 \u2014 Successful SystemExit(0) incorrectly marked launcher as failed"
+      ],
+      "milestone": "M19",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          42
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          141
+        ]
+      ]
+    },
+    "DT-20261117-03": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261117-03 \u2014 Manifest-disabled phases triggered unwanted native Gradle validation"
+      ],
+      "milestone": "M14",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          43
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          147
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          677
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          721
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          752
+        ]
+      ]
+    },
+    "DT-20261117-04": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261117-04 \u2014 Hosted launcher workflow action revisions drifted"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          44
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          153
+        ]
+      ]
+    },
+    "DT-20261120-05": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261120-05 \u2014 Native committed-session recovery mismatched validator step name"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          45
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          159
+        ]
+      ]
+    },
+    "DT-20261121-06": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-22 \u2014 Source-verified reconciliation of historical DT-20261121-06",
+        "DT-20261121-06 \u2014 CI registration timeout anchored before verified PR creation"
+      ],
+      "milestone": "M13",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          46
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          83
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          165
+        ]
+      ]
+    },
+    "DT-20261121-07": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261121-07 \u2014 M7 canonical generated surfaces omitted on initial commit"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          47
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          171
+        ]
+      ]
+    },
+    "DT-20261121-08": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-22 \u2014 DT-20261121-08 milestone bug-ledger process status",
+        "DT-20261121-08 \u2014 Bug-ledger reconciliation not incorporated into native milestone workflow"
+      ],
+      "milestone": "M07",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          37
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          48
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          106
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          178
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          721
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          751
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          927
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          92
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          477
+        ]
+      ]
+    },
+    "DT-20261122-09": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261122-09 \u2014 Launcher-v3 hosted CI test assumes obsolete native adoption call signature"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          49
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          68
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          364
+        ]
+      ]
+    },
+    "DT-20261122-10": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261122-10 \u2014 GA-02 federation fetch lacks source and owner re-attestation"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          50
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          93
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          863
+        ]
+      ]
+    },
+    "DT-20261122-11": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261122-11 \u2014 GA-02 native regression fixture bypasses required local-HEAD precondition"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          51
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          111
+        ]
+      ]
+    },
+    "DT-20261122-12": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261122-12 \u2014 Failed required validation is mislabeled as pending postcommit adoption",
+        "2026-11-22 \u2014 DT-20261122-12/13/14/15 M6 re-audit and source checkpoint v0.3.1"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          52
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          197
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          268
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          295
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          721
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          752
+        ]
+      ]
+    },
+    "DT-20261122-13": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261122-13 \u2014 Mutable GitHub workflow-run fields falsely treated as registration identity drift",
+        "2026-11-22 \u2014 DT-20261122-13 controlled reproduction and surrounding baseline"
+      ],
+      "milestone": "M13",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          53
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          208
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          228
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          269
+        ]
+      ]
+    },
+    "DT-20261122-14": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261122-14 \u2014 Native operation history, delivery sessions and dispatch journals can split across state roots",
+        "2026-11-22 \u2014 DT-20261122-14: observed dual `run-v3` legacy authorities block M6 native check",
+        "2026-11-22 \u2014 DT-20261122-14 read-only live recovery audit operator v0.3.3",
+        "2026-11-22 \u2014 DT-20261122-14 live recovery audit of split run-v3 authorities (v0.3.3 evidence)"
+      ],
+      "milestone": "M04",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          54
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          235
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          270
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          308
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          321
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          333
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1312
+        ]
+      ]
+    },
+    "DT-20261122-15": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261122-15 \u2014 M5 foreground child disables TTY and Rich native output"
+      ],
+      "milestone": "M18",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          55
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          246
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          271
+        ]
+      ]
+    },
+    "DT-20261122-16": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-22 \u2014 DT-20261122-16 \u2014 M6 native runtime/target overlap (operator v0.3.4)",
+        "DT-20261122-16 final package identity correction (append-only)",
+        "2026-11-26 UTC \u2014 DT-20261122-16 recurrence on W4; operator-only classification",
+        "DT-20261122-16 \u2014 M6 native runtime/target overlap",
+        "OP-20261126-16 \u2014 W4 RICH-U-C01 native runtime/target overlap (recurrence of DT-20261122-16)"
+      ],
+      "milestone": "M09",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          56
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          346
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          355
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          719
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1099
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          16
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          27
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          32
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          833
+        ]
+      ]
+    },
+    "DT-20261122-17": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261122-17 \u2014 Native M5 nested Python loses separate trusted M2 runtime",
+        "DT-20261122-17 \u2014 v0.5.2 final source requalification (append-only, 2026-11-23 UTC)",
+        "DT-20261122-17 \u2014 FINAL PACKAGE DIGEST RESEAL (2026-11-23 UTC)",
+        "DT-20261122-17 \u2014 M5 nested controller/runtime selection"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          57
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          389
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          401
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          412
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          85
+        ]
+      ]
+    },
+    "DT-20261122-18": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261122-18 \u2014 Post-commit CI observer imported stale pre-hotfix runtime",
+        "DT-20261122-18 \u2014 Native required-CI qualification receipt (2026-11-23 UTC)",
+        "DT-20261122-18 \u2014 Exact-source CI24 acceptance receipt (2026-11-23 UTC)",
+        "DT-20261122-18 \u2014 Post-commit CI observer imported stale pre-hotfix runtime"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          419
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          431
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          439
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          17
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          34
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          39
+        ]
+      ]
+    },
+    "DT-20261123-19": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261123-19 \u2014 QG01 GitHub App workflow-push permission and unresolved push diagnostics",
+        "DT-20261123-19 \u00b7 v0.6.1 source-implementation checkpoint (2026-11-23 UTC)",
+        "2026-11-24 UTC \u2014 DT-20261123-19 recurrence on HookLab UX-R00; mainline integration still outstanding"
+      ],
+      "milestone": "M13",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          448
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          458
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          657
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          659
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          721
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          733
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          750
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          763
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          884
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          179
+        ]
+      ]
+    },
+    "DT-20261123-20": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261123-20 \u2014 Native Git push guard refuses valid Workflows token after attempt-2 journal"
+      ],
+      "milestone": "M13",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          470
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          659
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          734
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          750
+        ]
+      ]
+    },
+    "DT-20261123-21": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261123-21 \u2014 Recovered QG01 CI24 gate misclassifies terminal push journal",
+        "DT-20261123-21 \u2014 Recovered QG01 CI24 gate misclassifies terminal push journal"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          482
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          735
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          750
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          18
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          41
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          46
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          437
+        ]
+      ]
+    },
+    "DT-20261123-22": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261123-22 \u2014 QG01 CI24 R39/R37 hosted Action runtime declaration drift"
+      ],
+      "milestone": "M09",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          493
+        ]
+      ]
+    },
+    "DT-20261123-23": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261123-23 \u2014 CI24-F01 committed-session workflow push uses stale native controller",
+        "DT-20261123-23 \u2014 CI24-F01 workflow push uses stale native controller"
+      ],
+      "milestone": "M09",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          506
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          735
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          750
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          19
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          48
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          53
+        ]
+      ]
+    },
+    "DT-20261123-24": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261123-24 \u2014 G3R hosted Android G1 rejects production Linux runner and suppresses child diagnostics"
+      ],
+      "milestone": "M13",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          519
+        ]
+      ]
+    },
+    "DT-20261123-25": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261123-25 \u2014 Deterministic installer rollback-backup name collision blocks v0.6.6 upgrade",
+        "DT-20261123-25 \u2014 Installer backup-name collision"
+      ],
+      "milestone": "M20",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          530
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          20
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          55
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          60
+        ]
+      ]
+    },
+    "DT-20261123-26": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261123-26 \u2014 QG01-G1-F01 native v3 sorted touched-paths mismatch",
+        "DT-20261123-26 \u2014 Native v3 sorted touched-paths mismatch"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          540
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          21
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          62
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          67
+        ]
+      ]
+    },
+    "DT-20261123-27": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261123-27 \u2014 Hosted G1 successful child output is not valid JSON; failed-path artifact missing"
+      ],
+      "milestone": "M13",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          549
+        ]
+      ]
+    },
+    "DT-20261124-28": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261124-28 \u2014 M6 native required-CI view cannot surface M4/M7 credential health in normal session"
+      ],
+      "milestone": "M08",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          58
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          566
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          599
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          612
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          627
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          720
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          736
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          750
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1053
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          687
+        ]
+      ]
+    },
+    "DT-20261124-29": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261124-29 \u2014 M6 required-CI Events pane does not forward available durable session events"
+      ],
+      "milestone": "M07",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          59
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          576
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          720
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1053
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          687
+        ]
+      ]
+    },
+    "DT-20261124-30": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261124-30 \u2014 GA-02 native/source validation excludes live-registry and federation source-guard tests",
+        "2026-11-24 UTC \u2014 DT-20261124-30 source candidate v0.6.22 (not yet native-fixed)"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          60
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          592
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          612
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          618
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          620
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          694
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          863
+        ]
+      ]
+    },
+    "DT-20261124-31": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261124-31 \u2014 GA acceptance aborts before live App and CI24 when GA-01 is an independent recovery clone or unavailable",
+        "DT-20261124-31 \u2014 GA-01 independent recovery clone missing from worktree discovery"
+      ],
+      "milestone": "M10",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          605
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          22
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          69
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          74
+        ]
+      ]
+    },
+    "DT-20261124-32": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261124-32 \u2014 Interrupted GA-02 validator delivery cannot resume after successful commit",
+        "DT-20261124-32 \u2014 GA-02 post-commit interrupted resume re-applies old preimage guard"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          61
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          632
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          673
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          696
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1312
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          23
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          76
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          81
+        ]
+      ]
+    },
+    "DT-20261124-33": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261124-33 \u2014 Free-text pytest summary parser miscounts passing UI-05 contract as five failed tests",
+        "2026-11-24 UTC \u2014 DT-20261124-33 follow-up provenance"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          645
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          667
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          720
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          750
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          179
+        ]
+      ]
+    },
+    "DT-20261124-34": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261124-34 \u2014 Required static-only schema-3 apply rejected by manifest-derived phase skips",
+        "DT-20261124-34 \u2014 consumer workaround now native-verified (2026-11-24 UTC)"
+      ],
+      "milestone": "M14",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          673
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          675
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          685
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          719
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          720
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          799
+        ]
+      ]
+    },
+    "DT-20261124-35": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261124-35 \u2014 M4 integration fixtures incompatible with least-privilege push preflight",
+        "2026-11-24 \u2014 DT-20261124-35 source-bound follow-up DT-RH01-F01",
+        "2026-11-24 \u2014 DT-20261124-35 merged-source qualification"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          761
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          774
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          791
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          223
+        ]
+      ]
+    },
+    "DT-20261124-36": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261124-36 \u2014 Schema-3 deletion postimage contract contradiction"
+      ],
+      "milestone": "M14",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          782
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          924
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          250
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          474
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          700
+        ]
+      ]
+    },
+    "DT-20261124-37": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261124-37 \u2014 Successful static validation recorded as not-run, session adoption refused"
+      ],
+      "milestone": "M07",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          797
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          863
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          870
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          879
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          924
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          323
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          416
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          425
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          474
+        ]
+      ]
+    },
+    "DT-20261124-38": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261124-38 \u2014 M8 managed-write confirmation self-blocks on its own pending intent",
+        "DT-20261124-38 \u2014 isolated native commit and session adoption (2026-11-25T00:17:10.709162+00:00)"
+      ],
+      "milestone": "M04",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          807
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          817
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          826
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          842
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          853
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          863
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          346
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          353
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          376
+        ]
+      ]
+    },
+    "DT-20261125-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261125-01 \u2014 Native push recovery cannot reconcile an initially absent delivery branch",
+        "2026-11-25 \u2014 DT-20261125-01 / OP-20261125-04: existing UX-R01 session recovery source repair",
+        "2026-11-25 \u2014 HookLab R01-F01 private runtime portability follow-up (DT-20261125-01 / DT-20261125-39)",
+        "2026-11-25 \u2014 DT-20261125-01 / OP-20261125-04: existing UX-R01 session recovery source repair"
+      ],
+      "milestone": "M10",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          882
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          890
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          909
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          922
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          930
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          437
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          440
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          459
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          472
+        ]
+      ]
+    },
+    "DT-20261125-02": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261125-02 \u2014 Exact artifact path silently resolves to a different numbered stage sibling"
+      ],
+      "milestone": "M14",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          962
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1035
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1045
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          555
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          655
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          672
+        ]
+      ]
+    },
+    "DT-20261125-03": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261125-03 \u2014 Native uncertain PR creation has no negative reconciliation successor"
+      ],
+      "milestone": "M13",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          967
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          977
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          567
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          573
+        ]
+      ]
+    },
+    "DT-20261125-04": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261125-04 \u2014 Generated complete guide parity omitted from early gates"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          989
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          998
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          616
+        ]
+      ]
+    },
+    "DT-20261125-39": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-25 \u2014 DT-20261125-39 environment isolation and GA-02-Q02 continuation-v2 reconciliation",
+        "2026-11-25 \u2014 GA-02-Q02 personal-use live campaign PASS; DT-20261125-39 runtime recovery",
+        "2026-11-25 \u2014 HookLab R01-F01 private runtime portability follow-up (DT-20261125-01 / DT-20261125-39)",
+        "2026-11-25 \u2014 DT-20261125-39 environment isolation and GA-02-Q02 continuation-v2 reconciliation",
+        "2026-11-25 \u2014 GA-02-Q02 personal-use live campaign PASS; DT-20261125-39 runtime recovery"
+      ],
+      "milestone": "M11",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          893
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          900
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          913
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          923
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          930
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          443
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          450
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          463
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          473
+        ]
+      ]
+    },
+    "DT-20261125-CI-GATEWAY-READ": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1036
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1045
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          656
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          672
+        ]
+      ]
+    },
+    "DT-20261125-P09-OWNER-PROJECTION": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-25 \u2014 DT-20261125-P09-OWNER-PROJECTION: ACTIONS-09 rejects a valid single-owner environment"
+      ],
+      "milestone": "M07",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1001
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1011
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1019
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1026
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          628
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          636
+        ]
+      ]
+    },
+    "DT-20261126-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1052
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          686
+        ]
+      ]
+    },
+    "DT-20261126-02": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1065
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1091
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          707
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          740
+        ]
+      ]
+    },
+    "DT-20261126-03": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-26 UTC \u2014 DT-20261126-03 / OP-20261126-05 \u2014 W3 native validator bootstrap and retained-failure recovery",
+        "2026-11-26 UTC \u2014 DT-20261126-03 / OP-20261126-05 \u2014 W3 native validator bootstrap and retained-failure recovery"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1078
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1091
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          720
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          740
+        ]
+      ]
+    },
+    "DT-20261126-04": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-26 UTC \u2014 DT-20261126-04 \u2014 W4 shared Rich host, keyboard and truthful lifecycle",
+        "2026-11-26 UTC \u2014 DT-20261126-04 W4 reopened by independent promise audit",
+        "2026-11-26 UTC \u2014 DT-20261126-04 exact-base recovery and display boundary regression",
+        "2026-11-27 UTC \u2014 DT-20261126-04 W4 physical acceptance failure / RICH-U-C01-F04",
+        "2026-11-27 UTC \u2014 DT-20261126-04 F04 independent promise audit and second source repair",
+        "2026-11-27T02:16:09.452063+00:00 \u2014 DT-20261126-04 F04 source recovery and Python 3.13 POSIX compatibility repair",
+        "2026-11-27T03:06:33.344418+00:00 \u2014 DT-20261126-04 F04 R7 actual native and complete source qualification",
+        "2026-11-27T03:26:44.489727+00:00 \u2014 DT-20261126-04 F04 final source receipt"
+      ],
+      "milestone": "M18",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1095
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1104
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1108
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1124
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1130
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1140
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1146
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1150
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1326
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          900
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          921
+        ]
+      ]
+    },
+    "DT-20261127-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T04:24:23.350206+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 F04-HF01 native Termux fixture portability and exact rollback recovery",
+        "2026-11-27T12:55:32.631075+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 reconstructed HF01 source/native and qualification follow-up",
+        "2026-11-27T13:12:12.988475+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 corrected full-source and packaged-route qualification closure",
+        "2026-11-27T04:24:23.350206+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 F04-HF01 native Termux fixture portability and exact rollback recovery",
+        "2026-11-27T12:55:32.631075+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 reconstructed HF01 source/native and qualification follow-up",
+        "2026-11-27T13:12:12.988475+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 corrected full-source and packaged-route qualification closure"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1154
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1162
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1177
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          961
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1004
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1019
+        ]
+      ]
+    },
+    "DT-20261127-02": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T13:05:12.271941+00:00 \u2014 DT-20261127-02 \u2014 isolated native overlay validation omits pinned Git submodule checkouts"
+      ],
+      "milestone": "M11",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1170
+        ]
+      ]
+    },
+    "DT-20261127-03": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T15:08:30.351376+00:00 \u2014 DT-20261127-03 / OP-20261127-15 \u2014 HF02 native test shebang portability escape",
+        "2026-11-27T15:23:26.477198+00:00 \u2014 DT-20261127-03 / OP-20261127-15 \u2014 HF03 exact qualification closure",
+        "2026-11-27T15:08:30.351376+00:00 \u2014 DT-20261127-03 / OP-20261127-15 \u2014 HF02 native test shebang portability escape",
+        "2026-11-27T15:23:26.477198+00:00 \u2014 DT-20261127-03 / OP-20261127-15 \u2014 HF03 exact qualification closure"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1204
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1212
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1064
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1079
+        ]
+      ]
+    },
+    "DT-20261127-04": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T16:01:52.662741+00:00 \u2014 DT-20261127-04 \u2014 GA hosted source acceptance dependency parity escape",
+        "2026-11-27T17:12:47.070233+00:00 \u2014 DT-20261127-04 \u2014 Local qualification closure",
+        "2026-11-27T19:15:49.064318+00:00 \u2014 DT-20261127-04 \u2014 HF04 hosted reconciliation"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1220
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1228
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1233
+        ]
+      ]
+    },
+    "DT-20261127-05": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T19:15:49.064318+00:00 \u2014 DT-20261127-05 \u2014 Requested M6 interactive workflow-run drill-down"
+      ],
+      "milestone": "M13",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1237
+        ]
+      ]
+    },
+    "DT-20261128-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-28T04:11:44.727530+00:00 \u2014 DT-20261128-01 \u2014 Local Node report identity and filesystem timestamp race"
+      ],
+      "milestone": "M11",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1245
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1186
+        ]
+      ]
+    },
+    "DT-20261128-02": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261128-02 \u2014 Recovery credential classification conflates source candidates with actual dependencies"
+      ],
+      "milestone": "M08",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1256
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1297
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1299
+        ]
+      ]
+    },
+    "DT-20261128-03": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261128-03 \u2014 Recovery credential policy cannot be amended after recreation"
+      ],
+      "milestone": "M08",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1268
+        ]
+      ]
+    },
+    "DT-20261128-04": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261128-04 \u2014 Manually restored secrets leave stale missing-secret journal blockers"
+      ],
+      "milestone": "M08",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1280
+        ]
+      ]
+    },
+    "DT-20261128-05": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261128-05 \u2014 Completed recreation lacks a viable non-destructive operational recovery continuation"
+      ],
+      "milestone": "M08",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1292
+        ]
+      ]
+    },
+    "DT-20261129-01": {
+      "classification": "OBSERVED_FAILURE_OPEN_FOR_NATIVE_REPAIR",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261129-01 \u2014 Interrupted native apply leaves orphan RUN before transaction registration"
+      ],
+      "milestone": "M03",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1304
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1322
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1257
+        ]
+      ]
+    },
+    "DT-20261129-HF07-A": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261129-HF07-A \u2014 Textual action authority, identity and exact log binding"
+      ],
+      "milestone": "M18",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1329
+        ]
+      ]
+    },
+    "DT-20261129-HF07-B": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261129-HF07-B \u2014 Mobile navigation, focus, activation and geometry"
+      ],
+      "milestone": "M18",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1340
+        ]
+      ]
+    },
+    "DT-20261129-HF07-C": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261129-HF07-C \u2014 GitHub exact attempt hierarchy and canonical CLI"
+      ],
+      "milestone": "M13",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1351
+        ]
+      ]
+    },
+    "DT-20261129-HF07-D": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261129-HF07-D \u2014 Compact paths, glyphs and bounded log reader"
+      ],
+      "milestone": "M19",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1362
+        ]
+      ]
+    },
+    "DT-20261129-HF07-E": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "DT-20261129-HF07-E \u2014 Canonical status and qualification reconciliation"
+      ],
+      "milestone": "M07",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1373
+        ]
+      ]
+    },
+    "OP-20261124-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-01 \u2014 Showcase operator Rich colors disabled on genuine TTY"
+      ],
+      "milestone": "M18",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          103
+        ]
+      ]
+    },
+    "OP-20261124-02": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-02 \u2014 Consolidated hotfix source-recipe mismatch and Markdown compile failure",
+        "OP-20261124-02 \u2014 exact-snapshot follow-up (2026-11-24)"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          117
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          127
+        ]
+      ]
+    },
+    "OP-20261124-03": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-03 \u2014 Required Showcase baseline migration and finalizer ownership"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          133
+        ]
+      ]
+    },
+    "OP-20261124-04": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-04 \u2014 Missing executable shebang breaks direct downloaded ZIPAPP invocation",
+        "2026-11-25 \u2014 HookLab UX-R03 pre-delivery recurrence of OP-20261124-04 and OP-20261124-19"
+      ],
+      "milestone": "M20",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          150
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          199
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          578
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          582
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          621
+        ]
+      ]
+    },
+    "OP-20261124-05": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-05 \u2014 JSON failure pathway loses machine document and original diagnostic"
+      ],
+      "milestone": "M19",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          159
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          200
+        ]
+      ]
+    },
+    "OP-20261124-06": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-06 \u2014 Roadmap/bugs bypass the mobile-first shared Rich UI"
+      ],
+      "milestone": "M18",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          168
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          201
+        ]
+      ]
+    },
+    "OP-20261124-07": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-07 \u2014 Bundled bug matrix and acceptance provenance are stale"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1054
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          176
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          202
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          688
+        ]
+      ]
+    },
+    "OP-20261124-08": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-08 \u2014 Legacy GitHub API adapter bypasses jq-first JSON contract"
+      ],
+      "milestone": "M13",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          184
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          203
+        ]
+      ]
+    },
+    "OP-20261124-09": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-09 \u2014 Production route-to-renderer and phase receipt integration gaps",
+        "OP-20261124-09 \u2014 Termux live follow-up, 2026-11-24 UTC",
+        "OP-20261124-09 \u2014 DT-RH01-F01 source checkpoint",
+        "OP-20261124-09 \u2014 merged DT-RH01-F01 and next qualification boundary",
+        "OP-20261124-09 \u2014 HookLab v1.21 failure-clipboard qualification follow-up",
+        "OP-20261124-09 \u2014 HookLab UX-R00 v2.2.1 qualification follow-up"
+      ],
+      "milestone": "M11",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          209
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          219
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          226
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          256
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          262
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          267
+        ]
+      ]
+    },
+    "OP-20261124-10": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-10 \u2014 ObtainX scoped repair interruption exit preservation"
+      ],
+      "milestone": "M05",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          232
+        ]
+      ]
+    },
+    "OP-20261124-11": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-11 \u2014 ObtainX repair postcommit validation-step cardinality mismatch"
+      ],
+      "milestone": "M07",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          240
+        ]
+      ]
+    },
+    "OP-20261124-12": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-12 \u2014 HookLab R05 pre-apply manifest refusal and preflight recovery gap"
+      ],
+      "milestone": "M05",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          784
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          248
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          645
+        ]
+      ]
+    },
+    "OP-20261124-13": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-13 \u2014 GA qualification recovery and failure diagnostics"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          272
+        ]
+      ]
+    },
+    "OP-20261124-14": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-14 \u2014 GA-Q01 incorrect reconstructed main-tree pin"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          281
+        ]
+      ]
+    },
+    "OP-20261124-15": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-15 \u2014 GA-Q01 pre-reconciliation PR base metadata mistaken for live ref drift"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          289
+        ]
+      ]
+    },
+    "OP-20261124-16": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-16 \u2014 HookLab UX-R00-F02 installer interruption and source-runtime propagation"
+      ],
+      "milestone": "M20",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          298
+        ]
+      ]
+    },
+    "OP-20261124-17": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-17 \u2014 ObtainX R08-F03 failure transcript and interruption qualification",
+        "OP-20261124-17 \u2014 v2.5.0 continuation (local qualification evidence)"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          306
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          329
+        ]
+      ]
+    },
+    "OP-20261124-18": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-18 \u2014 HookLab F03 static-history recovery and current manual-log operator qualification"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          321
+        ]
+      ]
+    },
+    "OP-20261124-19": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261124-19 \u2014 HookLab v2.2.6 roadmap pin cross-assignment and internal Git trace noise",
+        "2026-11-25 \u2014 HookLab UX-R03 pre-delivery recurrence of OP-20261124-04 and OP-20261124-19"
+      ],
+      "milestone": "M16",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          336
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          578
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          581
+        ]
+      ]
+    },
+    "OP-20261125-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-01 \u2014 Devtool cumulative manual-log migration and output-drain race"
+      ],
+      "milestone": "M19",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          820
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          826
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          344
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          353
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          369
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          399
+        ]
+      ]
+    },
+    "OP-20261125-02": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-02 \u2014 GA-01-P16 progressed native-session recovery (2026-11-25T01:11:27.971913+00:00)"
+      ],
+      "milestone": "M05",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          372
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          399
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          409
+        ]
+      ]
+    },
+    "OP-20261125-03": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-03 \u2014 HookLab F06 local validator time-budget qualification"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          383
+        ]
+      ]
+    },
+    "OP-20261125-04": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-25 \u2014 DT-20261125-01 / OP-20261125-04: existing UX-R01 session recovery source repair",
+        "OP-20261125-04 \u2014 HookLab UX-R01 native push recovery compatibility guard",
+        "2026-11-25 \u2014 DT-20261125-01 / OP-20261125-04: existing UX-R01 session recovery source repair"
+      ],
+      "milestone": "M05",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          889
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          909
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          435
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          459
+        ]
+      ]
+    },
+    "OP-20261125-05": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-05 \u2014 HookLab advanced primary runtime pin mismatch / forward-only F01 integration"
+      ],
+      "milestone": "M09",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          934
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          480
+        ]
+      ]
+    },
+    "OP-20261125-06": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-06 \u2014 HookLab UI artifact stalls and exact-attempt qualification recovery"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          496
+        ]
+      ]
+    },
+    "OP-20261125-07": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-07 \u2014 Aurora AUR-INT01 large unbroken transcript redaction slowdown",
+        "OP-20261125-07 \u2014 ObtainX R10-F02 cross-operator recurrence (2026-11-25T14:11Z)",
+        "OP-20261125-07 \u2014 pinned Showcase baseline reproduction (2026-11-26 UTC)",
+        "2026-11-26 \u2014 Canonical Showcase foundation repair qualification (OP-20261125-07 follow-up)"
+      ],
+      "milestone": "M19",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          503
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          524
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          527
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          730
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          744
+        ]
+      ]
+    },
+    "OP-20261125-08": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-08 \u2014 Aurora integration preparation depended on dirty/incomplete primary Git tree; CI failure hid push-lane status"
+      ],
+      "milestone": "M10",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          509
+        ]
+      ]
+    },
+    "OP-20261125-09": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-09 \u2014 HookLab UX-R02 schema-3 source-preimage map and preflight recovery",
+        "2026-11-25 \u2014 ObtainX R11 pre-delivery recurrence of OP-20261125-09"
+      ],
+      "milestone": "M10",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          530
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          583
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          599
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          601
+        ]
+      ]
+    },
+    "OP-20261125-10": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-10 \u2014 ObtainX v2.13.0 unpublished build-manifest version mismatch",
+        "OP-20261125-10 \u2014 ObtainX R10-F03-HF01 follow-up"
+      ],
+      "milestone": "M14",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          537
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          558
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          607
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          621
+        ]
+      ]
+    },
+    "OP-20261125-11": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-11 \u2014 Aurora HF02 Termux missing hard-link API (2026-11-25T16:00Z)"
+      ],
+      "milestone": "M11",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          964
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1035
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          551
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          655
+        ]
+      ]
+    },
+    "OP-20261125-12": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-12 \u2014 v0.6.42 source qualification missed complete guide parity"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          998
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          594
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          616
+        ]
+      ]
+    },
+    "OP-20261125-13": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-13 \u2014 VLC M11 orphaned pre-apply intent",
+        "OP-20261125-13 \u2014 isolated operator qualification"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1035
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          641
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          647
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          655
+        ]
+      ]
+    },
+    "OP-20261125-14": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-14 \u2014 ObtainX operator TUI self-test depends on ambient NO_COLOR"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          663
+        ]
+      ]
+    },
+    "OP-20261125-15": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261125-15 \u2014 ObtainX operator path-count substitution changes CI policy"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          677
+        ]
+      ]
+    },
+    "OP-20261126-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1054
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          688
+        ]
+      ]
+    },
+    "OP-20261126-02": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1054
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          688
+        ]
+      ]
+    },
+    "OP-20261126-03": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-03 \u2014 ObtainX GAP-02 cumulative operator qualification"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          698
+        ]
+      ]
+    },
+    "OP-20261126-04": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1065
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1069
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1091
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          707
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          711
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          740
+        ]
+      ]
+    },
+    "OP-20261126-05": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-26 UTC \u2014 DT-20261126-03 / OP-20261126-05 \u2014 W3 native validator bootstrap and retained-failure recovery",
+        "2026-11-26 UTC \u2014 DT-20261126-03 / OP-20261126-05 \u2014 W3 native validator bootstrap and retained-failure recovery"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1078
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1082
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1091
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          720
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          724
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          740
+        ]
+      ]
+    },
+    "OP-20261126-06": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-06 \u2014 HookLab MOD-00 v3.0.1 rejected native manifest / v3.0.2 preapply recovery"
+      ],
+      "milestone": "M05",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          753
+        ]
+      ]
+    },
+    "OP-20261126-07": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-07 \u2014 ObtainX fresh-base GAP-02-HF01 candidate resume identity"
+      ],
+      "milestone": "M05",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          760
+        ]
+      ]
+    },
+    "OP-20261126-08": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-08 \u2014 ObtainX fresh-base delivery authentication preflight ordering"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          770
+        ]
+      ]
+    },
+    "OP-20261126-09": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-09 \u2014 ObtainX native safe-path RT02F regression and bounded failure reporting"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          778
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          830
+        ]
+      ]
+    },
+    "OP-20261126-10": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-10 \u2014 Fresh-base Devtool W3 qualification registry and CI24 identity"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          784
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          802
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          804
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          819
+        ]
+      ]
+    },
+    "OP-20261126-11": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-11 \u2014 W3 native delivery session machine envelope mismatch"
+      ],
+      "milestone": "M07",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          790
+        ]
+      ]
+    },
+    "OP-20261126-12": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-12 \u2014 P16 campaign digest transcription and circular fixture"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          799
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          812
+        ]
+      ]
+    },
+    "OP-20261126-13": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-13 \u2014 Immediate predecessor installation allowlist drift (locally reproduced)"
+      ],
+      "milestone": "M20",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          807
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          819
+        ]
+      ]
+    },
+    "OP-20261126-14": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-14 \u2014 W4 native route and final artifact integration"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          822
+        ]
+      ]
+    },
+    "OP-20261126-15": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-15 \u2014 ObtainX successor registry stale supported handler (private candidate refusal)"
+      ],
+      "milestone": "M16",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          826
+        ]
+      ]
+    },
+    "OP-20261126-16": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-16 \u2014 W4 RICH-U-C01 native runtime/target overlap (recurrence of DT-20261122-16)"
+      ],
+      "milestone": "M09",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1101
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          833
+        ]
+      ]
+    },
+    "OP-20261126-17": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-17 \u2014 W4 required-CI identity and promise evidence audit",
+        "2026-11-26 UTC \u2014 OP-20261126-17 exact-source recovery and sealed successor"
+      ],
+      "milestone": "M05",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          842
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          846
+        ]
+      ]
+    },
+    "OP-20261126-18": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261126-18 \u2014 W4 retained committed-predecessor recovery (2026-11-26T21:43:20.056845+00:00)"
+      ],
+      "milestone": "M05",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          854
+        ]
+      ]
+    },
+    "OP-20261126-19": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-26 UTC \u2014 Cross-repo prevention cross-reference (OP-20261126-19)",
+        "2026-11-26 UTC \u2014 OP-20261126-19 governance clarification",
+        "OP-20261126-19 \u2014 ObtainX GAP-04 language-native qualification escape",
+        "OP-20261126-19 \u2014 v1.37 correction to preventive policy"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1116
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1117
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1120
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          858
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          867
+        ]
+      ]
+    },
+    "OP-20261127-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-01 \u2014 v1.37 source-qualification registry applicability conflict (W4 F04)",
+        "2026-11-27 UTC \u2014 OP-20261127-01 follow-up: restored exact W3 payload and pinned profile refusal"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1131
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          871
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          875
+        ]
+      ]
+    },
+    "OP-20261127-02": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-02 \u2014 XBSctl AGG-R07A-HF01 safe-path qualification import"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          885
+        ]
+      ]
+    },
+    "OP-20261127-03": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-03 \u2014 ObtainX FINAL-AUDIT-01 planned registry identity and output evidence (2026-11-27 UTC)"
+      ],
+      "milestone": "M19",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          892
+        ]
+      ]
+    },
+    "OP-20261127-04": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-04 \u2014 W4 F04 recovered predecessor and qualification repair (2026-11-27T02:16:09.452063+00:00)",
+        "OP-20261127-04 addendum \u2014 2026-11-27T03:06:33.344418+00:00",
+        "OP-20261127-04 final local qualification closure \u2014 2026-11-27T03:26:34.808690+00:00",
+        "2026-11-27T03:26:44.489727+00:00 \u2014 OP-20261127-04 final source receipt"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1141
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          899
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          920
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          929
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          934
+        ]
+      ]
+    },
+    "OP-20261127-05": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-05 \u2014 XBSctl AGG-INT01 native payload validation repair and source-qualification adapter refusal",
+        "OP-20261127-05 addendum \u2014 2026-11-27T02:58:12.727645+00:00",
+        "OP-20261127-05 addendum \u2014 v1.41 source and native repair (2026-11-27 UTC)"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          904
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          916
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          924
+        ]
+      ]
+    },
+    "OP-20261127-06": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-06 \u2014 ObtainX FINAL-AUDIT-01-HF01 same-PR recovery and draft acceptance"
+      ],
+      "milestone": "M05",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          910
+        ]
+      ]
+    },
+    "OP-20261127-07": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-07 \u2014 ObtainX FINAL-AUDIT-01-HF02 private qualification fixture ordering and P03 foreground handshake"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          938
+        ]
+      ]
+    },
+    "OP-20261127-08": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-08 \u2014 BakaSU GAP-01 legacy operator predecessor admission (2026-11-27T04:07:27.140912+00:00)",
+        "BakaSU GAP-01 \u2014 OP-20261127-08 follow-up (2026-11-27)",
+        "BakaSU GAP-01 \u2014 OP-20261127-08 closure follow-up"
+      ],
+      "milestone": "M16",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          943
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          969
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          976
+        ]
+      ]
+    },
+    "OP-20261127-09": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-09 \u2014 ObtainX FINAL-AUDIT-01-HF03 display-state focus query and private qualification (2026-11-27T04:15:03.774738+00:00)"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          950
+        ]
+      ]
+    },
+    "OP-20261127-10": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-10 \u2014 XBSctl R08R10-UI01 post-merge continuation and private authoring staging"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          955
+        ]
+      ]
+    },
+    "OP-20261127-11": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T04:24:23.350206+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 F04-HF01 native Termux fixture portability and exact rollback recovery",
+        "2026-11-27T12:55:32.631075+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 reconstructed HF01 source/native and qualification follow-up",
+        "2026-11-27T13:12:12.988475+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 corrected full-source and packaged-route qualification closure",
+        "2026-11-27T04:24:23.350206+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 F04-HF01 native Termux fixture portability and exact rollback recovery",
+        "2026-11-27T12:55:32.631075+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 reconstructed HF01 source/native and qualification follow-up",
+        "2026-11-27T13:12:12.988475+00:00 \u2014 DT-20261127-01 / OP-20261127-11 \u2014 corrected full-source and packaged-route qualification closure"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1154
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1162
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1177
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          961
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1004
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1019
+        ]
+      ]
+    },
+    "OP-20261127-12": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-12 \u2014 XBSctl R08R10-UI01-HF01 measured presentation and same-PR qualification"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          983
+        ]
+      ]
+    },
+    "OP-20261127-13": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-13 \u2014 BakaSU GAP-01-HF01 formatter and native authentication parity"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          990
+        ]
+      ]
+    },
+    "OP-20261127-14": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-14 \u2014 ObtainX FINAL-AUDIT-02 cumulative authoring and qualification evidence closure"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          997
+        ]
+      ]
+    },
+    "OP-20261127-15": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T15:08:30.351376+00:00 \u2014 DT-20261127-03 / OP-20261127-15 \u2014 HF02 native test shebang portability escape",
+        "2026-11-27T15:23:26.477198+00:00 \u2014 DT-20261127-03 / OP-20261127-15 \u2014 HF03 exact qualification closure",
+        "2026-11-27T15:08:30.351376+00:00 \u2014 DT-20261127-03 / OP-20261127-15 \u2014 HF02 native test shebang portability escape",
+        "2026-11-27T15:23:26.477198+00:00 \u2014 DT-20261127-03 / OP-20261127-15 \u2014 HF03 exact qualification closure"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1204
+        ],
+        [
+          "DEVTOOL_BUG_LEDGER_cg.md",
+          1212
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1064
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1079
+        ]
+      ]
+    },
+    "OP-20261127-16": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T15:12:10.020480+00:00 \u2014 OP-20261127-16 \u2014 ObtainX FINAL-AUDIT-02-HF03 fixture and prerequisite repair"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1072
+        ]
+      ]
+    },
+    "OP-20261127-17": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261127-17 \u2014 MMRL R7 live PR status envelope and M5 CI argument mismatch",
+        "2026-11-27T16:08:37.832571+00:00 \u2014 OP-20261127-17 \u2014 R7-HF01 permanent repair qualified"
+      ],
+      "milestone": "M07",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1087
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1095
+        ]
+      ]
+    },
+    "OP-20261127-18": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T16:33:15.497455+00:00 \u2014 OP-20261127-18 \u2014 BakaSU GAP-04 shallow exact-base guard"
+      ],
+      "milestone": "M10",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1102
+        ]
+      ]
+    },
+    "OP-20261127-19": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T17:06:58.060944+00:00 \u2014 OP-20261127-19 \u2014 BakaSU GAP-05 pre-delivery native route binding"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1109
+        ]
+      ]
+    },
+    "OP-20261127-20": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T17:09:05.849007+00:00 \u2014 OP-20261127-20 \u2014 XBSctl UI04-HF01 remote read preflight diagnostic collapse",
+        "2026-11-27T19:17:24.993259+00:00 \u2014 OP-20261127-20 \u2014 XBSctl R11A operator-only diagnostic and recovery repair"
+      ],
+      "milestone": "M05",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1116
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1147
+        ]
+      ]
+    },
+    "OP-20261127-21": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T18:22:00.670720+00:00 \u2014 OP-20261127-21 \u2014 BakaSU GAP-05 Termux atomic evidence publication"
+      ],
+      "milestone": "M11",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1139
+        ]
+      ]
+    },
+    "OP-20261127-22": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T19:15:49.064318+00:00 \u2014 OP-20261127-22 \u2014 Devtool HF05 cumulative successor and qualification-environment isolation"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1154
+        ]
+      ]
+    },
+    "OP-20261127-23": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T20:01:30.315388+00:00 \u2014 OP-20261127-23 \u2014 ObtainX FINAL-AUDIT-04-HF01 semantics lifecycle regression"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1162
+        ]
+      ]
+    },
+    "OP-20261127-24": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27T20:02:46.396978+00:00 \u2014 OP-20261127-24 \u2014 XBSctl R11A-F01 Termux search-only directory traversal"
+      ],
+      "milestone": "M11",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1170
+        ]
+      ]
+    },
+    "OP-20261127-25": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-27 \u2014 OP-20261127-25 \u2014 Devtool HF06 premature terminal disposition"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1177
+        ],
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1186
+        ]
+      ]
+    },
+    "OP-20261128-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-28T04:11:44.727530+00:00 \u2014 OP-20261128-01 \u2014 HF06 recovery, isolated source qualification and successor closure"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1184
+        ]
+      ]
+    },
+    "OP-20261128-F05-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-28T04:14:09.032243+00:00 \u2014 OP-20261128-F05-01 \u2014 BakaSU F05 atomic conflict repair and recovery"
+      ],
+      "milestone": "M05",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1191
+        ]
+      ]
+    },
+    "OP-20261128-HOOKLAB-UXM00-F01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "2026-11-28T19:45:53.448998+00:00 \u2014 OP-20261128-HOOKLAB-UXM00-F01 \u2014 fresh base qualification (OPERATOR_ONLY, candidate-only)"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1212
+        ]
+      ]
+    },
+    "OP-20261128-SHOWCASE": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261128-SHOWCASE \u2014 shared foundation stabilization (not a project operator)"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1199
+        ]
+      ]
+    },
+    "OP-20261128-SHOWCASE-V200": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261128-SHOWCASE-V200 \u2014 shared native lifecycle and portable probe"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1206
+        ]
+      ]
+    },
+    "OP-20261129-AST-R05-HF01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261129-AST-R05-HF01 \u2014 AST recovery diagnostics test fixture on Termux Python 3.14"
+      ],
+      "milestone": "M11",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1227
+        ]
+      ]
+    },
+    "OP-20261129-AST-R05-HF02": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261129-AST-R05-HF02 \u2014 Android native hardlink capability denied"
+      ],
+      "milestone": "M11",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1241
+        ]
+      ]
+    },
+    "OP-20261129-AUTONEXUS-TTF0F1-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261129-AUTONEXUS-TTF0F1-01 \u2014 native receipt projection and phase identity"
+      ],
+      "milestone": "M07",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1235
+        ]
+      ]
+    },
+    "OP-20261129-BAKASU-M00M01-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261129-BAKASU-M00M01-01 \u2014 generic read-only registry regression"
+      ],
+      "milestone": "M17",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1218
+        ]
+      ]
+    },
+    "OP-20261129-BAKASU-M00M01-02": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261129-BAKASU-M00M01-02 \u2014 foreground native output contaminated JSON"
+      ],
+      "milestone": "M19",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1222
+        ]
+      ]
+    },
+    "OP-20261129-HF07-QUALIFICATION-01": {
+      "classification": "LEDGER_REFERENCE_REQUIRES_SOURCE_BOUND_REGRESSION_RECONCILIATION",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261129-HF07-QUALIFICATION-01 \u2014 Agent qualification environment and native inventory"
+      ],
+      "milestone": "M28",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1248
+        ]
+      ]
+    },
+    "OP-20261129-HOOKLAB-F05-BOOT": {
+      "classification": "OBSERVED_FAILURE_OPEN_FOR_NATIVE_REPAIR",
+      "closure_claim": false,
+      "headings": [
+        "OP-20261129-HOOKLAB-F05-BOOT \u2014 Termux procstat permission denial"
+      ],
+      "milestone": "M06",
+      "references": [
+        [
+          "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+          1253
+        ]
+      ]
+    }
+  },
+  "ledgers": [
+    {
+      "bytes": 379967,
+      "name": "DEVTOOL_BUG_LEDGER_cg.md",
+      "sha256": "e6d44afdf293e6818d325cf02f281c251c9bd7510d5e8ed1d510bfeb22933d19"
+    },
+    {
+      "bytes": 351213,
+      "name": "DEVTOOL_OPERATOR_INCIDENT_LEDGER_cg.md",
+      "sha256": "7f3da3abb3de8398476216890746d1f19c5f5a3b4e2170342738a75d9bf66fa1"
+    }
+  ],
+  "log_observations": [
+    {
+      "name": "20261129T181501.281759Z_MikeysHookLab_UX-M00-F05.log",
+      "observation": "Permission denied /proc/stat; exit 3",
+      "sha256": "080f842b441b54d8ce7e09676947d6e8adf144a693f40c462186adac7016881a"
+    },
+    {
+      "name": "20261129T181633.348902Z_AutoNexus_TT-F0-F1.log",
+      "observation": "exit 0; no claim about other invocations",
+      "sha256": "f0771a0d91e0e67e1811d03a9d6c7fcc2ac998d3134e224248c65bce1d0fcb07"
+    }
+  ],
+  "mapping_rule": "explicit known IDs first; remaining titles route to primary regression owner using topic classification; no historical status promoted; M28 is preserved cross-cutting qualification. Every reference retains original ledger line.",
+  "schema": "devtool.launcher-v4.incidents.v1"
+}
