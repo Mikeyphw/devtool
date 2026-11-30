@@ -12,7 +12,7 @@ import subprocess
 import time
 from typing import Any, Mapping, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit, urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 API_ORIGIN = "https://api.github.com"
@@ -442,30 +442,63 @@ class GitHubActionsClient:
             raise GitHubActionsError("Invalid workflow run ID")
         return self._get(f"/repos/{slug}/actions/runs/{identity}")
 
-    def _paged(self, slug: str, path: str, key: str, *, max_results: int = 100) -> list[dict[str, Any]]:
+    def _paged(self, slug: str, path: str, key: str, *, max_results: int = 100, complete: bool = False, filters: Mapping[str,str] | None = None) -> list[dict[str, Any]]:
         slug = _slug(slug)
         if not path.startswith(f"/repos/{slug}/actions/"):
             raise GitHubActionsError("GitHub list endpoint escaped repository scope")
         limit = min(max_results, _MAX_PAGES * 100)
         page = 1
+        count = min(100, limit)
         results: list[dict[str, Any]] = []
+        seen: set[int] = set()
+        total = None
         while len(results) < limit:
-            count = min(100, limit-len(results))
-            data = self._get(f"{path}?per_page={count}&page={page}")
+            query = urlencode({**(filters or {}), "per_page":count, "page":page})
+            data = self._get(f"{path}?{query}")
             items = data.get(key)
-            if not isinstance(items, list) or any(not isinstance(x,dict) for x in items):
+            if not isinstance(items, list) or len(items) > count or any(not isinstance(x,dict) for x in items):
                 raise GitHubActionsError("Invalid GitHub paginated response")
+            if complete:
+                observed_total = data.get('total_count')
+                if (type(observed_total) is not int or not 0 <= observed_total <= limit or
+                        (total is not None and total != observed_total)):
+                    raise GitHubActionsError("Incomplete or changing GitHub inventory count")
+                total = observed_total
+                for item in items:
+                    iid = item.get('id')
+                    if type(iid) is not int or iid <= 0 or iid in seen:
+                        raise GitHubActionsError("Invalid or duplicate GitHub inventory identity")
+                    seen.add(iid)
             results.extend(items)
-            if len(items) < count:
+            if len(items) < count or (complete and len(results) == total):
                 break
             page += 1
-        return results
+        if complete and len(results) != total:
+            raise GitHubActionsError("Incomplete GitHub inventory")
+        return results[:limit]
 
     def runs(self, slug: str, *, limit: int = 20) -> list[dict[str, Any]]:
         if not 1 <= limit <= 100:
             raise GitHubActionsError("Runs limit must be between 1 and 100")
         slug = _slug(slug)
         return self._paged(slug,f"/repos/{slug}/actions/runs","workflow_runs",max_results=limit)
+
+    def exact_workflow_runs(self, slug: str, workflow_id: int, source: str,
+                            branch: str, *, event: str = 'workflow_dispatch') -> list[dict[str, Any]]:
+        """Complete bounded exact-source observation, never a dispatch grant."""
+        slug = _slug(slug)
+        if (type(workflow_id) is not int or workflow_id <= 0 or
+                not re.fullmatch(r'[a-f0-9]{40}',source) or
+                not isinstance(branch,str) or not branch or len(branch)>256 or
+                event not in ('workflow_dispatch','pull_request','push')):
+            raise GitHubActionsError('Invalid exact workflow inventory selector')
+        rows = self._paged(slug,f'/repos/{slug}/actions/workflows/{workflow_id}/runs',
+                          'workflow_runs', max_results=200, complete=True,
+                          filters={'head_sha':source,'branch':branch,'event':event})
+        if any(r.get('head_sha')!=source or r.get('head_branch')!=branch or
+               r.get('event')!=event or r.get('workflow_id')!=workflow_id for r in rows):
+            raise GitHubActionsError('Mismatched exact workflow inventory')
+        return rows
 
     def run_jobs(self, slug: str, identity: int) -> list[dict[str, Any]]:
         slug = _slug(slug)
@@ -479,7 +512,7 @@ class GitHubActionsClient:
         if type(identity) is not int or identity <= 0 or type(attempt) is not int or attempt <= 0:
             raise GitHubActionsError("Invalid GitHub workflow run or attempt ID")
         return self._paged(slug, f"/repos/{slug}/actions/runs/{identity}/attempts/{attempt}/jobs",
-                           "jobs", max_results=200)
+                           "jobs", max_results=200, complete=True)
 
     # ACTIONS-04: artifact metadata remains scoped to the exact workflow run.
     def run_artifacts(self, slug: str, identity: int) -> list[dict[str, Any]]:
@@ -487,7 +520,7 @@ class GitHubActionsClient:
         if type(identity) is not int or identity <= 0:
             raise GitHubActionsError("Invalid workflow run ID")
         return self._paged(slug, f"/repos/{slug}/actions/runs/{identity}/artifacts",
-                           "artifacts", max_results=1000)
+                           "artifacts", max_results=1000, complete=True)
 
     def get_artifact(self, slug: str, identity: int) -> dict[str, Any]:
         slug = _slug(slug)

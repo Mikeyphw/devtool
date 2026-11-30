@@ -2,9 +2,8 @@
 
 This is an adapter to the canonical RUN catalog and native transaction journals,
 not another execution/recovery journal. Unknown and legacy owners stay blocked.
-Only a positive pre-dispatch checkpoint permits automatic terminalization;
-committed or partially executed operations continue via native transaction/session
-interfaces, never by replaying the artifact or fabricating an exit code.
+Only positive pre-dispatch or independently verified terminal-effect evidence
+permits reconciliation; never replay the artifact or fabricate an exit code.
 """
 from __future__ import annotations
 
@@ -56,16 +55,147 @@ def record_transaction_intent(repo: Path, transaction_id: str) -> None:
     catalog.save()
 
 
+def _verified_archived_rollback(repo: Path, root: Path, txid: str, run_id: str,
+                                row: dict[str, Any], tx: dict[str, Any]) -> bool:
+    """Independently verify a historyless, exact RUN-bound native rollback.
+
+    Only the canonical transaction summary is used. No fabricated history,
+    command exit status, or evidence of validation is produced.
+    """
+    from .transactions import (_path_identity, _safe_rel, _verify_git_state_restored,
+                               _resolve_git_index_path)
+    from .git_state import collect_git_state
+    try:
+        receipt = tx.get("rollback_receipt") or {}
+        scopes = receipt.get("scopes") or {}
+        entries = tx.get("affected_paths")
+        gs = tx.get("git_state") or {}
+        journal = tx.get("git_recovery") or {}
+        original_path = str(root / txid / "transaction.json")
+        if (row.get("dispatch_state") != "dispatched" or row.get("transaction_intents") != [txid]
+                or row.get("repo_root") != str(repo) or row.get("status") != "running"
+                or tx.get("origin_run_id") != run_id or tx.get("status") != "rolled-back"
+                or tx.get("schema_version", 0) < 4 or tx.get("pid") != 0 or tx.get("run_id") != ""
+                or not tx.get("rolled_back_at") or receipt.get("schema_version") != 1
+                or receipt.get("state") != "verified" or receipt.get("verified") is not True
+                or receipt.get("phase") != "complete" or receipt.get("transaction") != original_path
+                or receipt.get("partial") is not False or receipt.get("resumable") is not False
+                or receipt.get("error") or scopes.get("repository") != "verified"
+                or scopes.get("git") != "verified" or scopes.get("hook") not in {"verified", "not-needed"}
+                or scopes.get("external") not in {"verified", "not-needed"}
+                or gs.get("is_git_repo") is not True or gs.get("restored") is not True
+                or gs.get("index_path") != str(_resolve_git_index_path(repo))
+                or tx.get("path") != original_path or journal.get("transaction_id") != txid
+                or journal.get("exo_run_id") != run_id
+                or journal.get("repository_id") != collect_git_state(repo).repository_id
+                or journal.get("start", {}).get("sha") != gs.get("initial_head")
+                or journal.get("start", {}).get("source_ref") != gs.get("head_ref")
+                or journal.get("finalization", {}).get("state") != "rolled-back"
+                or not isinstance(entries, list) or not 0 < len(entries) <= 2048):
+            return False
+        seen = set()
+        for item in entries:
+            if not isinstance(item, dict) or item.get("verified") is not True or item.get("restore_state") != "verified":
+                return False
+            rel = _safe_rel(item["path"])
+            target = repo / rel
+            if rel in seen or any(p.is_symlink() for p in target.parents if repo in p.parents):
+                return False
+            seen.add(rel)
+            identity = _path_identity(target)
+            if item.get("existed") is True:
+                if (identity != item.get("backup_identity") or identity != item.get("restored_identity")
+                        or identity.get("sha256") != item.get("backup_sha256")
+                        or identity.get("sha256") != item.get("restored_sha256")):
+                    return False
+            elif item.get("existed") is not False or identity.get("kind") != "missing" or identity.get("sha256") != item.get("restored_sha256"):
+                return False
+        # Path-scoped rollback may have preserved another reservation.  For
+        # this stricter retirement proof, check the *entire* original Git
+        # checkpoint even if the historical receipt used path-scoped mode.
+        _verify_git_state_restored(repo, {**tx, "git_state": {**gs, "restored_mode": ""}})
+        return True
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError):
+        return False
+
+
+def _verified_archived_publication(repo: Path, root: Path, txid: str, run_id: str,
+                                   row: dict[str, Any], tx: dict[str, Any]) -> str:
+    """Prove the actual committed effect, never missing validation/history."""
+    from .transactions import (_path_identity, _safe_rel, _resolve_git_index_path,
+                               _git_index_identity, _git_index_identity_matches)
+    from .git_state import collect_git_state
+    try:
+        receipt = tx.get('rollback_receipt') or {}
+        gs = tx.get('git_state') or {}
+        journal = tx.get('git_recovery') or {}
+        isolation = tx.get('isolation') or {}
+        policy = tx.get('commit_policy') or {}
+        commit = policy.get('result_commit') or ''
+        start = gs.get('initial_head') or ''
+        path = str(root / txid / 'transaction.json')
+        entries = tx.get('affected_paths')
+        if (row.get('dispatch_state') != 'dispatched' or row.get('transaction_intents') != [txid]
+                or row.get('repo_root') != str(repo) or row.get('status') != 'running'
+                or tx.get('origin_run_id') != run_id or tx.get('status') != 'completed'
+                or tx.get('schema_version', 0) < 4 or tx.get('path') != path
+                or tx.get('pid') != 0 or tx.get('run_id') != ''
+                or not tx.get('validated_at') or not tx.get('validation_session_id') or not tx.get('completed_at')
+                or receipt.get('state') != 'not-needed' or receipt.get('phase') != 'complete'
+                or receipt.get('transaction') != path or receipt.get('error')
+                or isolation.get('effective') != 'worktree' or isolation.get('state') != 'integrated'
+                or isolation.get('primary_root') != str(repo) or isolation.get('result_commit') != commit
+                or not isolation.get('integrated_at') or not _SHA.fullmatch(commit) or not _SHA.fullmatch(start)
+                or gs.get('applied_commit') != commit or gs.get('dirty_tree_preserved')
+                or gs.get('is_git_repo') is not True or policy.get('mode') != 'new'
+                or policy.get('published_rewrite') or gs.get('index_path') != str(_resolve_git_index_path(repo))
+                or journal.get('transaction_id') != txid or journal.get('exo_run_id') != run_id
+                or journal.get('repository_id') != collect_git_state(repo).repository_id
+                or journal.get('start', {}).get('sha') != start
+                or journal.get('start', {}).get('source_ref') != gs.get('head_ref')
+                or journal.get('finalization', {}).get('state') != 'completed'
+                or not isinstance(entries, list) or not 0 < len(entries) <= 2048):
+            return ''
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        env.update(GIT_NO_REPLACE_OBJECTS='1', GIT_OPTIONAL_LOCKS='0')
+        def git(*args: str) -> str:
+            return subprocess.check_output(['git', '-C', str(repo), *args], env=env,
+                                           text=True, timeout=15).strip()
+        if (git('rev-parse', 'HEAD') != commit or git('rev-list', '--parents', '-n', '1', commit) != commit+' '+start
+                or git('symbolic-ref', 'HEAD') != gs.get('head_ref')
+                or git('status', '--porcelain', '--untracked-files=all')):
+            return ''
+        checkpoint = gs.get('post_apply_index_identity')
+        if not isinstance(checkpoint, dict) or not _git_index_identity_matches(
+                _git_index_identity(_resolve_git_index_path(repo), repo), checkpoint):
+            return ''
+        seen = set()
+        for item in entries:
+            rel = _safe_rel(item['path']); target = repo / rel
+            if (rel in seen or any(p.is_symlink() for p in target.parents if repo in p.parents)
+                    or _path_identity(target) != item.get('applied_identity')):
+                return ''
+            seen.add(rel)
+        return commit
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
+        return ''
+
+
 def _terminal_effect(repo: Path, run_id: str, row: dict[str, Any]) -> dict[str, Any] | None:
     """Prove a terminal native effect; never infer the lost CLI exit status."""
     from .artifacts import load_history
     from .transactions import transaction_root
-    histories = [h for h in load_history(repo) if h.get("operation_id") == run_id]
-    if len(histories) != 1:
+    histories = [h for h in load_history(repo, strict=True) if h.get("operation_id") == run_id]
+    if len(histories) > 1:
         return None
-    h = histories[0]
-    txid = str((h.get("transaction") or {}).get("id") or "")
+    h = histories[0] if histories else None
     intents = row.get("transaction_intents")
+    if h is None:
+        if not isinstance(intents, list) or len(intents) != 1 or not isinstance(intents[0], str):
+            return None
+        txid = intents[0]
+    else:
+        txid = str((h.get("transaction") or {}).get("id") or "")
     if not _TX.fullmatch(txid) or (intents is not None and intents != [txid]):
         return None
     root = transaction_root(repo)
@@ -75,11 +205,34 @@ def _terminal_effect(repo: Path, run_id: str, row: dict[str, Any]) -> dict[str, 
     if path.stat().st_size > 4 * 1024 * 1024:
         return None
     raw = path.read_bytes()
-    tx = json.loads(raw)
+    from .overlay.recovery import _regular_json
+    tx = _regular_json(path)
+    if not isinstance(tx, dict):
+        return None
     if (tx.get("transaction_id") != txid or tx.get("repo_root") != str(repo)
             or tx.get("origin_run_id", tx.get("run_id")) != run_id
-            or tx.get("status") != (h.get("transaction") or {}).get("status")
-            or tx.get("artifact") != h.get("artifact")):
+            or (h is not None and tx.get("artifact") != h.get("artifact"))):
+        return None
+    if tx.get("status") == "rolled-back" and (h is None or (h.get("status") in {"failed", "rolled-back"} and not h.get("commit_hash"))):
+        # A process may die before writing artifact history. A later explicit
+        # rollback preserves origin_run_id and archives its verified receipt.
+        # This is NOT evidence that validation or the original command passed.
+        if not _verified_archived_rollback(repo, root, txid, run_id, row, tx):
+            return None
+        return {"effect": "verified-rollback", "transaction_id": txid, "commit": "",
+                "validation_status": None, "acceptance_inferred": False,
+                "history_id": h.get("history_id") if h else None, "history_sha256": _digest(h) if h else None,
+                "transaction_sha256": hashlib.sha256(raw).hexdigest(),
+                "rollback_receipt_sha256": _digest(tx["rollback_receipt"])}
+    if h is None:
+        commit = _verified_archived_publication(repo, root, txid, run_id, row, tx)
+        if not commit:
+            return None
+        return {"effect": "committed", "transaction_id": txid, "commit": commit,
+                "validation_status": None, "acceptance_inferred": False,
+                "history_id": None, "history_sha256": None,
+                "transaction_sha256": hashlib.sha256(raw).hexdigest()}
+    if tx.get("status") != (h.get("transaction") or {}).get("status"):
         return None
     effect = None
     commit = str(h.get("commit_hash") or "")
@@ -100,10 +253,6 @@ def _terminal_effect(repo: Path, run_id: str, row: dict[str, Any]) -> dict[str, 
                 or len([c for c in children if c.get("name") == "git-commit" and not c.get("skipped")]) != 1):
             return None
         effect = "committed"
-    elif tx.get("status") == "rolled-back" and h.get("status") == "rolled-back":
-        receipt = tx.get("rollback_receipt") or {}
-        if receipt.get("verified") is True and receipt.get("state") == "verified" and not commit:
-            effect = "verified-rollback"
     if effect is None:
         return None
     return {"effect": effect, "transaction_id": txid, "commit": commit,
@@ -149,7 +298,10 @@ def _plan(repo: Path, catalog: RunCatalog, run_id: str) -> dict[str, Any]:
               and row.get("transaction_intents") == [] and not attachments and not relations):
             classification = "undispatched_owner_gone"
         else:
-            effect = _terminal_effect(repo, run_id, row)
+            try:
+                effect = _terminal_effect(repo, run_id, row)
+            except (OSError, ValueError, RuntimeError, TypeError, KeyError, subprocess.SubprocessError):
+                effect = None
             if effect:
                 classification = "verified_terminal_effect_owner_gone"
             elif row.get("transaction_intents"):
@@ -174,7 +326,7 @@ def plan(repo: Path, run_id: str) -> dict[str, Any]:
 
 
 def reconcile(repo: Path, run_id: str, *, expected_plan_sha256: str) -> dict[str, Any]:
-    """Retire only proven never-dispatched RUNs; preserve the original row.
+    """Retire only proven undispatched or terminal-effect RUNs; preserve the original row.
 
     A CAS catalog save prevents overwriting a concurrently updated RUN. No exit
     code, native transaction outcome or completed timestamp is invented.

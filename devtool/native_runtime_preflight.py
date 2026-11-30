@@ -43,7 +43,8 @@ def _refuse(message: str) -> None:
 
 
 def _regular_root(value: str | Path, label: str) -> Path:
-    path = Path(value).expanduser().absolute()
+    from .host_capabilities import canonical_host_path
+    path = canonical_host_path(value)
     if path.is_symlink() or not path.is_dir():
         _refuse(label + " is missing or is a symlink")
     for part in (path, *path.parents):
@@ -60,7 +61,7 @@ def _regular_root(value: str | Path, label: str) -> Path:
 def _trusted_git_binary() -> str:
     # Python's installed prefix identifies Termux and system Python's package
     # environment; PATH and arbitrary GIT_EXEC_PATH never select the executable.
-    paths = [Path(sys.prefix) / "bin/git", Path("/usr/bin/git"), Path("/bin/git")]
+    paths = [Path(sys.prefix) / "bin/git", Path(sys.base_prefix) / "bin/git", Path("/usr/bin/git"), Path("/bin/git")]
     for path in paths:
         if path.is_file() and os.access(path, os.X_OK):
             return str(path.resolve())
@@ -70,7 +71,7 @@ def _trusted_git_binary() -> str:
 def _git_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items()
            if not (k.startswith("GIT_") or k in {"PYTHONPATH", "PYTHONHOME"})}
-    env.update({"GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0"})
+    env.update({"GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"})
     return env
 
 
@@ -95,7 +96,8 @@ def _origin(value: str) -> str:
 
 
 def _safe_git_root(root: Path) -> None:
-    if Path(_git(root, "rev-parse", "--show-toplevel")) != root:
+    from .host_capabilities import canonical_host_path
+    if canonical_host_path(_git(root, "rev-parse", "--show-toplevel")) != root:
         _refuse("expected exact Git worktree root")
     if _git(root, "rev-parse", "--is-inside-work-tree") != "true":
         _refuse("not a Git worktree")
@@ -131,11 +133,11 @@ class RuntimeAttestation:
                 "detached": self.detached, "attested": True}
 
 
-def attest_runtime(candidate: str | Path, compatibility: Mapping[str, Any]) -> RuntimeAttestation:
+def attest_runtime(candidate: str | Path, compatibility: Mapping[str, Any], *, mutation: bool = False) -> RuntimeAttestation:
     """Corroborate a *trusted* on-disk runtime before using its code as runtime."""
     root = _regular_root(candidate, "runtime")
     _safe_git_root(root)
-    if _origin(_git(root, "remote", "get-url", "origin")) != "mikeyphw/devtool":
+    if _origin(_git(root, "remote", "get-url", "--all", "origin")) != "mikeyphw/devtool":
         _refuse("runtime origin is not Mikeyphw/devtool")
     _clean(root)
     commit = _sha(_git(root, "rev-parse", "HEAD"), "runtime HEAD")
@@ -143,15 +145,10 @@ def attest_runtime(candidate: str | Path, compatibility: Mapping[str, Any]) -> R
     if _git(root, "rev-parse", "HEAD^{tree}") != tree:
         _refuse("runtime tree drift")
     branch = _git(root, "branch", "--show-current")
-    entries: dict[str, str] = {}
-    for relative in _RUNTIME_PATHS:
-        path = root / relative
-        if path.is_symlink() or not path.is_file():
-            _refuse("runtime source missing or symlinked: " + relative)
-        blob = _sha(_git(root, "rev-parse", "HEAD:" + relative), relative)
-        if _git(root, "hash-object", "--", relative) != blob:
-            _refuse("runtime module/schema working bytes differ from committed blob: " + relative)
-        entries[relative] = blob
+    from .native_source_identity import runtime_inventory
+    entries = runtime_inventory(root, commit, mutation=mutation)
+    if not all(relative in entries for relative in _RUNTIME_PATHS):
+        _refuse("runtime source inventory missing required module/schema")
     version = declared_version(root / _RUNTIME_PATHS[0])
     require_version(version, compatibility)
     seconds = _git(root, "show", "-s", "--format=%ct", "HEAD")
@@ -197,7 +194,8 @@ def resolve_runtime(compatibility: Mapping[str, Any], *, target: str | Path,
         if path in observed:
             continue
         observed.add(path)
-        if path.resolve() == target_root:
+        from .native_source_identity import separate
+        if not separate(path, target_root):
             errors.append("runtime and target would overlap")
             continue
         try:
@@ -219,7 +217,7 @@ def verify_target(target: str | Path, manifest: Mapping[str, Any]) -> dict[str, 
     _safe_git_root(root)
     _clean(root)
     repository = manifest["repository"]
-    actual_origin = _origin(_git(root, "remote", "get-url", "origin"))
+    actual_origin = _origin(_git(root, "remote", "get-url", "--all", "origin"))
     if actual_origin != _origin(repository["remote"]):
         _refuse("target origin mismatch")
     actual_branch = _git(root, "branch", "--show-current")
@@ -274,16 +272,18 @@ def preverify_archive(target: str | Path, artifact: str | Path, *,
             _refuse("untrusted PYZ must use canonical source-bound executable v2 profile")
     # Pass an explicit candidate to the native verifier's own opt-in v3
     # preflight without adding an environment override or weakening the gate.
+    from .native_source_identity import observation_scope
     token = _TRUSTED_SELECTION.set(tuple(trusted))
     try:
-        qualified = validate_artifact(Path(target), archive, artifact_type="overlay")
+        with observation_scope():
+            qualified = validate_artifact(Path(target), archive, artifact_type="overlay")
+            if not qualified.ok:
+                _refuse("native artifact qualification: " + "; ".join(qualified.messages[:4]))
+            if manifest.get("schema_version") != 3:
+                _refuse("native M2 executable preflight requires opt-in delivery schema v3")
+            proof = preflight_manifest(target, manifest, trusted=trusted)
     finally:
         _TRUSTED_SELECTION.reset(token)
-    if not qualified.ok:
-        _refuse("native artifact qualification: " + "; ".join(qualified.messages[:4]))
-    if manifest.get("schema_version") != 3:
-        _refuse("native M2 executable preflight requires opt-in delivery schema v3")
-    proof = preflight_manifest(target, manifest, trusted=trusted)
     now = archive.stat()
     if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns) != (
             now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns) or hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
@@ -315,6 +315,11 @@ def run_verified_pyz(target: str | Path, artifact: str | Path, *,
     with tempfile.TemporaryDirectory(prefix="devtool-verified-pyz-") as private_dir:
         private = Path(private_dir)
         private.chmod(0o700)
+        # Use no pre-existing bytecode cache from the selected checkout.
+        env["PYTHONPYCACHEPREFIX"] = str(private / "pycache")
+        manifest = __import__("devtool.artifacts", fromlist=["read_artifact_manifest"]).read_artifact_manifest(original)
+        attest_runtime(runtime, manifest["delivery_contract"]["runtime"]["compatibility"], mutation=True)
+        verify_target(target_root, manifest)
         frozen = private / "verified.pyz"
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
         fd = os.open(frozen, flags, 0o600)

@@ -132,7 +132,7 @@ class Provider:
             rows = [] if self.empty_first and self.list_poll == 1 else [row(self.item)]
             return Response({'total_count':len(rows),'workflow_runs':rows})
         if key == 'exact-run': return Response(row(self.item))
-        if key == 'jobs': return Response({'jobs':[{'id':401,'run_id':101,'run_attempt':1,'name':'tests','status':'completed','conclusion':'success'}]})
+        if key == 'jobs': return Response({'total_count':1,'jobs':[{'id':401,'run_id':101,'run_attempt':1,'name':'tests','status':'completed','conclusion':'success'}]})
         if key == 'rules': return Response([])
         if key == 'base': return Response({'protected':False})
         if key == 'pr':

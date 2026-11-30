@@ -283,34 +283,15 @@ def _publish_verified_archive_no_clobber(source: Path, target: Path, expected: s
     insertion. If killed during the copy, a partial file may remain, which the
     existing-archive SHA-256 recovery gate MUST refuse (not adopt or overwrite).
     """
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    from .host_capabilities import publish_exclusive, PublicationError
     try:
-        fd = os.open(target, flags, 0o600)
+        publish_exclusive(source, target, expected, preserve_failed=True, sync_directory=False)
     except FileExistsError:
         raise GitHubActionsError("Artifact already downloaded; use actions verify instead of overwriting") from None
+    except PublicationError as exc:
+        raise GitHubActionsError("Published archive integrity or exclusive identity verification failed") from exc
     except OSError as exc:
         raise GitHubActionsError("Cannot reserve verified artifact path without overwriting") from exc
-    checksum = hashlib.sha256()
-    try:
-        with os.fdopen(fd, "wb") as output, source.open("rb") as original:
-            initial = os.fstat(output.fileno())
-            if not stat.S_ISREG(initial.st_mode) or initial.st_nlink != 1:
-                raise GitHubActionsError("Exclusive archive target is not an unlinked regular file")
-            for block in iter(lambda: original.read(1024 * 1024), b""):
-                output.write(block)
-                checksum.update(block)
-            output.flush()
-            os.fsync(output.fileno())
-        final = target.stat(follow_symlinks=False)
-        if (not stat.S_ISREG(final.st_mode) or final.st_nlink != 1 or
-            (initial.st_dev, initial.st_ino) != (final.st_dev, final.st_ino) or
-            stat.S_IMODE(final.st_mode) & 0o077 or
-            checksum.hexdigest() != expected or final.st_size != source.stat().st_size):
-            raise GitHubActionsError("Published archive integrity or exclusive identity verification failed")
-    except BaseException:
-        # Intentionally preserve incomplete evidence for explicit inspection.
-        # Never automatically remove or overwrite a path after a possible race.
-        raise
 
 
 def _adopt_existing_verified_archive(repo_root: Path, path: Path, *, slug: str,

@@ -151,8 +151,8 @@ def test_ci24_verifies_all_25_artifact_bytes(tmp_path,monkeypatch):
         'head_sha':HEAD,'head_branch':'feature/source','event':'workflow_dispatch',
         'workflow_id':41,'run_attempt':1,'status':'completed','conclusion':'success'}
     api.run_attempt_jobs=lambda slug,rid,attempt:[
-        {'name':f'Python 3.13 / shard {i}/24','status':'completed','conclusion':'success','run_attempt':1}
-        for i in range(1,25)]+[{'name':'Summarize all 24 shards (fail closed)',
+        {'id':i,'run_id':rid,'name':f'Python 3.13 / shard {i}/24','status':'completed','conclusion':'success','run_attempt':1}
+        for i in range(1,25)]+[{'id':25,'run_id':rid,'name':'Summarize all 24 shards (fail closed)',
                                    'status':'completed','conclusion':'success','run_attempt':1}]
     names=sorted(q.EXPECTED_ARTIFACTS)
     monkeypatch.setattr(q,'artifact_list',lambda *a,**k:{'artifacts':[
