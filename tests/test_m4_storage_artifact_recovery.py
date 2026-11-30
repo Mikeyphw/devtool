@@ -260,3 +260,25 @@ def test_portable_publish_detects_digest_mismatch_and_preserves_evidence(tmp_pat
     assert target.read_bytes() == source.read_bytes()
     with pytest.raises(GitHubActionsError, match='already downloaded'):
         _publish_verified_archive_no_clobber(source, target, '0' * 64)
+
+
+def test_migrated_download_verifies_canonical_copy_preserving_registry_identity(root):
+    blob = payload()
+    old = expected_archive(root, blob)
+    client = FakeGitHub(blob)
+    download_artifact(client, SLUG, RID, AID, root)
+    before = load_registry(root)['items']
+    with patch('devtool.transactions.find_active_transactions', return_value=[]), \
+         patch('devtool.validation_sessions.load_active_session', return_value=None):
+        evidence = sl.migrate_storage(root, confirmed=True)
+    assert evidence['originals_preserved'] is True
+    canonical = sl.external_family_dir(root, 'artifact-registry') / 'github-downloads' / old.name
+    assert canonical.read_bytes() == old.read_bytes() == blob
+    verified = verify_download(client, SLUG, RID, AID, root)
+    assert verified['archive_verified'] and Path(verified['file']) == canonical
+    assert load_registry(root)['items'] == before
+    assert not client.download_attempted
+    canonical.write_bytes(b'tampered canonical copy')
+    with pytest.raises(GitHubActionsError, match='integrity'):
+        verify_download(client, SLUG, RID, AID, root)
+    assert old.read_bytes() == blob

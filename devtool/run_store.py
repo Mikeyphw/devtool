@@ -11,16 +11,46 @@ parallel history stores.
 """
 
 from dataclasses import dataclass, field, replace
+from datetime import datetime
+import math
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 import hashlib
 import json
 import os
+import stat
+import tempfile
 import time
 
 _ATTACHMENT_STATES = {"created", "pinned", "tombstoned"}
 _PRIVACY_MODES = {"private", "metadata", "public"}
 _STREAM_KINDS = {"stdout", "stderr", "event", "snapshot"}
+
+
+def _run_timestamp(descriptor: Mapping[str, Any]) -> float | None:
+    """Read legacy epoch and current ISO-8601 RUN timestamps without rewriting history.
+
+    Unknown/malformed timestamps remain inspectable by exact ID and sort last.
+    A bounded time query cannot positively match an unknown timestamp.
+    """
+    value = descriptor.get("created_at")
+    if value is None or value == "":
+        value = descriptor.get("started_at")
+    if value is None or value == "" or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, TypeError, OverflowError):
+        if not isinstance(value, str):
+            return None
+        try:
+            instant = datetime.fromisoformat(value)
+            if instant.tzinfo is None:
+                return None
+            number = instant.timestamp()
+        except (ValueError, OverflowError, OSError):
+            return None
+    return number if math.isfinite(number) else None
 
 
 def _stable_json(value: Any) -> str:
@@ -379,40 +409,105 @@ class RunCatalog:
     references: dict[str, RunReference] = field(default_factory=dict)
     relations: dict[str, RunRelation] = field(default_factory=dict)
 
+    _baseline: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+
     @classmethod
     @guarded_catalog_open
     def open(cls, root: str | Path, *, create: bool = True) -> "RunCatalog":
-        """Open a run catalog.
-
-        ``create=False`` is the observation/query path: it never creates the
-        catalog directory merely because a user asked for history/help/status.
-        Mutation owners call the default ``create=True`` path and ``save()``
-        still creates the directory at the durability boundary.
-        """
+        """Open the canonical catalog; observation never creates storage."""
         root_path = Path(root)
         if create:
             from .storage_layout import ensure_private_storage_dir
             ensure_private_storage_dir(root_path)
         catalog = cls(root=root_path)
-        index = root_path / "catalog.json"
-        if index.exists():
-            raw = json.loads(index.read_text())
-            catalog.runs = {str(k): v for k, v in raw.get("runs", {}).items()}
-            catalog.attachments = {k: AttachmentDescriptor(**v) for k, v in raw.get("attachments", {}).items()}
-            catalog.streams = {k: StreamDescriptor(**({"privacy": "private", **v})) for k, v in raw.get("streams", {}).items()}
-            catalog.events = {k: CoalescedEvent(**v) for k, v in raw.get("events", {}).items()}
-            catalog.references = {k: RunReference(**v) for k, v in raw.get("references", {}).items()}
-            catalog.relations = {k: RunRelation.from_dict(v) for k, v in raw.get("relations", {}).items()}
+        catalog._load(catalog._read())
         return catalog
 
-    def save(self) -> None:
+    def _read(self) -> dict[str, Any]:
+        index = self.root / "catalog.json"
+        if index.is_symlink():
+            raise ValueError("RUN catalog symlink refused")
+        if not index.exists():
+            return {"schema_version": 1}
+        raw = json.loads(index.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or raw.get("schema_version", 1) != 1:
+            raise ValueError("Unsupported RUN catalog schema")
+        return raw
+
+    def _load(self, raw: Mapping[str, Any]) -> None:
+        self.runs = {str(k): v for k, v in raw.get("runs", {}).items()}
+        self.attachments = {k: AttachmentDescriptor(**v) for k, v in raw.get("attachments", {}).items()}
+        self.streams = {k: StreamDescriptor(**({"privacy": "private", **v})) for k, v in raw.get("streams", {}).items()}
+        self.events = {k: CoalescedEvent(**v) for k, v in raw.get("events", {}).items()}
+        self.references = {k: RunReference(**v) for k, v in raw.get("references", {}).items()}
+        self.relations = {k: RunRelation.from_dict(v) for k, v in raw.get("relations", {}).items()}
+        self._baseline = json.loads(_stable_json(self.to_dict(include_private_paths=True)))
+
+    def save(self, *, require_unchanged: bool = False) -> None:
+        """Serialize publication and refuse conflicting concurrent key changes.
+
+        Merge only this instance's changes against its baseline. The existing
+        migration fence remains authoritative for storage cutovers.
+        """
         from .storage_layout import ensure_private_storage_dir
+        from . import host_file_lock
         with storage_writer_guard_for_path(self.root):
             ensure_private_storage_dir(self.root)
-            payload = self.to_dict(include_private_paths=True)
-            tmp = self.root / "catalog.json.tmp"
-            tmp.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
-            os.replace(tmp, self.root / "catalog.json")
+            lock = self.root / ".catalog-write.lock"
+            if lock.is_symlink():
+                raise ValueError("RUN catalog writer lock symlink refused")
+            fd = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            try:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    raise ValueError("RUN catalog writer lock is not regular")
+                host_file_lock.flock(fd, host_file_lock.LOCK_EX)
+                current = type(self)(root=self.root)
+                current._load(self._read())
+                latest = current._baseline
+                if require_unchanged and latest != self._baseline:
+                    raise ValueError("RUN catalog changed since recovery observation; reopen before retry")
+                proposed = json.loads(_stable_json(self.to_dict(include_private_paths=True)))
+                merged = {"schema_version": 1}
+                missing = object()
+                for name in ("runs", "attachments", "streams", "events", "references", "relations"):
+                    before = self._baseline.get(name, {})
+                    after = proposed[name]
+                    live = latest[name]
+                    result = dict(live)
+                    for key in before.keys() | after.keys():
+                        previous = before.get(key, missing)
+                        desired = after.get(key, missing)
+                        actual = live.get(key, missing)
+                        if desired == previous:
+                            continue
+                        if actual != previous and actual != desired:
+                            raise ValueError(f"Concurrent RUN catalog change: {name}/{key}; reopen before retry")
+                        if desired is missing:
+                            result.pop(key, None)
+                        else:
+                            result[key] = desired
+                    merged[name] = result
+                tmp = None
+                try:
+                    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.root,
+                                                     prefix=".catalog-", suffix=".tmp", delete=False) as handle:
+                        tmp = Path(handle.name)
+                        json.dump(merged, handle, indent=2, sort_keys=True)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    os.replace(tmp, self.root / "catalog.json")
+                    if os.name == "posix":
+                        directory_fd = os.open(self.root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+                        try:
+                            os.fsync(directory_fd)
+                        finally:
+                            os.close(directory_fd)
+                    self._load(merged)
+                finally:
+                    if tmp is not None:
+                        tmp.unlink(missing_ok=True)
+            finally:
+                os.close(fd)
 
     def add_run(self, descriptor: Mapping[str, Any]) -> None:
         run_id = str(descriptor.get("run_id") or "")
@@ -576,9 +671,12 @@ class RunCatalog:
 
     def query(self, query: RunQuery) -> list[Mapping[str, Any]]:
         results: list[Mapping[str, Any]] = []
+        timestamps = {key: _run_timestamp(row) for key, row in self.runs.items()}
         ordered = sorted(
             self.runs.items(),
-            key=lambda item: (float(item[1].get("created_at") or item[1].get("started_at") or 0.0), item[0]),
+            key=lambda item: (timestamps[item[0]] is not None,
+                              timestamps[item[0]] if timestamps[item[0]] is not None else 0.0,
+                              item[0]),
             reverse=True,
         )
         for run_id, descriptor in ordered:
@@ -594,10 +692,10 @@ class RunCatalog:
             name = str(descriptor.get("name") or descriptor.get("label") or descriptor.get("command_id") or run_id)
             if query.name_contains and query.name_contains.lower() not in name.lower():
                 continue
-            timestamp = float(descriptor.get("created_at") or descriptor.get("started_at") or 0.0)
-            if query.since is not None and timestamp < query.since:
+            timestamp = timestamps[run_id]
+            if query.since is not None and (timestamp is None or timestamp < query.since):
                 continue
-            if query.until is not None and timestamp > query.until:
+            if query.until is not None and (timestamp is None or timestamp > query.until):
                 continue
             attachments = [a for a in self.attachments.values() if a.run_id == run_id]
             if query.attachment_kind:
