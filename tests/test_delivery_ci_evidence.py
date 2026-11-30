@@ -93,7 +93,7 @@ def test_positive_pass_is_exact_run_and_exact_attempt(ctx):
     assert data['state']=='REQUIRED_CHECKS_PASSED'
     assert data['release_qualified'] is False
     assert data['exact_run_evidence']['verified'] is True
-    assert c.run_calls==[111] and c.job_calls==[(111,1)]
+    assert c.run_calls==[111,111] and c.job_calls==[(111,1)]
     assert status(item['id'],state_root=root)['ci']['exact_run_evidence']['runs'][0]['jobs_scope']=='exact-run-attempt'
 
 
@@ -180,3 +180,17 @@ def test_evidence_can_recover_after_delayed_provider_jobs(ctx):
                                checks=2,interval=1,sleep=after_first)
     assert result['state']=='REQUIRED_CHECKS_PASSED'
     assert [h['state'] for h in result['history']]==['CHECKS_EVIDENCE_PENDING','REQUIRED_CHECKS_PASSED']
+
+
+def test_attempt_changes_after_jobs_never_qualifies(ctx):
+    item, _ = ctx
+    c = Client(item)
+    original = c.run_attempt_jobs
+    def rerun(*args):
+        jobs = original(*args)
+        c.live = dict(c.rows[0], run_attempt=2)
+        return jobs
+    c.run_attempt_jobs = rerun
+    result=observe(ctx,c)
+    assert result['state']=='CHECKS_EVIDENCE_PENDING'
+    assert not result['checks_qualified']

@@ -93,7 +93,7 @@ def fixture_client():
         endpoint=path.split('?',1)[0]
         if endpoint.endswith('/workflows/42'):return WF.copy()
         if endpoint.endswith('/workflows/42/runs'):return {'workflow_runs':[RUN.copy()]}
-        if endpoint.endswith('/runs/23/attempts/2/jobs'):return {'jobs':[JOB.copy()]}
+        if endpoint.endswith('/runs/23/attempts/2/jobs'):return {'jobs':[JOB.copy()], 'total_count':1}
         if endpoint.endswith('/runs/23'):return RUN.copy()
         raise AssertionError(path)
     client._get=get

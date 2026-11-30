@@ -33,14 +33,16 @@ class FakeApi:
         self.remote_status='completed'
         self.remote_conclusion='success'
         self.artifact_missing=False
+    def exact_workflow_runs(self, slug, workflow_id, source, branch):
+        return []
     def get_run(self, slug, rid):
         return {'id':rid,'repository':{'full_name':slug},'head_sha':self.sha,'head_branch':'feature/source',
                 'event':'workflow_dispatch','workflow_id':42,'run_attempt':self.attempt,
                 'status':self.remote_status,'conclusion':self.remote_conclusion}
     def run_attempt_jobs(self, slug, rid, attempt):
-        jobs = [dict(name=f'Python 3.13 / shard {i}/24',run_attempt=1,
+        jobs = [dict(id=i, name=f'Python 3.13 / shard {i}/24',run_attempt=1,
                      conclusion='success',status='completed') for i in range(1,self.job_count+1)]
-        jobs.append({'name':'Summarize all 24 shards (fail closed)', 'run_attempt':1,
+        jobs.append({'id': 999, 'name':'Summarize all 24 shards (fail closed)', 'run_attempt':1,
                      'status':'completed','conclusion':'success'})
         return jobs
 
@@ -509,3 +511,66 @@ def test_ci24_cli_explicit_app_operation_scope(tmp_path,monkeypatch,capsys):
     assert calls==[(SLUG,'actions_dispatch'),(SLUG,'actions_read')]
     assert q.main(['qualify-seal','--repo',str(tmp_path),'--auth','app'])==2
     assert len(calls)==2
+
+def test_existing_unjournaled_ci24_run_never_dispatches(tmp_path,monkeypatch):
+    root=fixture_source(tmp_path,monkeypatch)
+    api=FakeApi();monkeypatch.setattr(api,'exact_workflow_runs',lambda *a:[{'id':1234}])
+    def dispatch(*a,**kw):
+        assert kw['execute'] is False
+        return {'pre_dispatch_sha':SHA,'workflow_id':42,'workflow_path':'.github/workflows/'+q.WORKFLOW}
+    monkeypatch.setattr(q,'dispatch_workflow',dispatch)
+    with pytest.raises(GitHubActionsError,match='never redispatch'):
+        q.ci24_start(root,client=api,slug=SLUG)
+    assert not q._state_path(root,SHA,'ci24').exists()
+
+
+def test_native_ci24_track_adopts_without_dispatch(tmp_path,monkeypatch):
+    root=fixture_source(tmp_path,monkeypatch)
+    with pytest.raises(GitHubActionsError,match='approval'):
+        q.ci24_track(root,approved=False,checks=1)
+    api,_,requests=start(root,monkeypatch,run_id=None)
+    assert q.ci24_track(root,approved=True,checks=1)['qualification_status']=='pending-explicit-run-id'
+    fake_artifacts(monkeypatch,tmp_path)
+    monkeypatch.setattr(q,'_client',lambda _: (api,SLUG))
+    assert q.ci24_track(root,approved=False,explicit_run_id=1234,checks=1)['ci_verified']
+    assert requests==[1]
+
+
+def test_ci24_track_app_resumes_with_only_read_scope(tmp_path, monkeypatch, capsys):
+    from devtool import github_app
+    root = fixture_source(tmp_path, monkeypatch)
+    api, _, requests = start(root, monkeypatch)
+    fake_artifacts(monkeypatch, tmp_path)
+    calls = []
+    monkeypatch.setattr(q, 'resolve_repository', lambda *a: SLUG)
+    monkeypatch.setattr(github_app, 'make_app_client',
+                        lambda slug, capability: calls.append((slug, capability)) or api)
+    assert q.main(['ci24-track', '--repo', str(root), '--auth', 'app', '--checks', '1']) == 0
+    assert json.loads(capsys.readouterr().out)['ci_verified'] is True
+    assert calls == [(SLUG, 'actions_read')]
+    assert requests == [1]
+
+
+def test_ci24_track_app_fresh_dispatch_requires_distinct_scope(tmp_path, monkeypatch):
+    from devtool import github_app
+    root = fixture_source(tmp_path, monkeypatch)
+    api = FakeApi()
+    fake_artifacts(monkeypatch, tmp_path)
+    calls = []
+    posts = []
+    monkeypatch.setattr(q, 'resolve_repository', lambda *a: SLUG)
+    monkeypatch.setattr(github_app, 'make_app_client',
+                        lambda slug, capability: calls.append((slug, capability)) or api)
+    def dispatch(*a, **kw):
+        if kw['execute']:
+            posts.append(1)
+        return {'pre_dispatch_sha': SHA, 'workflow_id': 42,
+                'workflow_path': '.github/workflows/' + q.WORKFLOW,
+                'request_id': 'c'*32, 'run_id': 1234}
+    monkeypatch.setattr(q, 'dispatch_workflow', dispatch)
+    with pytest.raises(GitHubActionsError, match='approval'):
+        q.ci24_track(root, approved=False, auth='app', checks=1)
+    assert calls == [] and posts == []
+    assert q.ci24_track(root, approved=True, auth='app', checks=1)['ci_verified']
+    assert calls == [(SLUG, 'actions_dispatch'), (SLUG, 'actions_read')]
+    assert posts == [1]

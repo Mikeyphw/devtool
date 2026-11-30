@@ -4410,7 +4410,7 @@ def _persist_artifact_execution_record(repo_root: Path, plan: object, result: Op
     row.update({
         "schema_version": 3,
         "run_id": run_id,
-        "operation_id": hashlib.sha256(json.dumps({
+        "artifact_operation_id": hashlib.sha256(json.dumps({
             "artifact": plan.artifact.identities.semantic_sha256,
             "plan": plan.plan_id,
         }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:32],
@@ -4424,6 +4424,9 @@ def _persist_artifact_execution_record(repo_root: Path, plan: object, result: Op
         "artifact_terminal_tree_identity": terminal_tree_identity,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     })
+    # The CLI invocation identity remains immutable. Direct artifact callers
+    # have no earlier invocation identity and use the artifact identity.
+    row.setdefault("operation_id", row["artifact_operation_id"])
     if not ambient_live:
         row.setdefault("created_at", datetime.now(timezone.utc).isoformat())
     catalog.add_run(row)

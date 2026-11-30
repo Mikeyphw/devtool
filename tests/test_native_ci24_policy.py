@@ -217,3 +217,17 @@ def test_only_source_workflows_can_skip_and_require_read_only_proof():
         assert next(s for s in steps if s['name']=='Record executed source tree proof')['if'].startswith("success() && steps.tree_reuse.outputs.reuse != 'true'")
         assert 'tree-proof.json' in steps[-1]['with']['path']
     assert not any('tree_reuse' in f.read_text() for f in (ROOT/'.github/workflows').glob('*.yml') if f.name not in p.WORKFLOWS)
+
+
+def test_native_track_stops_after_verified_tree_reuse_without_exact_pass(source, tmp_path, monkeypatch):
+    root, head, tested, _, _ = source
+    api = FakeApi(tested)
+    fake_artifacts(monkeypatch, tmp_path, tested)
+    calls = fixture_dispatch(monkeypatch, head)
+    monkeypatch.setattr(q, '_client', lambda r: (api, SLUG))
+    monkeypatch.setattr(q, 'sleep', lambda t: pytest.fail('verified tree reuse must not keep polling'))
+    result = q.ci24_track(root, approved=True, checks=3)
+    assert result['state'] == 'PASS_CI24_TREE_REUSED'
+    assert result['tree_verified'] and not result['ci_verified']
+    assert result['qualification_scope'] == 'tree-equivalent'
+    assert calls == [False, False, False]

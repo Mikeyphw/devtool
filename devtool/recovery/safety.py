@@ -219,6 +219,48 @@ def scan_dependencies(mirror:Path, original_repo:str, refs:dict, run,original_re
             'method':'branch-tip textual/static scan; not a complete semantic or cross-repository audit'}
 
 
+def secret_reference_contexts(mirror:Path, refs:dict, names:set[str], run):
+    """Enumerate every branch-tip occurrence of named secret expressions.
+
+    Unlike the historical general scan, a shared blob must be attributed to
+    *each* path/ref. No expression text or credential value is persisted.
+    Incomplete scans are not evidence for a non-required classification.
+    """
+    contexts={name:[] for name in sorted(names)}
+    cache={}; count=0; total=0
+    for ref,sha in sorted(refs.items()):
+        if not ref.startswith(('refs/heads/','refs/tags/')) or not SHA.fullmatch(sha):
+            raise SafetyError('invalid source ref for credential context review')
+        tree=_git(run,mirror,'ls-tree','-r','--long','-z',sha,timeout=180)
+        for item in tree.split('\0'):
+            if not item:continue
+            left,sep,path=item.partition('\t')
+            parts=left.split()
+            if not sep or len(parts)!=4:
+                raise SafetyError('unreadable source tree for credential review')
+            mode,kind,oid,size=parts
+            if kind!='blob':
+                # Submodules may contain workflow consumers outside this tree.
+                if kind=='commit':raise SafetyError('submodule credential scope requires separate review')
+                continue
+            likely=(path.startswith(('.github/','scripts/','tools/')) or
+                    path.endswith(('.sh','.py','.json','.yml','.yaml','.toml','.js','.ts','.md','.properties')))
+            if not likely:continue
+            count+=1
+            if count>MAX_FILES or size=='-' or int(size)>FILE_LIMIT or mode=='120000':
+                raise SafetyError('credential context scan incomplete or unsafe')
+            if oid not in cache:
+                text=_git(run,mirror,'cat-file','blob',oid,timeout=40)
+                if '\0' in text:raise SafetyError('unreadable credential source blob')
+                cache[oid]=[(m[1],ln) for ln,line in enumerate(text.splitlines(),1)
+                            for m in SECRET_EXPR.finditer(line) if m[1] in names]
+            for name,ln in cache[oid]:
+                total+=1
+                if total>MAX_FINDINGS:raise SafetyError('credential context scan exceeds bound')
+                contexts[name].append({'ref':ref,'commit':sha,'path':path,'blob':oid,'line':ln})
+    return contexts
+
+
 def migration_plan(dependencies,objects,old_id,new_id,old_workflows,new_workflows,
                    release_asset_ids=None,ruleset_ids=None):
     """Map only provenance-bound IDs; suggest, never auto-edit historical files."""

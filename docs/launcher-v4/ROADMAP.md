@@ -1,0 +1,50 @@
+# DEVTOOL_UNIFIED_LAUNCHER_V4 — roadmap revision 1
+
+Scope: new architecture program, not a replacement of `docs/DEVTOOL_UNIFIED_ROADMAP.md` or its outstanding promises. This document is a proposed engineering contract within the repository; it does not supersede external governance, grant remote/device/release authority, or modify canonical Showcase. Batch A is evidence and design only; acceptance of the native delivery remains separate.
+
+## Baseline and dependencies
+
+Use `baseline.json`, `inventory.json`, `incident-map.json` and `ARCHITECTURE.md`. The source is the merged controller f5b02e22691c39dd9500de5b766659156336b6c6/tree 4f034b4c04c2a674a5968d06f562463600a7a3d8. PR #56 is separate and remains open/draft on HF06; HF07 has an exact locally reconstructed postimage, not owner-host acceptance. Reconcile the actual integration head and pending HF07 before a later production-code batch; no speculative replay. The roadmap is additive on an independent feature branch. Every successor rechecks the source, active governance, applicable ledgers and native session inventory. Use only the existing normal native Devtool Launcher for delivery; no Ordenator delivery or Showcase executable dependency. A newly built Launcher is not the delivery authority for itself until independently qualified and explicitly selected.
+
+## Milestones
+
+| ID | Batch | Requirement | Acceptance gate |
+|---|---|---|---|
+| M00 | A | Exact baseline and continuity | Verify committed runtime, reconstructed HF06/HF07 trees, current PR readback, governance pins, representative archives and pending owner sessions separately; no mutation of existing state. |
+| M01 | A | Responsibility/complexity and defect inventory | Inventory all tracked Devtool Python and inspected first-party Showcase modules, identify duplication, map ledger references and specify evidence limits; retain unknown paths until independently reviewed. |
+| M02 | A | Architecture contract | Define the native/Launcher/data split, ownership and compatibility, security, permissions, qualification and retirement gates. |
+| M03 | B | Durable dispatch | Crash after RUN registration before transaction, during registration, after commit and before receipt; reconcile by exact operation identity, no fake terminal receipt or replay. |
+| M04 | B | Native arbitration | Lock native mutation scope across package versions, bindings and state-root aliases; canonical repository/worktree/common resources; competing independent process tests. |
+| M05 | B | Recovery | Native resume/adopt/rollback/refuse from canonical evidence, idempotency, stale/unknown/active process handling; preserve original receipts. |
+| M06 | B | Process identity and cancellation | Restricted procfs, PID reuse, inaccessible identity, live/dead/unknown, signals and cancellation with fail-closed proof. |
+| M07 | B | Session/receipt/catalog | ISO timestamps, commit adoption, phase and RUN binding, missing/partial receipt, strict versioned machine results; no false NOT_RUN. |
+| M08 | B | Repository recreation continuity | Actual vs historical/optional credential dependencies, authorized policy revision, stale journal reconciliation, non-destructive continuation; stable repository IDs. |
+| M09 | C | Runtime selection and attestation | Reuse native M2; preserve exact full inventory and interpreter proof, separate target/runtime, invalidate safely at mutation, no stale compatibility shortcuts. |
+| M10 | C | Repository preparation | Origin/numeric identity, missing objects, branch conflicts, dirty tree, separate worktree, guarded fast-forward, existing commit; read-only no writes. |
+| M11 | C | Host capabilities | Android/Termux procfs, hardlink API and permission absence, private/shared storage, dependencies, atomicity, interpreter/shell; capability-negative refusal when no equivalent. |
+| M12 | C | Public native interfaces | Versioned operation/session/recovery/policy/receipt and runtime APIs; complete strict JSON, no private journal introspection by clients. |
+| M13 | C | CI/CI24 and provider observation | One exact repository/PR/HEAD/workflow/attempt/job observer, pagination/retries, canonical separate CI24 evidence, no implicit approval. |
+| M14 | D | Versioned data package | Strict schema, trust and compatibility, no arbitrary orchestration commands; standalone and cumulative semantics distinct. |
+| M15 | D | Safe package loader | Bounded archive and member sizes, canonical paths, no duplicate/traversal/symlink/extraneous entries, pinned authenticity and integrity. |
+| M16 | D | Cumulative registry | Historical payload and identity preservation, explicit authorized transitions, inspect historical routes but no accidental replay. |
+| M17 | D | Unified routing | Launcher reads data and delegates existing native verbs, strict exit/approval propagation, no second mutation engine. |
+| M18 | D | Rich mobile UI | Startup roadmap/current hotfix, narrow portrait layouts, short paths, one foreground input/Live owner; native Textual stays native; exact operation context. |
+| M19 | D | Logging and output | Sanitized private transcript and receipt, strict JSON stdout, diagnostics stderr, actual native exit, Termux toast, manual clipboard fallback only. |
+| M20 | D | Installer and bootstrap | Independently trusted shared Launcher, exact compatibility, staged replacement and rollback, old owned executable cleanup, durable state retained. |
+| M21 | E | Minimal Ordenator | Identical bounded entrypoint + payload/data/config only; no project-specific delivery Python, native recovery, Git, CI or Rich engine. |
+| M22 | E | Declarative configuration | Strict bounded schema; no package-provided downgrade of native security, validation, qualification or approvals. |
+| M23 | E | Private Showcase v3 | Reference data-only package independently qualified; immutable canonical v2 unchanged. |
+| M24 | E | Authoring simplification | Verified copy or exact predecessor, source-bound payload, data updates, reproducible exact package and native integration tests; no shared edits in ordinary project work. |
+| M25 | F | Compatibility | Legacy v3 immutable packages and native ZIP/PYZ semantics preserved; explicit protocol negotiation/refusal, no silent repin. |
+| M26 | F | Consumer migration | Showcase/Devtool, HookLab/AutoNexus, BakaSU/AST, MMRL/ObtainX, XBSctl/xdm-xgo, remaining registered projects; preserve every historical byte, receipt, PR and pending session. |
+| M27 | F | Retire duplicate code | Remove active duplication only after equivalent native/Launcher behavior, source and migration proof; do not delete legacy packages. |
+| M28 | G | Independent qualification | Exact core and Launcher artifacts, actual native lifecycle/fault tests, data package/integrity/installation, applicable host/CI/CI24/device/release separately; no local Gradle. |
+| M29 | G | Controlled promotion | Independent final release verification; explicit permission for canonical Showcase/governance publication; immutable archives and continuity. |
+
+## Implementation policy
+
+B and C are prerequisites to removal of operator-side safeguards; D may develop against the versioned interface but cannot promote without B/C coverage. E depends on D; F depends on E; G follows all. Existing W4/HF07 and historical W0–W10 obligations remain unchanged, including native and physical acceptance. Source-confirmed failures, historical reports, local repairs, owner-host execution and hosted acceptance are separate states. `incident-map.json` is a routing inventory, not a bug closure or release register; revisit its tentative entries and inspect the full pinned ledgers at each relevant milestone. Baseline inspection and tests do not establish acceptance of a different source.
+
+## Completion
+
+Require one authoritative native lifecycle and recovery service; one shared Launcher implementation; zero project-package orchestration engines; no reduction of necessary safeguards; preserved historical payloads and evidence; actual measured total-system complexity reduction. Record explicit permission decisions and independent acceptance evidence. The proposed Launcher version is v4.0.0, not a release declaration. All milestones B–G are pending here. Batch A artifacts are locally auditable; actual owner native apply, PR, CI, CI24 and release remain separate.

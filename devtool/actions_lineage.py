@@ -40,11 +40,10 @@ def _current_head(root: Path) -> str | None:
 
 def _safe_registry(root: Path) -> list[dict[str, Any]]:
     # Unlike load_registry(), this reader NEVER creates a lock, backup or folder.
-    folder = root
-    for part in (".devtool", "artifacts", "registry.json"):
-        folder = folder / part
-        if folder.is_symlink():
-            raise GitHubActionsError("R04 artifact registry path contains a symlink")
+    from .storage_layout import artifact_registry_file
+    folder = artifact_registry_file(root)
+    if folder.is_symlink():
+        raise GitHubActionsError("R04 artifact registry path contains a symlink")
     if not folder.exists():
         return []
     if not folder.is_file() or folder.stat().st_size > MAX_REGISTRY:
@@ -90,16 +89,8 @@ def _archive(root: Path, slug: str, sha: str, rid: int | None,
     meta = item["metadata"]
     if not SHA64.fullmatch(digest) or meta.get("remote_digest") != "sha256:" + digest:
         raise GitHubActionsError("R04 artifact registry digest mismatch")
-    rel = item.get("path")
-    if not isinstance(rel, str) or not rel or Path(rel).is_absolute():
-        raise GitHubActionsError("R04 artifact registry path invalid")
-    # Only the native GitHub download directory is eligible; never hash arbitrary files.
-    base = root / ".devtool" / "artifacts" / "github-downloads"
-    if base.is_symlink() or base.parent.is_symlink() or base.parent.parent.is_symlink():
-        raise GitHubActionsError("R04 downloaded archive folder is a symlink")
-    file = root / rel
-    if file.is_symlink() or file.resolve().parent != base.resolve():
-        raise GitHubActionsError("R04 artifact evidence path escapes canonical download storage")
+    from .actions_artifacts import registered_download_path
+    file = registered_download_path(root, item.get("path"))
     if not file.is_file() or file.stat().st_size > MAX_ARTIFACT:
         return result
     h = hashlib.sha256()

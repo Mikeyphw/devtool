@@ -194,6 +194,25 @@ class ReconcileTests(unittest.TestCase):
         self.assertFalse(report['actions_workflow_registration_complete'])
         self.assertEqual(rr.load_state(self.s)['post_recovery_actions_activation'],'enabled-unqualified')
 
+    def test_stale_missing_secret_inventory_reconciles_only_after_verified_authorization(self):
+        op.reconcile_default(self.s,ack_repo=REPO)
+        state=rr.load_state(self.s)
+        missing=[{'app':'actions','environment':'','name':'BOT_TOKEN'}]
+        state['missing_secret_names']=missing;rr.save_state(self.s,state)
+        with patch.object(rr,'verify_recovery_configuration',return_value={('actions','','BOT_TOKEN')}):
+            op.activate_actions(self.s)
+            self.assertEqual(rr.load_state(self.s)['missing_secret_names'],missing)
+            with patch('devtool.recovery.credentials.post_restore',return_value={'status':'CREDENTIAL_ACCESS_UNVERIFIED'}):
+                with self.assertRaises(rr.Refused):op.activate_actions(self.s,ack_repo=REPO)
+            self.assertEqual(rr.load_state(self.s)['missing_secret_names'],missing)
+            op.activate_actions(self.s,ack_repo=REPO)
+        actual=rr.load_state(self.s)
+        self.assertEqual(actual['missing_secret_names'],[])
+        receipt=self.s/'post-recovery-secret-inventory.json'
+        self.assertEqual(rr.sha256(receipt),actual['post_recovery_secret_inventory_sha256'])
+        self.assertEqual(rr.read_json(receipt)['previous_missing_secret_names'],missing)
+        self.assertFalse(rr.read_json(receipt)['secret_values_verified'])
+
     def test_ci_options_without_pr_do_not_trigger_mutations(self):
         with self.assertRaisesRegex(rr.Refused,'need --pr NUMBER'):
             op.recover_operational(self.s,required=('N03',),

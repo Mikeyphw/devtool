@@ -715,7 +715,7 @@ def _drill_fixture(*, width=60,height=24):
     def get(path):
         calls.append(path)
         if path.split('?')[0].endswith('/runs/23/attempts/2/jobs'):
-            return {'jobs':[deepcopy(_DRILL_JOB),{**deepcopy(_DRILL_JOB),'id':90,'name':'Other job'}]}
+            return {'total_count':2,'jobs':[deepcopy(_DRILL_JOB),{**deepcopy(_DRILL_JOB),'id':90,'name':'Other job'}]}
         if path.endswith('/runs/23'):
             return {**_DRILL_RUN,'repository':{'full_name':_DRILL_REPO},'run_attempt':2}
         raise AssertionError(path)
@@ -900,3 +900,21 @@ print('M6_DRILL_TERMINAL_RESTORED',flush=True)
         child.close();assert child.exitstatus==0
     finally:
         if child.isalive():child.close(force=True)
+
+
+@pytest.mark.parametrize('total',[None,3,201])
+def test_pr_drilldown_refuses_incomplete_exact_attempt_inventory(total):
+    m, client, calls = _drill_fixture()
+    get = client._get
+    def truncated(path):
+        payload = get(path)
+        if '/attempts/2/jobs?' in path:
+            if total is None:
+                payload.pop('total_count')
+            else:
+                payload['total_count'] = total
+        return payload
+    client._get = truncated
+    m.key('enter'); m._consume_drill_fetch()
+    assert m._drill_error.startswith('Read refused') and not m._drill_jobs
+    assert m.last['state'] == 'CHECKS_RUNNING' and len(calls) == 2

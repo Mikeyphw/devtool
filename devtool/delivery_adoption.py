@@ -177,43 +177,12 @@ def _publish_exclusive(source: Path, target: Path) -> None:
     created; an interrupted process may leave an incomplete output, which a
     later attempt must refuse rather than overwrite.
     """
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    fd = os.open(target, flags, 0o600)
-    own = os.fstat(fd)
+    from .host_capabilities import publish_exclusive, file_digest, PublicationError
     try:
-        with os.fdopen(fd, "wb") as output:
-            with source.open("rb") as data:
-                while True:
-                    chunk = data.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    output.write(chunk)
-            output.flush()
-            os.fsync(output.fileno())
-        current = target.lstat()
-        if not stat.S_ISREG(current.st_mode) or (current.st_dev, current.st_ino) != (own.st_dev, own.st_ino):
-            raise AdoptionError("Scaffold output identity changed during publication")
-        if hashlib.sha256(source.read_bytes()).digest() != hashlib.sha256(target.read_bytes()).digest():
-            raise AdoptionError("Scaffold output failed post-write SHA-256 verification")
-        if os.name == "posix":
-            directory_fd = os.open(target.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
-    except BaseException:
-        # If fdopen itself failed, the original descriptor still needs closing.
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        try:
-            current = target.lstat()
-            if (current.st_dev, current.st_ino) == (own.st_dev, own.st_ino):
-                target.unlink()
-        except FileNotFoundError:
-            pass
-        raise
+        publish_exclusive(source, target, file_digest(source))
+    except PublicationError as exc:
+        raise AdoptionError(str(exc)) from exc
+
 
 def scaffold_overlay(repo: Path, payload: Path, plan: Path, output: Path, *,
                      expected_head: str) -> dict[str, Any]:

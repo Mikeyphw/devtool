@@ -79,16 +79,16 @@ def test_new_parser_uses_auto_origin_no_slug_required():
 
 def test_run_artifact_list_rejects_other_run_or_source():
     good=artifact()
-    op=Opener(Response(remote()),Response({'artifacts':[good]}))
+    op=Opener(Response(remote()),Response({'total_count':1,'artifacts':[good]}))
     out=artifact_list(GitHubActionsClient(opener=op),SLUG,RID)
     assert out['artifacts'][0]['head_sha']==SHA
     assert '/actions/runs/225/artifacts?' in op.requests[1].full_url
     bad=dict(good, workflow_run={'id':RID+1,'head_sha':SHA})
     with pytest.raises(GitHubActionsError,match='bound'):
-        artifact_list(GitHubActionsClient(opener=Opener(Response(remote()),Response({'artifacts':[bad]}))),SLUG,RID)
+        artifact_list(GitHubActionsClient(opener=Opener(Response(remote()),Response({'total_count':1,'artifacts':[bad]}))),SLUG,RID)
     bad=dict(good, workflow_run={'id':RID,'head_sha':'b'*40})
     with pytest.raises(GitHubActionsError,match='commit'):
-        artifact_list(GitHubActionsClient(opener=Opener(Response(remote()),Response({'artifacts':[bad]}))),SLUG,RID)
+        artifact_list(GitHubActionsClient(opener=Opener(Response(remote()),Response({'total_count':1,'artifacts':[bad]}))),SLUG,RID)
 
 def test_download_registers_verified_archive_and_no_credentials_on_signed_url(tmp_path):
     b=archive();op=Opener(Response(remote()),Response(artifact()),redirect(),Response(b))
@@ -114,7 +114,9 @@ def test_mismatch_is_discarded_and_not_registered(tmp_path):
     with pytest.raises(GitHubActionsError,match='sha256 mismatch'):
         download_artifact(GitHubActionsClient(opener=op),SLUG,RID,AID,repo(tmp_path))
     assert not load_registry(tmp_path)['items']
+    from devtool.storage_layout import artifact_registry_file
     assert not list((tmp_path/'.devtool/artifacts/github-downloads').glob('*'))
+    assert not list((artifact_registry_file(tmp_path).parent/'github-downloads').glob('*'))
 
 def test_trust_boundaries_before_download(tmp_path):
     cases=[dict(artifact(),expired=True),dict(artifact(),digest=None),
@@ -163,3 +165,20 @@ def test_registered_archive_tampering_fails_closed(tmp_path):
     Path(result['file']).write_bytes(b'corruption')
     with pytest.raises(GitHubActionsError,match='integrity'):
         verify_download(GitHubActionsClient(opener=Opener(Response(remote()),Response(artifact()))),SLUG,RID,AID,r)
+
+
+def test_download_uses_populated_xdg_registry_without_creating_legacy_authority(tmp_path, monkeypatch):
+    from devtool.artifact_registry import save_registry
+    from devtool.storage_layout import artifact_registry_file, external_family_dir
+    monkeypatch.setenv('DEVTOOL_XDG_DIR', str(tmp_path / 'xdg'))
+    r = repo(tmp_path / 'repo')
+    save_registry(r, {'items': [], 'verifications': []})
+    canonical = external_family_dir(r, 'artifact-registry')
+    assert artifact_registry_file(r).parent == canonical
+    b = archive()
+    op = Opener(Response(remote()), Response(artifact()), redirect(), Response(b))
+    result = download_artifact(GitHubActionsClient(opener=op), SLUG, RID, AID, r)
+    assert Path(result['file']).parent == canonical / 'github-downloads'
+    assert not (r / '.devtool/artifacts').exists()
+    assert len(load_registry(r)['items']) == 1
+    assert verify_download(GitHubActionsClient(opener=Opener(Response(remote()), Response(artifact()))), SLUG, RID, AID, r)['archive_verified']

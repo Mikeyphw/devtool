@@ -21,6 +21,9 @@ from urllib.request import Request
 from .actions_runs import _normalize_run
 from .artifact_registry import load_registry, register_paths
 from .github_actions import GitHubActionsClient, GitHubActionsError, _slug
+from .storage_layout import (artifact_registry_file, ensure_private_storage_dir,
+                             legacy_family_dirs, storage_writer_guard_for_path,
+                             _read_marker)
 
 _MAX_ARCHIVE = 256 * 1024 * 1024
 _MAX_TOTAL_UNCOMPRESSED = 512 * 1024 * 1024
@@ -203,14 +206,43 @@ def verify_embedded_debug_receipt(archive: Path, *, slug: str, remote: dict[str,
                 'device_qualified': False, 'qualified_release': False}
 
 
-def _storage(repo_root: Path) -> Path:
-    root = repo_root.resolve()
-    folder = root / ".devtool" / "artifacts" / "github-downloads"
-    for parent in (root / ".devtool", root / ".devtool" / "artifacts", folder):
-        if parent.is_symlink():
-            raise GitHubActionsError("Artifact destination contains a symlink")
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+def _storage(repo_root: Path, *, create: bool = True) -> Path:
+    """Use the same native authority as the registry, including legacy cutover."""
+    folder = artifact_registry_file(repo_root).parent / "github-downloads"
+    if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+        raise GitHubActionsError("Artifact destination contains a symlink or non-directory")
+    if create:
+        ensure_private_storage_dir(folder.parent)
+        folder.mkdir(mode=0o700, exist_ok=True)
+        # Existing legacy directories may be 0755; native file publication
+        # still requires mode 0600 and exclusive identity. XDG is strictly private.
+        ensure_private_storage_dir(folder)
     return folder
+
+
+def registered_download_path(repo_root: Path, value: str) -> Path:
+    """Resolve only canonical downloads; a verified migration may remap legacy records.
+
+    Migration preserves both the old bytes and immutable registry records. Read
+    their canonical copy without rewriting those historical path identities.
+    This helper does not create directories, locks or registry records.
+    """
+    if not isinstance(value, str) or not value or '..' in Path(value).parts:
+        raise GitHubActionsError("Artifact evidence path escapes canonical download storage")
+    root = repo_root.resolve()
+    path = root / value
+    folder = _storage(root, create=False)
+    if path.parent != folder:
+        old = legacy_family_dirs(root, "artifact-registry")[0] / "github-downloads"
+        marker = _read_marker(root, "artifact-registry")
+        if (path.parent != old or marker is None or
+                marker.get("source") != str(old.parent) or
+                marker.get("destination") != str(folder.parent)):
+            raise GitHubActionsError("Artifact evidence path escapes canonical download storage")
+        path = folder / path.name
+    if path.is_symlink() or path.resolve().parent != folder.resolve():
+        raise GitHubActionsError("Artifact evidence path escapes canonical download storage")
+    return path
 
 
 def _download_blob(client: GitHubActionsClient, signed: str, output: Path) -> tuple[str, int]:
@@ -251,34 +283,15 @@ def _publish_verified_archive_no_clobber(source: Path, target: Path, expected: s
     insertion. If killed during the copy, a partial file may remain, which the
     existing-archive SHA-256 recovery gate MUST refuse (not adopt or overwrite).
     """
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    from .host_capabilities import publish_exclusive, PublicationError
     try:
-        fd = os.open(target, flags, 0o600)
+        publish_exclusive(source, target, expected, preserve_failed=True, sync_directory=False)
     except FileExistsError:
         raise GitHubActionsError("Artifact already downloaded; use actions verify instead of overwriting") from None
+    except PublicationError as exc:
+        raise GitHubActionsError("Published archive integrity or exclusive identity verification failed") from exc
     except OSError as exc:
         raise GitHubActionsError("Cannot reserve verified artifact path without overwriting") from exc
-    checksum = hashlib.sha256()
-    try:
-        with os.fdopen(fd, "wb") as output, source.open("rb") as original:
-            initial = os.fstat(output.fileno())
-            if not stat.S_ISREG(initial.st_mode) or initial.st_nlink != 1:
-                raise GitHubActionsError("Exclusive archive target is not an unlinked regular file")
-            for block in iter(lambda: original.read(1024 * 1024), b""):
-                output.write(block)
-                checksum.update(block)
-            output.flush()
-            os.fsync(output.fileno())
-        final = target.stat(follow_symlinks=False)
-        if (not stat.S_ISREG(final.st_mode) or final.st_nlink != 1 or
-            (initial.st_dev, initial.st_ino) != (final.st_dev, final.st_ino) or
-            stat.S_IMODE(final.st_mode) & 0o077 or
-            checksum.hexdigest() != expected or final.st_size != source.stat().st_size):
-            raise GitHubActionsError("Published archive integrity or exclusive identity verification failed")
-    except BaseException:
-        # Intentionally preserve incomplete evidence for explicit inspection.
-        # Never automatically remove or overwrite a path after a possible race.
-        raise
 
 
 def _adopt_existing_verified_archive(repo_root: Path, path: Path, *, slug: str,
@@ -344,48 +357,49 @@ def download_artifact(client: GitHubActionsClient, slug: str, identity: int, art
     remote = _normalize_run(client.get_run(slug, identity), slug, identity)
     artifact = _metadata(client.get_artifact(slug, artifact_id), slug, remote, exact_id=artifact_id)
     expected = _digest(artifact["digest"])
-    folder = _storage(repo_root)
-    target = folder / f"github-{slug.replace('/', '_')}-run{identity}-artifact{artifact_id}-{expected[:16]}.zip"
-    if target.is_symlink():
-        raise GitHubActionsError("Existing artifact path is a symlink")
-    if target.exists():
-        return _adopt_existing_verified_archive(repo_root, target, slug=slug,
-            identity=identity, artifact_id=artifact_id, remote=remote,
-            artifact=artifact, expected=expected)
-    fd, tmp_name = tempfile.mkstemp(prefix=".download-", suffix=".zip", dir=folder)
-    os.close(fd)
-    tmp = Path(tmp_name)
-    try:
-        signed = client.artifact_download_location(slug, artifact_id)
-        actual, size = _download_blob(client, signed, tmp)
-        if actual != expected:
-            raise GitHubActionsError("GitHub artifact sha256 mismatch; discarded archive")
-        zip_check = check_zip(tmp)
-        embedded = verify_embedded_debug_receipt(tmp, slug=slug, remote=remote)
-        _publish_verified_archive_no_clobber(tmp, target, expected)
-        dfd = os.open(folder, os.O_RDONLY)
-        try: os.fsync(dfd)
-        finally: os.close(dfd)
-    finally:
-        tmp.unlink(missing_ok=True)
-    meta = {"producer": "github-actions", "state": "downloaded-unqualified",
-            "remote_repository": slug, "remote_run_id": identity,
-            "remote_run_attempt": remote.get("run_attempt"),
-            "remote_workflow_id": remote.get("workflow_id"),
-            "remote_head_sha": remote.get("head_sha"),
-            "remote_artifact_id": artifact_id,
-            "remote_digest": f"sha256:{expected}", "archive_digest_verified": True,
-            "archive_members": zip_check["members"], "qualified_release": False,
-            "embedded_build_receipt": embedded,
-            "signing_verified": False, "extracted": False, "verification_status": "archive-sha256-only"}
-    records = register_paths(repo_root, [target], metadata=meta)
-    if not records:
-        raise GitHubActionsError("Archive saved but canonical artifact registry did not accept it")
-    return {"phase": "ACTIONS-04", "repository": slug, "run_id": identity,
-            "artifact": artifact, "file": str(target), "sha256": expected,
-            "bytes": size, "zip_validation": zip_check, "embedded_build_receipt": embedded,
-            "registry_id": records[0]["id"], "download_verified": True,
-            "extracted": False, "qualified_release": False}
+    with storage_writer_guard_for_path(artifact_registry_file(repo_root).parent):
+        folder = _storage(repo_root)
+        target = folder / f"github-{slug.replace('/', '_')}-run{identity}-artifact{artifact_id}-{expected[:16]}.zip"
+        if target.is_symlink():
+            raise GitHubActionsError("Existing artifact path is a symlink")
+        if target.exists():
+            return _adopt_existing_verified_archive(repo_root, target, slug=slug,
+                identity=identity, artifact_id=artifact_id, remote=remote,
+                artifact=artifact, expected=expected)
+        fd, tmp_name = tempfile.mkstemp(prefix=".download-", suffix=".zip", dir=folder)
+        os.close(fd)
+        tmp = Path(tmp_name)
+        try:
+            signed = client.artifact_download_location(slug, artifact_id)
+            actual, size = _download_blob(client, signed, tmp)
+            if actual != expected:
+                raise GitHubActionsError("GitHub artifact sha256 mismatch; discarded archive")
+            zip_check = check_zip(tmp)
+            embedded = verify_embedded_debug_receipt(tmp, slug=slug, remote=remote)
+            _publish_verified_archive_no_clobber(tmp, target, expected)
+            dfd = os.open(folder, os.O_RDONLY)
+            try: os.fsync(dfd)
+            finally: os.close(dfd)
+        finally:
+            tmp.unlink(missing_ok=True)
+        meta = {"producer": "github-actions", "state": "downloaded-unqualified",
+                "remote_repository": slug, "remote_run_id": identity,
+                "remote_run_attempt": remote.get("run_attempt"),
+                "remote_workflow_id": remote.get("workflow_id"),
+                "remote_head_sha": remote.get("head_sha"),
+                "remote_artifact_id": artifact_id,
+                "remote_digest": f"sha256:{expected}", "archive_digest_verified": True,
+                "archive_members": zip_check["members"], "qualified_release": False,
+                "embedded_build_receipt": embedded,
+                "signing_verified": False, "extracted": False, "verification_status": "archive-sha256-only"}
+        records = register_paths(repo_root, [target], metadata=meta)
+        if not records:
+            raise GitHubActionsError("Archive saved but canonical artifact registry did not accept it")
+        return {"phase": "ACTIONS-04", "repository": slug, "run_id": identity,
+                "artifact": artifact, "file": str(target), "sha256": expected,
+                "bytes": size, "zip_validation": zip_check, "embedded_build_receipt": embedded,
+                "registry_id": records[0]["id"], "download_verified": True,
+                "extracted": False, "qualified_release": False}
 
 
 def verify_download(client: GitHubActionsClient, slug: str, identity: int, artifact_id: int,
@@ -395,34 +409,34 @@ def verify_download(client: GitHubActionsClient, slug: str, identity: int, artif
     remote = _normalize_run(client.get_run(slug, identity), slug, identity)
     artifact = _metadata(client.get_artifact(slug, artifact_id), slug, remote, exact_id=artifact_id)
     expected = _digest(artifact["digest"])
-    data = load_registry(repo_root)
-    records = [r for r in data.get("items",[]) if isinstance(r,dict) and
-               isinstance(r.get("metadata"),dict) and
-               r["metadata"].get("remote_repository", "").lower() == slug.lower() and
-               r["metadata"].get("remote_run_id") == identity and
-               r["metadata"].get("remote_artifact_id") == artifact_id]
-    if not records:
-        raise GitHubActionsError("No registered download for this GitHub artifact")
-    record = records[0]
-    path = (repo_root.resolve() / str(record.get("path", ""))).resolve()
-    folder = _storage(repo_root)
-    if path.parent != folder or path.is_symlink() or not path.is_file():
-        raise GitHubActionsError("Registered artifact file is missing or outside download storage")
-    h = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda:stream.read(1024 * 1024),b""): h.update(block)
-    if h.hexdigest() != expected or record.get("sha256") != expected:
-        raise GitHubActionsError("Registered artifact archive integrity check failed")
-    zip_check = check_zip(path)
-    embedded = verify_embedded_debug_receipt(path, slug=slug, remote=remote)
-    recorded = record["metadata"].get("embedded_build_receipt")
-    if recorded is not None and recorded.get("receipt_status") != embedded["receipt_status"]:
-        raise GitHubActionsError("Registered embedded receipt evidence differs from current archive")
-    if record["metadata"].get("remote_head_sha") != remote.get("head_sha"):
-        raise GitHubActionsError("Registered artifact remote source commit changed")
-    if record["metadata"].get("remote_run_attempt") != remote.get("run_attempt"):
-        raise GitHubActionsError("Registered artifact belongs to a different workflow attempt")
-    return {"phase":"ACTIONS-04", "repository":slug,"run_id":identity,
-            "artifact_id":artifact_id,"sha256":expected,"file":str(path),
-            "zip_validation":zip_check,"embedded_build_receipt":embedded,
-            "archive_verified":True,"qualified_release":False}
+    with storage_writer_guard_for_path(artifact_registry_file(repo_root).parent):
+        data = load_registry(repo_root)
+        records = [r for r in data.get("items",[]) if isinstance(r,dict) and
+                   isinstance(r.get("metadata"),dict) and
+                   r["metadata"].get("remote_repository", "").lower() == slug.lower() and
+                   r["metadata"].get("remote_run_id") == identity and
+                   r["metadata"].get("remote_artifact_id") == artifact_id]
+        if not records:
+            raise GitHubActionsError("No registered download for this GitHub artifact")
+        record = records[0]
+        path = registered_download_path(repo_root, record.get("path", ""))
+        if not path.is_file():
+            raise GitHubActionsError("Registered artifact file is missing or outside download storage")
+        h = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda:stream.read(1024 * 1024),b""): h.update(block)
+        if h.hexdigest() != expected or record.get("sha256") != expected:
+            raise GitHubActionsError("Registered artifact archive integrity check failed")
+        zip_check = check_zip(path)
+        embedded = verify_embedded_debug_receipt(path, slug=slug, remote=remote)
+        recorded = record["metadata"].get("embedded_build_receipt")
+        if recorded is not None and recorded.get("receipt_status") != embedded["receipt_status"]:
+            raise GitHubActionsError("Registered embedded receipt evidence differs from current archive")
+        if record["metadata"].get("remote_head_sha") != remote.get("head_sha"):
+            raise GitHubActionsError("Registered artifact remote source commit changed")
+        if record["metadata"].get("remote_run_attempt") != remote.get("run_attempt"):
+            raise GitHubActionsError("Registered artifact belongs to a different workflow attempt")
+        return {"phase":"ACTIONS-04", "repository":slug,"run_id":identity,
+                "artifact_id":artifact_id,"sha256":expected,"file":str(path),
+                "zip_validation":zip_check,"embedded_build_receipt":embedded,
+                "archive_verified":True,"qualified_release":False}

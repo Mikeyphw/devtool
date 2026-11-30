@@ -363,3 +363,20 @@ printf ok > "$DEVTOOL_REPO_ROOT/preflight.json"
     discarded = result.metadata["hook_event"]["discarded_python_bytecode_writes"]
     assert any("__pycache__" in path or path.endswith((".pyc", ".pyo")) for path in discarded)
     assert result.metadata["hook_event"]["write_violations"] == []
+
+
+def test_fast_hook_exit_preserves_exit_and_stdout_after_stdin_break(tmp_path):
+    import os
+    import sys
+    from devtool.hooks.engine import _run_live_with_events
+
+    # A payload larger than pipe capacity forces a broken pipe when the child
+    # exits without reading. Preserve the actual failure rather than crash the
+    # parent before collecting output or completing normal cleanup.
+    code, output, _, _ = _run_live_with_events(
+        [sys.executable, '-c', 'import sys; print("child done", flush=True); sys.exit(7)'],
+        cwd=tmp_path, env=dict(os.environ), timeout_seconds=10,
+        activity_label='fast hook', script_label='test', stdin_text='x' * (1024 * 1024),
+    )
+    assert code == 7
+    assert 'child done' in output

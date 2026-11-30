@@ -122,7 +122,7 @@ def test_resume_cli_returns_uncorrelated_candidates_without_post(monkeypatch,tmp
 def test_job_attempt_fetch_scoped_url_and_latest_snapshot(tmp_path):
     run = remote(33,attempt=3)
     job = {'id':99,'run_id':33,'run_attempt':3,'steps':[]}
-    opener=Opener(Response(run),Response({'jobs':[job]}))
+    opener=Opener(Response(run),Response({'total_count':1,'jobs':[job]}))
     out=snapshot(GitHubActionsClient('sensitive',opener=opener),REPO,33,with_jobs=True)
     assert out['jobs_scope']=='exact-run-attempt'
     assert out['jobs'][0]['run_attempt']==3
@@ -130,7 +130,7 @@ def test_job_attempt_fetch_scoped_url_and_latest_snapshot(tmp_path):
     assert len(opener.requests)==2
 
 def test_job_attempt_mismatch_rejected(tmp_path):
-    opener=Opener(Response(remote(33,attempt=2)),Response({'jobs':[{'id':100,'run_attempt':1,'steps':[]}]}))
+    opener=Opener(Response(remote(33,attempt=2)),Response({'total_count':1,'jobs':[{'id':100,'run_attempt':1,'steps':[]}]}))
     with pytest.raises(GitHubActionsError,match='different workflow attempt'):
         snapshot(GitHubActionsClient(opener=opener),REPO,33,with_jobs=True)
 
