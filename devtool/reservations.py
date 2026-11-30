@@ -6,6 +6,9 @@ import hashlib
 import json
 import os
 import re
+import stat
+import subprocess
+import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -83,18 +86,127 @@ def coordinator_path(repo_root: Path) -> Path:
     return state_dir() / "locks" / repo_key(repo_root) / "coordinator.lock"
 
 
+def _worktree_lock_root(repo_root: Path) -> Path | None:
+    """Use Git's worktree-specific administrative directory, not a binding's XDG root."""
+    repo = repo_root.resolve()
+    marker = repo / ".git"
+    if not marker.exists() and not marker.is_symlink():
+        return None  # Non-Git projects retain the existing lock namespace.
+    # Existing generic-project integrations may use an empty .git sentinel.
+    # A nonempty administrative directory/pointer must prove its Git identity.
+    if marker.is_dir() and not marker.is_symlink() and not any(marker.iterdir()):
+        return None
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    try:
+        result = subprocess.run(["git", "-C", str(repo), "rev-parse", "--absolute-git-dir", "--show-toplevel"],
+                                env=env, capture_output=True, text=True, timeout=10, check=True)
+        admin, top = result.stdout.splitlines()
+        gitdir = Path(admin).resolve(strict=True)
+        if Path(top).resolve(strict=True) != repo or not gitdir.is_dir():
+            raise ValueError("Git worktree identity mismatch")
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise ReservationConflict("Cannot establish Git worktree arbitration identity") from exc
+    return gitdir / "devtool-reservations-v1"
+
+
+def common_resource_paths(repo_root: Path, run_id: str) -> tuple[Path, ...]:
+    """Stable common-Git leases for the private recovery-ref RUN namespace.
+
+    Separate branches and detached worktrees remain independent; Git's own ref
+    compare-and-swap is authoritative for publication.
+    """
+    if _worktree_lock_root(repo_root) is None:
+        return ()
+    env={k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
+    env['GIT_NO_REPLACE_OBJECTS']='1'
+    try:
+        root=Path(subprocess.check_output(['git','-C',str(repo_root),'rev-parse',
+              '--path-format=absolute','--git-common-dir'],env=env,text=True,timeout=10).strip()).resolve(strict=True)
+        identities=['run:'+run_id] if run_id else []
+        directory=root/'devtool-reservations-v1'/'common'
+        return tuple(directory/(hashlib.sha256(key.encode()).hexdigest()+'.lock') for key in sorted(identities))
+    except (OSError,ValueError,subprocess.SubprocessError) as exc:
+        raise ReservationConflict('Cannot establish shared Git resource identity') from exc
+
+
+def _root_inventory(repo_root: Path, stable: Path | None = None) -> set[tuple[Path, Path]]:
+    roots = {(state_dir().resolve(), data_dir().resolve())}
+    default = dict(os.environ)
+    default.pop("DEVTOOL_XDG_DIR", None)
+    roots.add((state_dir(default).resolve(), data_dir(default).resolve()))
+    if stable is None:
+        stable = _worktree_lock_root(repo_root)
+    if stable is None:
+        return roots
+    index = stable / "roots.json"
+    if stable.is_symlink() or index.is_symlink():
+        raise ReservationConflict("Unsafe worktree reservation inventory")
+    if not index.exists():
+        return roots
+    try:
+        if index.stat().st_size > 1024 * 1024:
+            raise ValueError("oversized root inventory")
+        raw = json.loads(index.read_text(encoding="utf-8"))
+        if raw.get("schema") != 1 or not isinstance(raw.get("roots"), list) or len(raw["roots"]) > 256:
+            raise ValueError("unknown root inventory schema")
+        for pair in raw["roots"]:
+            if not isinstance(pair, list) or len(pair) != 2 or not all(isinstance(p, str) for p in pair):
+                raise ValueError("invalid root pair")
+            state, data = map(Path, pair)
+            if not all(p.is_absolute() and p.resolve() == p for p in (state, data)):
+                raise ValueError("noncanonical root")
+            roots.add((state, data))
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        raise ReservationConflict("Cannot inspect worktree reservation inventory") from exc
+    return roots
+
+
+@contextmanager
+def _coordinator_lock(path: Path) -> Iterator[IO[str]]:
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if path.parent.is_symlink() or path.is_symlink():
+        raise ReservationConflict("Unsafe coordinator path")
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "r+", encoding="utf-8") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise ReservationConflict("Invalid coordinator lock")
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield handle
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
 @contextmanager
 def reservation_coordinator(repo_root: Path) -> Iterator[IO[str]]:
-    path = coordinator_path(repo_root)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = path.open("a+", encoding="utf-8")
-    try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        yield handle
-    finally:
-        with contextlib.suppress(OSError):
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        handle.close()
+    stable = _worktree_lock_root(repo_root)
+    # Keep the original state-root lock for mixed-version coordination. The
+    # stable worktree gate serializes all upgraded participants across bindings.
+    with contextlib.ExitStack() as stack:
+        if stable is not None:
+            stack.enter_context(_coordinator_lock(stable / "coordinator.lock"))
+            roots = _root_inventory(repo_root, stable)
+            if len(roots) > 256:
+                raise ReservationConflict("Worktree reservation root inventory exceeds bound")
+            payload = {"schema": 1, "roots": sorted([str(a), str(b)] for a, b in roots)}
+            index = stable / "roots.json"
+            if not index.exists() or _read_json(index) != payload:
+                fd, name = tempfile.mkstemp(prefix=".roots-", dir=stable)
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as out:
+                        json.dump(payload, out, sort_keys=True)
+                        out.flush()
+                        os.fsync(out.fileno())
+                    os.replace(name, index)
+                    dirfd = os.open(stable, os.O_RDONLY)
+                    try:
+                        os.fsync(dirfd)
+                    finally:
+                        os.close(dirfd)
+                finally:
+                    Path(name).unlink(missing_ok=True)
+        yield stack.enter_context(_coordinator_lock(coordinator_path(repo_root)))
 
 
 def _pid_is_alive(pid: int) -> bool:
@@ -113,7 +225,7 @@ def _pid_is_alive(pid: int) -> bool:
 
 def _lock_is_held(path: Path) -> bool | None:
     try:
-        with path.open("a+", encoding="utf-8") as handle:
+        with path.open("r+", encoding="utf-8") as handle:
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -121,10 +233,10 @@ def _lock_is_held(path: Path) -> bool | None:
             finally:
                 with contextlib.suppress(OSError):
                     fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    except PermissionError:
-        return None
-    except OSError:
+    except FileNotFoundError:
         return False
+    except OSError:
+        return None
     return False
 
 
@@ -136,24 +248,25 @@ def _read_json(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _run_reservations(repo_root: Path) -> list[Reservation]:
-    root = state_dir() / "locks" / repo_key(repo_root) / "runs"
+def _run_reservations(repo_root: Path, state_root: Path | None = None) -> list[Reservation]:
+    root = (state_root or state_dir()) / "locks" / repo_key(repo_root) / "runs"
     reservations: list[Reservation] = []
     try:
         paths = sorted(root.glob("*.lock"))
-    except OSError:
-        paths = []
+    except OSError as exc:
+        raise ReservationConflict("Cannot enumerate native RUN locks") from exc
     for path in paths:
+        held = _lock_is_held(path)
+        if held is False:
+            continue
         data = _read_json(path)
-        if not data:
+        if not data or held is None:
+            reservations.append(Reservation("run", path.stem, "", (), False, status="unknown", metadata_path=str(path)))
             continue
         try:
             pid = int(data.get("pid") or 0)
         except (TypeError, ValueError):
             pid = 0
-        held = _lock_is_held(path)
-        if held is False or (held is None and not _pid_is_alive(pid)):
-            continue
         raw_paths = data.get("reserved_paths")
         paths_known = bool(data.get("paths_known")) and isinstance(raw_paths, list)
         try:
@@ -175,24 +288,35 @@ def _run_reservations(repo_root: Path) -> list[Reservation]:
     return reservations
 
 
-def _transaction_reservations(repo_root: Path) -> list[Reservation]:
-    root = data_dir() / "transactions" / repo_key(repo_root)
+def _transaction_reservations(repo_root: Path, data_root: Path | None = None) -> list[Reservation]:
+    root = (data_root or data_dir()) / "transactions" / repo_key(repo_root)
     markers: list[Path] = []
     legacy = root / "active.json"
-    if legacy.exists():
+    if legacy.exists() or legacy.is_symlink():
         markers.append(legacy)
     active = root / "active"
+    if active.is_symlink():
+        raise ReservationConflict("Unsafe native transaction marker directory")
     if active.exists():
         markers.extend(sorted(active.glob("*.json")))
     reservations: list[Reservation] = []
     seen: set[str] = set()
     for marker in markers:
-        marker_data = _read_json(marker)
+        marker_data = None if marker.is_symlink() else _read_json(marker)
         if not marker_data:
+            reservations.append(Reservation("transaction", marker.stem, "", (), False, status="unknown", metadata_path=str(marker)))
             continue
         tx_path = Path(str(marker_data.get("path") or ""))
-        tx = _read_json(tx_path) if tx_path.exists() else None
-        data = tx or marker_data
+        if (not tx_path.is_absolute() or tx_path.name != "transaction.json"
+                or tx_path.parent.parent != root or tx_path.is_symlink()
+                or tx_path.parent.is_symlink()):
+            reservations.append(Reservation("transaction", marker.stem, "", (), False, status="unknown", metadata_path=str(marker)))
+            continue
+        tx = _read_json(tx_path) if tx_path.is_file() else None
+        if tx is None or tx.get("repo_root") != str(repo_root.resolve()):
+            reservations.append(Reservation("transaction", marker.stem, "", (), False, status="unknown", metadata_path=str(marker)))
+            continue
+        data = tx
         txid = str(data.get("transaction_id") or marker_data.get("transaction_id") or "")
         identity = txid or str(tx_path)
         if not identity or identity in seen:
@@ -207,7 +331,8 @@ def _transaction_reservations(repo_root: Path) -> list[Reservation]:
             ]
         # Transactions created before scoped reservations are deliberately
         # treated as unknown so a new Devtool cannot race an older rollback.
-        paths_known = int(data.get("schema_version") or 0) >= 3 and isinstance(raw_paths, list)
+        paths_known = (data.get("status") != "initializing" and
+                       int(data.get("schema_version") or 0) >= 3 and isinstance(raw_paths, list))
         try:
             reserved = normalize_paths(str(item) for item in raw_paths or []) if paths_known else ()
         except ReservationConflict:
@@ -229,7 +354,26 @@ def _transaction_reservations(repo_root: Path) -> list[Reservation]:
 
 
 def active_reservations(repo_root: Path) -> list[Reservation]:
-    return [*_run_reservations(repo_root), *_transaction_reservations(repo_root)]
+    if _worktree_lock_root(repo_root) is None:
+        return [*_run_reservations(repo_root), *_transaction_reservations(repo_root)]
+    roots = _root_inventory(repo_root)
+    result: list[Reservation] = []
+    for state in sorted({a for a, _ in roots}):
+        # Legacy exclusive locks in discovered roots block all newer participants.
+        legacy = state / "locks" / repo_key(repo_root) / "run.lock"
+        try:
+            with legacy.open("r+", encoding="utf-8") as handle:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            result.append(Reservation("run", "legacy-exclusive", "", (), False,
+                                      status="locked-or-unknown", metadata_path=str(legacy)))
+        result.extend(_run_reservations(repo_root, state))
+    for data in sorted({b for _, b in roots}):
+        result.extend(_transaction_reservations(repo_root, data))
+    return result
 
 
 def reservations_compatible(

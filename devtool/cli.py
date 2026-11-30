@@ -7878,19 +7878,43 @@ def _register_cli_run_instance(args: argparse.Namespace, raw_argv: list[str], ru
         semantic = __import__("hashlib").sha256(
             __import__("json").dumps({"command": command, "argv": [str(x) for x in raw_argv]}, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()[:32]
+        from .process_identity import boot_token, process_start_token
         catalog = RunCatalog.open(private_run_root(repo))
+        if run_id in catalog.runs:
+            raise RuntimeError("RUN identity already registered; native reconciliation required")
         catalog.add_run({
             "schema_version": 3,
             "run_id": run_id,
             "operation_id": semantic,
             "command_id": command,
             "status": "running",
+            "dispatch_state": "registered",
+            "repo_root": str(repo),
+            "owner_pid": os.getpid(),
+            "owner_process_start": process_start_token(os.getpid()),
+            "owner_boot_id": boot_token(),
+            "transaction_intents": [],
             "invocation_source": _invocation_source_for_args(args),
             "created_at": datetime.now(timezone.utc).isoformat(),
         })
         catalog.save()
     except Exception as exc:
         raise RuntimeError(f"unable to establish canonical RUN identity before {getattr(args, 'command', 'devtool')}: {exc}") from exc
+
+
+def _mark_cli_run_dispatched(args: argparse.Namespace, run_id: str) -> None:
+    from .core_runtime import private_run_root
+    from .run_store import RunCatalog
+    repo = Path(str(getattr(args, "repo", "") or Path.cwd())).expanduser().resolve(strict=False)
+    catalog = RunCatalog.open(private_run_root(repo), create=False)
+    row = dict(catalog.runs.get(run_id, {}))
+    if (row.get("status") != "running" or row.get("dispatch_state") != "registered"
+            or row.get("owner_pid") != os.getpid()):
+        raise RuntimeError("RUN dispatch authority missing or already consumed")
+    row["dispatch_state"] = "dispatched"
+    row["dispatched_at"] = datetime.now(timezone.utc).isoformat()
+    catalog.add_run(row)
+    catalog.save()
 
 
 def _finalize_cli_run_instance(args: argparse.Namespace, run_id: str, *, status: str, exit_code: int) -> None:
@@ -7900,7 +7924,8 @@ def _finalize_cli_run_instance(args: argparse.Namespace, run_id: str, *, status:
         repo = Path(str(getattr(args, "repo", "") or Path.cwd())).expanduser().resolve(strict=False)
         catalog = RunCatalog.open(private_run_root(repo))
         row = dict(catalog.runs.get(run_id, {"run_id": run_id}))
-        row.update({"status": status, "exit_code": int(exit_code), "finished_at": datetime.now(timezone.utc).isoformat()})
+        row.update({"status": status, "exit_code": int(exit_code), "dispatch_state": "terminal",
+                    "finished_at": datetime.now(timezone.utc).isoformat()})
         try:
             from .execution_scheduler_truth import execution_history_root, run_projection_directory
             execution_dir = run_projection_directory(run_id)
@@ -7948,7 +7973,7 @@ def _finalize_cli_run_instance(args: argparse.Namespace, run_id: str, *, status:
         latest_row = dict(latest.runs.get(run_id, {"run_id": run_id}))
         # Only the finalizer's lifecycle/projection fields supersede freshly
         # saved runner fields; a stale snapshot is not a replacement authority.
-        for field in ("status", "exit_code", "finished_at", "execution_attachment_refs",
+        for field in ("status", "exit_code", "finished_at", "dispatch_state", "execution_attachment_refs",
                       "execution_projection_dir", "execution_history_path",
                       "reuse_source_proof_refs", "execution_attachment_warning"):
             if field in row:
@@ -13641,6 +13666,7 @@ def _main_impl(argv: list[str] | None = None) -> int:
             ))
         try:
             try:
+                _mark_cli_run_dispatched(args, event_run_id)
                 if bool(getattr(args, "quiet", False)) and not universal_json:
                     with redirect_stdout(io.StringIO()):
                         code = int(_main_after_parse(raw_argv, parse_argv, passthrough_args, parser, args))

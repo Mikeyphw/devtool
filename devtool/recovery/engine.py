@@ -2164,6 +2164,7 @@ def verify_recovery_configuration(session,state,*,require_all_secrets=False):
                              key='repositories')
             require(any(int(v['id'])==int(state['created_new_id']) for v in selected),
                     'organization selected binding lost: '+x['name'])
+    return known
 
 
 def final_verify(session,state):

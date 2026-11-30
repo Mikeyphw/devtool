@@ -13,6 +13,7 @@ from .reservations import (
     Reservation,
     ReservationConflict,
     assert_reservation_available,
+    common_resource_paths,
     normalize_paths,
     repo_key,
     reservation_coordinator,
@@ -63,6 +64,7 @@ class SingleRunLock:
     _legacy_handle: IO[str] | None = None
     _payload: dict[str, Any] | None = None
     _path: Path | None = None
+    _common_handles: tuple[IO[str], ...] = ()
 
     def acquire(self) -> "SingleRunLock":
         repo_root = self.repo_root.resolve()
@@ -93,14 +95,24 @@ class SingleRunLock:
         run_path = _run_lock_path(repo_root, self.run_id)
         run_path.parent.mkdir(parents=True, exist_ok=True)
         handle: IO[str] | None = None
+        common: list[IO[str]] = []
         try:
+            for path in common_resource_paths(repo_root,self.run_id):
+                path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+                if path.parent.is_symlink() or path.is_symlink():
+                    raise ReservationConflict('Unsafe common Git reservation path')
+                fd=os.open(path,os.O_CREAT|os.O_RDWR|getattr(os,'O_NOFOLLOW',0),0o600)
+                stream=os.fdopen(fd,'r+',encoding='utf-8')
+                common.append(stream)
+                fcntl.flock(stream.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB)
             with reservation_coordinator(repo_root):
                 assert_reservation_available(
                     repo_root,
                     target=self.target,
                     paths=self.reserved_paths,
                     paths_known=self.paths_known,
-                    exclude_run_id=self.run_id,
+                    # A new claimant never owns an existing lease merely by
+                    # presenting its RUN ID (including across state roots).
                     exclude_transaction_id=self.owned_transaction_id,
                 )
                 handle = run_path.open("a+", encoding="utf-8")
@@ -131,10 +143,13 @@ class SingleRunLock:
             with contextlib.suppress(OSError):
                 fcntl.flock(legacy.fileno(), fcntl.LOCK_UN)
             legacy.close()
+            for stream in reversed(common):
+                stream.close()
             if isinstance(exc, ReservationConflict):
                 raise BlockingIOError(str(exc)) from exc
             raise
 
+        self._common_handles = tuple(common)
         self._legacy_handle = legacy
         self._handle = handle
         self._payload = payload
@@ -198,19 +213,21 @@ class SingleRunLock:
         legacy, self._legacy_handle = self._legacy_handle, None
         path, self._path = self._path, None
         self._payload = None
+        common,self._common_handles=self._common_handles,()
         if handle is not None:
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
             finally:
                 handle.close()
-        if path is not None:
-            with contextlib.suppress(OSError):
-                path.unlink()
+        # Keep the lock inode: unlink after unlock can remove a successor
+        # lease acquired on the same inode. Observers ignore unlocked files.
         if legacy is not None:
             try:
                 fcntl.flock(legacy.fileno(), fcntl.LOCK_UN)
             finally:
                 legacy.close()
+        for stream in reversed(common):
+            stream.close()
 
     def __enter__(self) -> "SingleRunLock":
         return self.acquire()

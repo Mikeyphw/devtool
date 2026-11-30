@@ -128,7 +128,11 @@ def run_native(args: argparse.Namespace) -> int:
                 require_independent_backup(session,state)
                 get_new_repo(state)
                 if args.policy is not None:
-                    credentials.bind_post_restore_policy(session,state,args.policy)
+                    policy_value=read_json(args.policy)
+                    if policy_value.get('schema')==2:
+                        credentials.bind_policy_revision(session,state,policy_value,approved=args.record)
+                    else:
+                        credentials.bind_post_restore_policy(session,state,args.policy)
                     state=load_state(session)
                 require(not args.apply_app or args.ack_app_repair==state['repo'],
                         'App repair approval must match exact OWNER/REPO')

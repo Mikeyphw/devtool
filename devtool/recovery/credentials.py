@@ -7,11 +7,13 @@ GitHub App path uses the documented, authorized user installation API.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 from typing import Any
 import urllib.parse
 
@@ -547,6 +549,147 @@ def recheck_before_delete(session: Path, state: dict):
     return report
 
 
+def _review_digest(value):
+    return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+
+def revision_context(session:Path, state:dict, *, scan=False):
+    """Bind a post-recreation review to the original archive and live refs."""
+    rr=_rr()
+    from . import safety, external_dependencies as external
+    root=session/'primary'
+    rr.require(type(state.get('created_new_id')) is int and state['created_new_id']>0,
+               'replacement repository identity missing')
+    rr.get_new_repo(state)
+    saved=rr.read_json(root/'source-refs.json')
+    live=rr.live_refs(state['repo'])
+    expected,_=rr.expected_ref_mapping(state,root,live)
+    allowed={**state.get('fork_seed_refs',{}),**expected}
+    rr.require(live==allowed,'post-restore credential review requires exact restored ref inventory')
+    audit=rr.read_json(root/'dependency-audit.json')
+    rr.require(not audit.get('scan_gaps'),'incomplete dependency audit cannot exclude required credentials')
+    config=rr.read_json(root/'configuration.json')
+    required=set(secret_candidates(config))|{x['name'] for x in external.profile(state['repo'])}
+    candidates={n for n in audit.get('referenced_secret_names',[])
+                if HIGH_RISK.search(n) and n not in ('GITHUB_TOKEN','GH_TOKEN')}
+    bound=session/'credential-policy.json'
+    original=load_policy(bound,state['repo']) if bound.exists() else {'schema':1,'repository':state['repo'],'credentials':[]}
+    required.update(x['name'] for x in original['credentials'])
+    context={'repository':state['repo'],'original_id':state['original_repo_id'],
+             'replacement_id':state['created_new_id'],
+             'original_policy_sha256':state.get('credential_policy_sha256'),
+             'source_refs_sha256':rr.sha256(root/'source-refs.json'),
+             'dependency_audit_sha256':rr.sha256(root/'dependency-audit.json'),
+             'live_refs_sha256':_review_digest(live),'required_names':sorted(required),
+             'source_only_names':sorted(candidates-required)}
+    if scan:
+        # The archived bundle cannot prove foreign fork-seed source.
+        # Do not exclude source-only requirements when any live tip lacks
+        # independently archived bytes.
+        rr.require(set(live.values())<=set(saved.values()),
+                   'unarchived live source requires separate credential review')
+        with tempfile.TemporaryDirectory(prefix='repo-credential-review-') as td:
+            mirror=Path(td)/'source.git'
+            if saved:
+                rr.run(['git','clone','--mirror',root/'source.bundle',mirror],timeout=2400)
+                locations=safety.secret_reference_contexts(mirror,saved,candidates-required,rr.run)
+            else:locations={}
+        context['source_contexts']=locations
+    rr.require(rr.live_refs(state['repo'])==live,'live source changed during credential review')
+    rr.get_new_repo(state)
+    return context
+
+
+def _validate_revision(value, session, state, *, scan=False):
+    rr=_rr()
+    from . import external_dependencies as external
+    rr.require(isinstance(value,dict) and set(value)=={'schema','binding','credentials','reviewed_source_only'},
+               'strict post-restore credential revision schema required')
+    rr.require(value['schema']==2,'post-restore credential revision must use schema 2')
+    actual=revision_context(session,state,scan=scan)
+    locations=actual.pop('source_contexts',None)
+    rr.require(value['binding']==actual,'credential revision source/repository binding drift')
+    original_path=session/'credential-policy.json'
+    original=load_policy(original_path,state['repo']) if original_path.exists() else {'credentials':[]}
+    policy=_verify_policy({'schema':1,'repository':state['repo'],'credentials':value['credentials']},state['repo'])
+    managed={x['name']:x for x in policy['credentials']}
+    rr.require(all(managed.get(x['name'])==x for x in original['credentials']),
+               'revision cannot remove or weaken originally declared credentials')
+    rr.require(set(actual['required_names'])<=set(managed),'revision omits required credential dependency')
+    external.validate_policy(policy)
+    rows=value['reviewed_source_only']
+    rr.require(isinstance(rows,list) and len(rows)<=100,'bounded credential review rows required')
+    reviewed=set()
+    for row in rows:
+        rr.require(isinstance(row,dict) and set(row)=={'name','classification','contexts_sha256'},
+                   'invalid credential review row')
+        name=row['name']
+        rr.require(isinstance(name,str) and name in actual['source_only_names'] and name not in reviewed and name not in managed,
+                   'cannot exclude configured, required, managed or unknown credential')
+        rr.require(row['classification'] in ('historical-only','owner-reviewed-optional') and
+                   isinstance(row['contexts_sha256'],str) and re.fullmatch(r'[0-9a-f]{64}',row['contexts_sha256']),
+                   'invalid credential review classification or evidence digest')
+        if scan:
+            contexts=locations.get(name,[])
+            rr.require(bool(contexts) and _review_digest(contexts)==row['contexts_sha256'],
+                       'credential review does not cover every source occurrence')
+            if row['classification']=='historical-only':
+                rr.require(all(c['path'].endswith('.md') or c['ref'].startswith('refs/tags/') for c in contexts),
+                           'executable branch source cannot be classified historical-only')
+        reviewed.add(name)
+    rr.require(set(actual['source_only_names'])<=set(managed)|reviewed,
+               'source-only dependencies require explicit disposition')
+    return policy, rows
+
+
+def bind_policy_revision(session, state, value, *, approved=False):
+    """Explicitly review a new immutable post-restore policy, not the predelete anchor."""
+    rr=_rr()
+    rr.require(approved and state.get('stage') in ('done','done-with-action-required','done-manual-attested'),
+               'post-restore policy revision requires explicit --record approval and completed restore')
+    rr.verify_pair(session,state);rr.require_independent_backup(session,state)
+    bound=session/'credential-policy.json'
+    if bound.exists() or state.get('credential_policy_sha256'):
+        rr.require(bound.is_file() and not bound.is_symlink() and rr.sha256(bound)==state.get('credential_policy_sha256'),
+                   'original credential policy anchor mismatch')
+    policy,rows=_validate_revision(value,session,state,scan=True)
+    admin=_admin_observation(state['repo'],state['created_new_id'])
+    from . import external_dependencies as external
+    observed=external.observe(policy,expected_target_id=state['created_new_id'],probe_token=False)
+    prior=state.get('external_credential_inventory') or {}
+    rr.require(all(observed['declared_repository_ids'].get(repo)==rid
+                   for repo,rid in prior.get('declared_repository_ids',{}).items() if repo!=state['repo']),
+               'original external repository identity changed')
+    payload={'schema':1,'review':value,'administrator':admin,'external_inventory':observed,
+             'credential_values_verified':False}
+    key=_review_digest(payload)
+    directory=session/'credential-policy-revisions'
+    rr.require(not directory.is_symlink(),'unsafe credential policy revision directory')
+    dest=directory/(key+'.json')
+    if dest.exists():rr.require(rr.read_json(dest)==payload,'credential revision record changed')
+    else:rr.write_json(dest,payload)
+    state['post_restore_policy_revision']={'id':key,'sha256':rr.sha256(dest)}
+    rr.save_state(session,state)
+    return policy
+
+
+def _effective_post_restore_policy(session,state,original):
+    rr=_rr()
+    binding=state.get('post_restore_policy_revision')
+    if not binding:return original,[],state.get('credential_policy_sha256'),state.get('external_credential_inventory')
+    rr.require(isinstance(binding,dict) and set(binding)=={'id','sha256'} and
+               all(isinstance(v,str) and re.fullmatch(r'[0-9a-f]{64}',v) for v in binding.values()),
+               'invalid credential revision anchor')
+    directory=session/'credential-policy-revisions';dest=directory/(binding['id']+'.json')
+    rr.require(not directory.is_symlink() and dest.is_file() and not dest.is_symlink() and rr.sha256(dest)==binding['sha256'],
+               'credential revision provenance mismatch')
+    value=rr.read_json(dest)
+    rr.require(_review_digest(value)==binding['id'],'credential revision content mismatch')
+    rr.verify_pair(session,state)
+    policy,reviewed=_validate_revision(value['review'],session,state)
+    return policy,reviewed,binding['sha256'],value['external_inventory']
+
+
 def post_restore(session:Path, state:dict, *, apply_apps=False, apply_pats=False,
                  record=True) -> dict:
     """Mandatory post-recreation acceptance: unknown != verified.
@@ -561,13 +704,14 @@ def post_restore(session:Path, state:dict, *, apply_apps=False, apply_pats=False
                    'credential policy provenance has changed since preflight or is not anchored')
     policy=load_policy(bound,state['repo']) if bound.exists() else {
         'schema':1,'repository':state['repo'],'credentials':[]}
+    policy,reviewed,effective_sha,prior_inventory=_effective_post_restore_policy(session,state,policy)
     from . import external_dependencies as external
     if apply_apps or apply_pats:
         external.validate_policy(policy)
         # Explicit writes cannot be redirected to a stale or wrong secret host.
         rr.require(type(state.get('created_new_id')) is int,'replacement repository identity missing')
         external.observe(policy, expected_target_id=state.get('created_new_id'),
-                         prior=state.get('external_credential_inventory'), probe_token=True)
+                         prior=prior_inventory, probe_token=True)
     rows=[]
     for item in policy['credentials']:
         if item['kind']=='fine_grained_pat':
@@ -582,14 +726,14 @@ def post_restore(session:Path, state:dict, *, apply_apps=False, apply_pats=False
     source_audit=rr.read_json(source_audit_path) if source_audit_path.is_file() else {}
     candidates=set(secret_candidates(config)) | {
         n for n in source_audit.get('referenced_secret_names',[]) if HIGH_RISK.search(n) and n not in ('GITHUB_TOKEN','GH_TOKEN')}
-    unknown=sorted(candidates - {x['name'] for x in policy['credentials']})
-    federation = external.qualify(session, state, policy)
+    unknown=sorted(candidates - {x['name'] for x in policy['credentials']} - {x['name'] for x in reviewed})
+    federation = external.qualify(session, {**state,'external_credential_inventory':prior_inventory}, policy)
     external_inventory_verified=True
     if policy['credentials'] and not external.applies(state['repo']):
         try:
             rr.require(type(state.get('created_new_id')) is int,'replacement repository identity missing')
             external.observe(policy, expected_target_id=state.get('created_new_id'),
-                             prior=state.get('external_credential_inventory'), probe_token=False)
+                             prior=prior_inventory, probe_token=False)
         except (rr.Refused, OSError, KeyError, ValueError, TypeError):
             external_inventory_verified=False
     if external.applies(state['repo']):
@@ -608,7 +752,8 @@ def post_restore(session:Path, state:dict, *, apply_apps=False, apply_pats=False
     result={'schema':1,'repo':state['repo'],'replacement_id':state.get('created_new_id'),
             'federation':federation,
             'external_inventory_verified':external_inventory_verified,
-            'policy_sha256':expected,'credential_results':rows,'unclassified':unknown,
+            'policy_sha256':expected,'effective_policy_sha256':effective_sha,
+            'reviewed_source_only':reviewed,'credential_results':rows,'unclassified':unknown,
             'status':'verified' if verified else 'CREDENTIAL_ACCESS_UNVERIFIED',
             'secret_presence_is_not_permission_proof':True}
     if record:
@@ -660,3 +805,33 @@ def bind_post_restore_policy(session:Path, state:dict, policy_path:Path)->dict:
     state['credential_policy_sha256']=digest
     rr.save_state(session,state)
     return value
+
+
+def main(argv=None):
+    """Read-only source-bound credential review input, no remote mutation."""
+    import argparse
+    parser=argparse.ArgumentParser(description='Inspect exact post-restore credential review context')
+    parser.add_argument('--session',type=Path,required=True)
+    parser.add_argument('--review-plan',action='store_true',required=True)
+    args=parser.parse_args(argv)
+    rr=_rr()
+    try:
+        session=args.session.expanduser().resolve(strict=True)
+        state=rr.load_state(session)
+        rr.require(state.get('stage') in ('done','done-with-action-required','done-manual-attested'),
+                   'credential review requires completed restore')
+        rr.verify_pair(session,state);rr.require_independent_backup(session,state)
+        context=revision_context(session,state,scan=True)
+        locations=context.pop('source_contexts')
+        print(json.dumps({'schema':'devtool.recovery.credential-review.v1','ok':True,
+                          'binding':context,'contexts':locations,
+                          'context_digests':{n:_review_digest(rows) for n,rows in locations.items()},
+                          'approval_required':True,'remote_mutation_authorized':False},sort_keys=True))
+    except (rr.Refused,OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
+        print(json.dumps({'schema':'devtool.recovery.credential-review.v1','ok':False,'error':str(exc)},sort_keys=True))
+        return 2
+    return 0
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

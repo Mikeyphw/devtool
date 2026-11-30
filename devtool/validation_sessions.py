@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from .process_identity import observe_process, process_start_token as _process_start_token
 from .storage_layout import ensure_private_storage_dir, guarded_validation_write, guarded_validation_context, storage_writer_guard_for_path
 
 """Durable, resumable validation sessions.
@@ -284,27 +285,9 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _process_start_token(pid: int) -> str:
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").split()
-        return fields[21] if len(fields) > 21 else ""
-    except OSError:
-        return ""
-
-
 def _process_is_alive(pid: int, start_token: str = "") -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    current = _process_start_token(pid)
-    return not start_token or not current or current == start_token
+    # Cleared owners use pid=0; all uncertain positive identities block recovery.
+    return pid > 0 and observe_process(pid, start_token) != "dead"
 
 
 def session_root(repo_root: Path) -> Path:

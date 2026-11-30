@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from .process_identity import observe_process, process_start_token as _process_start_token
 from .artifacts import preview_artifact, read_delete_manifest
 from .models import OperationResult
 from .reservations import ReservationConflict, active_reservations, assert_reservation_available, normalize_paths, reservation_coordinator
@@ -142,28 +143,10 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-def _process_start_token(pid: int) -> str:
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace").split()
-        return fields[21] if len(fields) > 21 else ""
-    except OSError:
-        return ""
-
-
-
 def _process_is_alive(pid: int, start_token: str = "") -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    current = _process_start_token(pid)
-    return not start_token or not current or current == start_token
+    # Cleared owners use pid=0; all uncertain positive identities block recovery.
+    return pid > 0 and observe_process(pid, start_token) != "dead"
+
 
 def _safe_rel(text: str) -> Path:
     rel = Path(str(text).strip())
@@ -1162,6 +1145,11 @@ def create_apply_transaction(
                 seen.add(rel)
                 affected.append(rel)
     transaction_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:12]
+    # Persist the exact transaction allocation in the canonical RUN before
+    # creating directories, recovery refs or a transaction journal. A crash
+    # in bootstrap cannot masquerade as a never-dispatched operation.
+    from .run_recovery import record_transaction_intent
+    record_transaction_intent(repo_root, transaction_id)
     tx_dir = _transaction_dir(repo_root, transaction_id)
     backup_dir = tx_dir / "backup"
     tx_dir.mkdir(parents=True, exist_ok=False, mode=0o700)
@@ -1201,7 +1189,19 @@ def create_apply_transaction(
         "overlay_bundle": "apply-overlays",
         "snapshot": "apply-snapshot",
     }.get(artifact_type, f"apply-{artifact_type}")
-    git_state = _capture_git_state(repo_root, tx_dir)
+    # Publish a durable bootstrap checkpoint before creating Git recovery
+    # refs or a linked transaction worktree. An interrupted bootstrap is not
+    # a rollback-ready transaction and must never be silently discarded.
+    bootstrap = {
+        "schema_version": 4, "status": "initializing",
+        "transaction_id": transaction_id, "path": str(_transaction_file(tx_dir)),
+        "repo_root": str(repo_root), "artifact": str(artifact_path),
+        "artifact_name": artifact_path.name, "artifact_type": artifact_type,
+        "backup_dir": str(backup_dir), "run_id": run_id, "origin_run_id": run_id,
+        "pid": os.getpid(), "process_start": _process_start_token(os.getpid()),
+        "started_at": _utc_now(), "updated_at": _utc_now(),
+        "target": "", "reserved_paths": [], "affected_paths": entries,
+    }
     requested_isolation = requested_transaction_isolation()
     created_recovery_refs: tuple[dict[str, str], ...] = ()
     isolation: dict[str, Any] = {
@@ -1216,6 +1216,10 @@ def create_apply_transaction(
     }
 
     try:
+        with reservation_coordinator(repo_root):
+            _atomic_write_json(_transaction_file(tx_dir), bootstrap)
+            _write_transaction_active_marker(_transaction_file(tx_dir), bootstrap)
+        git_state = _capture_git_state(repo_root, tx_dir)
         git_recovery, created_recovery_refs = establish_git_transaction_recovery(
             repo_root,
             transaction_id=transaction_id,
@@ -1227,7 +1231,7 @@ def create_apply_transaction(
         )
         tx = {
             "schema_version": 4,
-            "status": "active",
+            "status": "initializing",
             "transaction_id": transaction_id,
             "path": str(_transaction_file(tx_dir)),
             "repo_root": str(repo_root),
@@ -1242,6 +1246,7 @@ def create_apply_transaction(
             "pid": os.getpid(),
             "process_start": _process_start_token(os.getpid()),
             "run_id": run_id,
+            "origin_run_id": run_id,
             "target": os.environ.get("DEVTOOL_ACTIVE_TARGET", ""),
             "reserved_paths": [str(item.get("path") or "") for item in entries],
             "affected_paths": entries,
@@ -1294,7 +1299,18 @@ def create_apply_transaction(
         # journal so a failed recovery bootstrap never looks resumable.
         cleanup_transaction_worktree(repo_root, isolation)
         cleanup_created_recovery_refs(repo_root, created_recovery_refs)
-        shutil.rmtree(tx_dir, ignore_errors=True)
+        with reservation_coordinator(repo_root):
+            _remove_active_marker(repo_root, _transaction_file(tx_dir), transaction_id)
+            shutil.rmtree(tx_dir, ignore_errors=True)
+            # Only an empty marker directory with no other initializing or
+            # active transaction can be removed. Publication uses this gate.
+            root = transaction_root(repo_root)
+            active = _active_dir(repo_root)
+            if active.is_dir() and not active.is_symlink() and all(p == active for p in root.iterdir()):
+                try:
+                    active.rmdir()
+                except OSError:
+                    pass
         raise
 
 
@@ -1779,6 +1795,18 @@ def rollback_transaction(
         backup_dir = Path(str(tx.get("backup_dir") or path.parent / "backup")).resolve()
         entries = [item for item in tx.get("affected_paths", []) or [] if isinstance(item, dict)]
         previous_status = str(tx.get("status") or "")
+        if previous_status == "initializing":
+            # No complete backup or mutation checkpoint exists. Leave the
+            # bootstrap journal and reservation unchanged for native review.
+            receipt = RollbackReceipt(
+                state="unavailable", verified=False, phase="evidence", transaction=str(path),
+                reason=reason, resumable=False, partial=False,
+                error="transaction bootstrap incomplete; recovery evidence requires review",
+                repository_scope="unavailable", git_scope="unavailable", hook_scope="unavailable", external_scope="unavailable",
+            )
+            return OperationResult("apply-rollback", argv, 2, time.perf_counter() - start,
+                                   receipt.error, [], failure_kind="rollback_unavailable",
+                                   metadata=_rollback_receipt_metadata(receipt))
 
         # All refusal checks happen before any target/index/HEAD mutation.
         _preflight_git_restore(repo_root, tx)

@@ -65,7 +65,9 @@ def credential_receipt(session, state):
         row=rr.read_json(path)
         valid=(isinstance(expected,str) and len(expected)==64 and rr.sha256(path)==expected and
                row.get('repo')==state.get('repo') and row.get('replacement_id')==state.get('created_new_id') and
-               row.get('policy_sha256')==state.get('credential_policy_sha256') and row.get('status')==saved_status)
+               row.get('policy_sha256')==state.get('credential_policy_sha256') and row.get('status')==saved_status and
+               row.get('effective_policy_sha256',row.get('policy_sha256'))==
+               (state.get('post_restore_policy_revision') or {}).get('sha256',state.get('credential_policy_sha256')))
         if not valid:
             return {'status':'EVIDENCE_UNANCHORED_OR_MISMATCHED','recorded_status':saved_status,
                     'provenance_verified':False,'live_verified':False}

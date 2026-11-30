@@ -236,13 +236,16 @@ def activate_actions(session: Path, *, ack_repo: str | None = None):
         rr.verify_pair(session,state)
         rr.require_independent_backup(session,state)
         _exact_reconciled_refs(session,state)
-        rr.verify_recovery_configuration(session,state,require_all_secrets=True)
+        observed_names=rr.verify_recovery_configuration(session,state,require_all_secrets=True)
         repo=state['repo']
         saved=rr.read_json(session/'primary'/'actions'/'permissions.json')
         rr.require(saved.get('enabled') is True,
                    'Actions were not originally enabled; refuse activation')
-        rr.require(not state.get('missing_secret_names'),
-                   'missing secret values require explicit recovery before Actions')
+        missing=state.get('missing_secret_names',[])
+        if missing:
+            rr.require(isinstance(observed_names,set) and all(
+                (x['app'],x['environment'],x['name']) in observed_names for x in missing),
+                'missing secret names require verified scoped inventory before Actions')
         endpoint=f'repos/{repo}/actions/permissions'
         policy=rr.api(endpoint)
         desired={k:saved[k] for k in ('allowed_actions','sha_pinning_required') if k in saved}
@@ -260,6 +263,28 @@ def activate_actions(session: Path, *, ack_repo: str | None = None):
         proof=credentials.post_restore(session,state,apply_apps=False,apply_pats=False,record=True)
         rr.require(proof.get('status')=='verified',
                    'external credential authorization and required federation evidence unverified; Actions activation refused')
+        if missing:
+            # Only after explicit activation approval and independent credential
+            # authorization. Preserve the original unresolved journal as evidence.
+            rr.get_new_repo(state)
+            receipt={'schema':1,'repo':repo,'replacement_id':state['created_new_id'],
+                     'previous_missing_secret_names':missing,'observed_at':rr.now(),
+                     'classification':'SCOPED_NAMES_OBSERVED','secret_values_verified':False,
+                     'credential_authorization_verified':True}
+            rr.require(not state.get('post_recovery_secret_inventory_sha256'),
+                       'prior secret inventory reconciliation already recorded')
+            receipt_path=session/'post-recovery-secret-inventory.json'
+            # A crash between receipt publication and state publication is
+            # resumable only if the original evidence is exactly the same.
+            if receipt_path.exists():
+                previous=rr.read_json(receipt_path)
+                rr.require({k:v for k,v in previous.items() if k!='observed_at'}==
+                           {k:v for k,v in receipt.items() if k!='observed_at'},
+                           'secret inventory reconciliation evidence drift')
+            else:
+                rr.write_json(receipt_path,receipt)
+            state['post_recovery_secret_inventory_sha256']=rr.sha256(receipt_path)
+            state['missing_secret_names']=[]
         state['post_recovery_actions_activation']='intent'
         rr.save_state(session,state)
         rr.restore_actions_enabled_after_safety(session,state,unresolved=False)
