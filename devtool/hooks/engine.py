@@ -166,15 +166,12 @@ def _run_live_with_events(
                 proc.stdin.write("\n")
             proc.stdin.flush()
         except BrokenPipeError:
-            # A child may exit before reading its optional stdin payload.
-            # As with communicate(), preserve its actual exit status and
-            # continue collecting output and enforcing hook write policy.
+            # A hook can exit or close stdin before consuming the payload.
+            # Drain its output and preserve its exit status and mutation checks.
             pass
         finally:
-            try:
+            with contextlib.suppress(BrokenPipeError):
                 proc.stdin.close()
-            except BrokenPipeError:
-                pass
     reader_done = False
 
     def append(text: str) -> None:

@@ -498,6 +498,20 @@ def test_ci24_gateway_exhaustion_preserves_dispatch_and_verification(tmp_path,mo
     assert again['state']=='WAITING_REMOTE' and requests==[1]
 
 
+def test_ci24_cli_explicit_app_operation_scope(tmp_path,monkeypatch,capsys):
+    from devtool import github_app
+    calls=[];client=object()
+    monkeypatch.setattr(q,'resolve_repository',lambda *a:SLUG)
+    monkeypatch.setattr(github_app,'make_app_client',lambda slug,capability:calls.append((slug,capability)) or client)
+    monkeypatch.setattr(q,'ci24_start',lambda root,**kw: {'client_bound':kw['client'] is client})
+    monkeypatch.setattr(q,'ci24_resume',lambda root,**kw: {'client_bound':kw['client'] is client})
+    for op in ('ci24-start','ci24-resume'):
+        assert q.main([op,'--repo',str(tmp_path),'--auth','app'])==0
+        assert json.loads(capsys.readouterr().out)['client_bound'] is True
+    assert calls==[(SLUG,'actions_dispatch'),(SLUG,'actions_read')]
+    assert q.main(['qualify-seal','--repo',str(tmp_path),'--auth','app'])==2
+    assert len(calls)==2
+
 def test_existing_unjournaled_ci24_run_never_dispatches(tmp_path,monkeypatch):
     root=fixture_source(tmp_path,monkeypatch)
     api=FakeApi();monkeypatch.setattr(api,'exact_workflow_runs',lambda *a:[{'id':1234}])
@@ -520,3 +534,43 @@ def test_native_ci24_track_adopts_without_dispatch(tmp_path,monkeypatch):
     monkeypatch.setattr(q,'_client',lambda _: (api,SLUG))
     assert q.ci24_track(root,approved=False,explicit_run_id=1234,checks=1)['ci_verified']
     assert requests==[1]
+
+
+def test_ci24_track_app_resumes_with_only_read_scope(tmp_path, monkeypatch, capsys):
+    from devtool import github_app
+    root = fixture_source(tmp_path, monkeypatch)
+    api, _, requests = start(root, monkeypatch)
+    fake_artifacts(monkeypatch, tmp_path)
+    calls = []
+    monkeypatch.setattr(q, 'resolve_repository', lambda *a: SLUG)
+    monkeypatch.setattr(github_app, 'make_app_client',
+                        lambda slug, capability: calls.append((slug, capability)) or api)
+    assert q.main(['ci24-track', '--repo', str(root), '--auth', 'app', '--checks', '1']) == 0
+    assert json.loads(capsys.readouterr().out)['ci_verified'] is True
+    assert calls == [(SLUG, 'actions_read')]
+    assert requests == [1]
+
+
+def test_ci24_track_app_fresh_dispatch_requires_distinct_scope(tmp_path, monkeypatch):
+    from devtool import github_app
+    root = fixture_source(tmp_path, monkeypatch)
+    api = FakeApi()
+    fake_artifacts(monkeypatch, tmp_path)
+    calls = []
+    posts = []
+    monkeypatch.setattr(q, 'resolve_repository', lambda *a: SLUG)
+    monkeypatch.setattr(github_app, 'make_app_client',
+                        lambda slug, capability: calls.append((slug, capability)) or api)
+    def dispatch(*a, **kw):
+        if kw['execute']:
+            posts.append(1)
+        return {'pre_dispatch_sha': SHA, 'workflow_id': 42,
+                'workflow_path': '.github/workflows/' + q.WORKFLOW,
+                'request_id': 'c'*32, 'run_id': 1234}
+    monkeypatch.setattr(q, 'dispatch_workflow', dispatch)
+    with pytest.raises(GitHubActionsError, match='approval'):
+        q.ci24_track(root, approved=False, auth='app', checks=1)
+    assert calls == [] and posts == []
+    assert q.ci24_track(root, approved=True, auth='app', checks=1)['ci_verified']
+    assert calls == [(SLUG, 'actions_dispatch'), (SLUG, 'actions_read')]
+    assert posts == [1]
