@@ -79,16 +79,16 @@ def test_new_parser_uses_auto_origin_no_slug_required():
 
 def test_run_artifact_list_rejects_other_run_or_source():
     good=artifact()
-    op=Opener(Response(remote()),Response({'artifacts':[good]}))
+    op=Opener(Response(remote()),Response({'total_count':1,'artifacts':[good]}))
     out=artifact_list(GitHubActionsClient(opener=op),SLUG,RID)
     assert out['artifacts'][0]['head_sha']==SHA
     assert '/actions/runs/225/artifacts?' in op.requests[1].full_url
     bad=dict(good, workflow_run={'id':RID+1,'head_sha':SHA})
     with pytest.raises(GitHubActionsError,match='bound'):
-        artifact_list(GitHubActionsClient(opener=Opener(Response(remote()),Response({'artifacts':[bad]}))),SLUG,RID)
+        artifact_list(GitHubActionsClient(opener=Opener(Response(remote()),Response({'total_count':1,'artifacts':[bad]}))),SLUG,RID)
     bad=dict(good, workflow_run={'id':RID,'head_sha':'b'*40})
     with pytest.raises(GitHubActionsError,match='commit'):
-        artifact_list(GitHubActionsClient(opener=Opener(Response(remote()),Response({'artifacts':[bad]}))),SLUG,RID)
+        artifact_list(GitHubActionsClient(opener=Opener(Response(remote()),Response({'total_count':1,'artifacts':[bad]}))),SLUG,RID)
 
 def test_download_registers_verified_archive_and_no_credentials_on_signed_url(tmp_path):
     b=archive();op=Opener(Response(remote()),Response(artifact()),redirect(),Response(b))

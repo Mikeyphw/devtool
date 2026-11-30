@@ -24,6 +24,8 @@ from ..transactions import (
     _process_is_alive,
     transaction_recovery_diagnostics,
     transaction_root,
+    resumable_result_publication,
+    _verify_primary_checkout_unchanged_for_integration,
 )
 
 _MAX_MARKERS = 256
@@ -127,6 +129,13 @@ def _one(repo: Path, tx_path: Path, tx: dict[str, Any]) -> dict[str, Any]:
                 _preflight_live_target_guards(repo, entries)
             except (RuntimeError, ValueError, OSError) as exc:
                 blockers.append(f"{type(exc).__name__}: {exc}"[:280])
+    elif status == "validated-uncommitted" and not blockers:
+        try:
+            if resumable_result_publication(tx_path) is None:
+                raise RuntimeError("validated isolated result publication not proven")
+            _verify_primary_checkout_unchanged_for_integration(repo, tx)
+        except (RuntimeError, ValueError, OSError) as exc:
+            blockers.append(f"{type(exc).__name__}: {exc}"[:280])
     elif not blockers and status in {"rollback-failed", "rollback-requested", "rollback-staging", "rollback-restoring", "rollback-verifying"}:
         # Existing canonical guards are read-only; this is diagnostic parity,
         # never a durable permission to mutate on a later invocation.
@@ -143,7 +152,7 @@ def _one(repo: Path, tx_path: Path, tx: dict[str, Any]) -> dict[str, Any]:
         blockers.append("not an explicitly requested rollback-retry phase; inspect pending validation/publication first")
     if phase.get("missing_checkpoint_paths"):
         blockers.append("missing persisted rollback checkpoint")
-    classification = "live_owner" if live else "blocked" if blockers else "explicit_rollback_preflight_clear" if status == "backup-ready" else "retry_preflight_clear"
+    classification = "live_owner" if live else "blocked" if blockers else "explicit_rollback_preflight_clear" if status == "backup-ready" else "publication_preflight_clear" if status == "validated-uncommitted" else "retry_preflight_clear"
     # Only the canonical existing rollback command may make recovery decisions.
     historical_review = {"eligible": False, "command": ""}
     if status == "rollback-failed" and identity:
@@ -161,8 +170,8 @@ def _one(repo: Path, tx_path: Path, tx: dict[str, Any]) -> dict[str, Any]:
         "owner_live": live, "affected_paths": len(entries),
         "checkpoint_paths": len(phase.get("checkpoint_paths") or []),
         "classification": classification, "blockers": blockers,
-        "rollback_retry_preflight": "clear_at_observation_only" if not blockers else "not_established",
-        "existing_command": (f"devtool rollback --transaction {identity}" if not blockers and identity else ""),
+        "rollback_retry_preflight": "clear_at_observation_only" if classification in {"explicit_rollback_preflight_clear", "retry_preflight_clear"} else "not_established",
+        "existing_command": (f"devtool rollback --transaction {identity}" if classification in {"explicit_rollback_preflight_clear", "retry_preflight_clear"} and identity else ""),
         "automatic_recovery_authorized": False,
     }
 
@@ -250,10 +259,10 @@ def overlay_recovery_plan(repo_root: Path, *, transaction: str = "", limit: int 
         if not rows:
             issues.append({"kind": "transaction_not_found", "name": selector, "detail": "Exact active transaction ID required; archived transactions are not rollback targets"})
     life = _life_runs(repo, limit=max(1, min(int(limit), 50)))
-    disposition = "manual_review" if issues or any(r["classification"] not in {"retry_preflight_clear", "explicit_rollback_preflight_clear"} for r in rows) else "inspect_only"
+    disposition = "manual_review" if issues or any(r["classification"] not in {"retry_preflight_clear", "explicit_rollback_preflight_clear", "publication_preflight_clear"} for r in rows) else "inspect_only"
     return {"schema_version": 1, "producer": "devtool-overlay-r06d-recovery-plan",
             "repo": str(repo), "read_only": True, "mutation_performed": False,
             "safe_to_auto_recover": False, "safe_to_delete_artifact": False,
             "decision": disposition, "active_transactions": rows,
             "marker_issues": issues, "life": life,
-            "next_step": "Review exact durable checkpoints and source identity. Only existing explicit rollback may recover a verified isolated precommit apply or retry rollback; for ahead-of-HEAD preflight-only rollback failures use `devtool transaction inspect FULL_ID` before considering marker-only retirement. Never auto-retire or delete retained LIFE artifacts."}
+            "next_step": "Review exact durable checkpoints and source identity. Use explicit native recovery for verified isolated precommit rollback, rollback retry or sealed result publication; for ahead-of-HEAD preflight-only rollback failures use `devtool transaction inspect FULL_ID` before considering marker-only retirement. Never auto-retire or delete retained LIFE artifacts."}

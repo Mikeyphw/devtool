@@ -472,6 +472,40 @@ def status(identity: str, *, state_root: Path | None = None, inspect_git: bool =
     return _status_record(_read(_path(folder, identity)), inspect_git=inspect_git)
 
 
+
+def inventory(repo: Path, *, limit: int = 1024) -> list[dict[str, Any]]:
+    """Read-only canonical session inventory, scoped by repository and branch.
+
+    A moved checkout or a duplicate journal is evidence requiring reconciliation,
+    not an invitation to create a new session.
+    """
+    from .xdg import state_roots
+    identity = _identity(repo, head=None, base='main')
+    found = []
+    seen = set()
+    scanned = 0
+    for directory in dict.fromkeys(root / 'delivery' / 'sessions' for root in state_roots()):
+        if not directory.exists() and not directory.is_symlink():
+            continue
+        _directory(directory,create=False)
+        for path in sorted(directory.glob('*.json')):
+            scanned += 1
+            if scanned > limit:
+                raise DeliverySessionError('Delivery inventory exceeds bounded session count')
+            if not _HEX32.fullmatch(path.stem):
+                raise DeliverySessionError('Unexpected native session identity')
+            record = _read(path)
+            if record.get('repository','').casefold()!=identity['repository'].casefold() or record.get('head')!=identity['head']:
+                continue
+            if path.stem in seen:
+                raise DeliverySessionError('Conflicting canonical and legacy delivery journals')
+            seen.add(path.stem)
+            row = _status_record(record)
+            if record.get('repo_root')!=identity['repo_root'] or record.get('git_dir')!=identity['git_dir']:
+                row['source_binding']='conflicting-worktree'; row['resumable']=False
+            found.append(row)
+    return found
+
 def _m8_pending(record: Mapping[str, Any], operation: str, key: str,
                 intent_id: str | None) -> str:
     """Prove exactly one matching unresolved M8 intent and all other intents terminal.

@@ -306,6 +306,7 @@ def safe_env(*, devtool_root: Path | None = None, target_root: Path | None = Non
     env = dict(os.environ)
     env['GIT_NO_REPLACE_OBJECTS'] = '1'
     env['GIT_TERMINAL_PROMPT'] = '0'
+    env['GIT_OPTIONAL_LOCKS'] = '0'
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     # C3: Native child hosts are disabled at the supported boundaries. Do not
     # manufacture or override the older presentation/job UI selectors: C1
@@ -355,6 +356,16 @@ def exec_cmd(argv: list[str], *, stage: str, cwd: Path | None = None,
              tty_live: bool = False) -> str:
     """Bounded native subprocess. Never strip useful exceptions or synthesize CI output."""
     env = safe_env(devtool_root=devtool_root, target_root=target_root or cwd, color_output=live)
+    # Preserve real terminal ownership across the isolated child environment.
+    tty_live = (tty_live and sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
+    if devtool_root is not None:
+        env.pop('PYTHONHOME',None)
+        with tempfile.TemporaryDirectory(prefix='devtool-native-cache-') as cache:
+            env['PYTHONPYCACHEPREFIX']=cache
+            return _exec_with_env(argv,stage=stage,cwd=cwd,env=env,timeout=timeout,live=live,tty_live=tty_live)
+    return _exec_with_env(argv,stage=stage,cwd=cwd,env=env,timeout=timeout,live=live,tty_live=tty_live)
+
+def _exec_with_env(argv:list[str], *,stage:str,cwd:Path|None,env:dict[str,str],timeout:float,live:bool,tty_live:bool)->str:
     if live:
         # Native stdout is attached to the operator terminal; cannot forge
         # `gh watch` output. Do not print argv, which might contain secrets.
@@ -363,8 +374,7 @@ def exec_cmd(argv: list[str], *, stage: str, cwd: Path | None = None,
             # Only CI/watch uses inherited real terminal file descriptors.
             # A child behind stdout/stderr pipes is not a TTY and cannot
             # enable Devtool's interactive Rich monitor. Never forge one.
-            real_tty = (tty_live and sys.stdin.isatty() and sys.stdout.isatty()
-                        and sys.stderr.isatty() and 'NO_COLOR' not in env
+            real_tty = (tty_live and 'NO_COLOR' not in env
                         and env.get('CLICOLOR') != '0' and env.get('TERM') != 'dumb'
                         and str(env.get('CI','')).lower() not in ('1','true','yes','on'))
             if real_tty:
@@ -417,27 +427,21 @@ def git(root: Path, *parts: str, stage: str = 'git') -> str:
 
 
 def repo_identity(root: Path, *, clean: bool, branch_required: bool = True) -> dict[str, str]:
-    root = root.expanduser().absolute()
-    if root.is_symlink() or not root.is_dir():
-        raise Refused('REPOSITORY_MISSING_OR_SYMLINK')
-    top = Path(git(root, 'rev-parse', '--show-toplevel', stage='git-top')).resolve()
-    if top != root.resolve():
-        raise Refused('SELECT_EXACT_GIT_WORKTREE_ROOT')
-    sha = validate_sha(git(root, 'rev-parse', 'HEAD', stage='git-head'), 'HEAD')
-    tree = validate_sha(git(root, 'rev-parse', 'HEAD^{tree}', stage='git-tree'), 'TREE')
-    origin = canonical_remote(git(root, 'remote', 'get-url', 'origin', stage='git-origin'))
-    branch = git(root, 'symbolic-ref', '--quiet', '--short', 'HEAD', stage='git-branch') if branch_required else ''
-    if clean and git(root, 'status', '--porcelain', '--untracked-files=all', stage='git-status'):
-        raise Refused('DIRTY_WORKTREE_REFUSED; inspect with git status --short; no reset performed')
-    return dict(repository=origin, branch=branch, source_sha=sha, source_tree=tree, root=str(root.resolve()))
+    from .native_repository import identity, PreparationError
+    from .native_runtime_preflight import NativePreflightError
+    try:
+        return identity(root,clean=clean,branch_required=branch_required,remote_parser=canonical_remote)
+    except (PreparationError, NativePreflightError) as exc:
+        raise Refused(str(exc)) from exc
 
 
 def payload_contract(plan: dict[str, Any], folder: Path, target: Path) -> tuple[list[dict[str,str]], dict[str,bytes]]:
     if plan.get('schema_version') != 1 or not isinstance(plan.get('changes'), list):
         raise Refused('PLAN_MUST_USE_NATIVE_DEVTOOL_SCHEMA_VERSION_1')
     changes = plan['changes']
-    if not 1 <= len(changes) <= MAX_FILES:
-        raise Refused('PLAN_FILE_COUNT_INVALID')
+    from .delivery_adoption import _MAX_CHANGES
+    if not 1 <= len(changes) <= min(MAX_FILES,_MAX_CHANGES):
+        raise Refused('PLAN_FILE_COUNT_INVALID; native scaffold accepts 1..'+str(_MAX_CHANGES)+' changes; consolidate plan')
     seen: set[str] = set()
     total = 0
     inventory: list[dict[str, str]] = []
@@ -699,7 +703,7 @@ def require_feature_delivery_branch(m:dict[str,Any])->None:
 
 
 def check_source(repo:Path,m:dict[str,Any])->dict[str,str]:
-    actual=repo_identity(repo,clean=False)
+    actual=repo_identity(repo,clean=True)
     source=m['source']
     for k in ('repository','branch','source_sha','source_tree'):
         if actual[k]!=source[k]:
@@ -717,6 +721,8 @@ def check_source(repo:Path,m:dict[str,Any])->dict[str,str]:
             if actual_pre!=c['source_blob_sha']:
                 raise Refused('SOURCE_BLOB_DRIFT path='+p+' expected='+c['source_blob_sha']+' actual='+actual_pre)
             if not dst.is_file():raise Refused('SOURCE_FILE_MISSING '+p)
+            if git(repo,'hash-object','--no-filters',p,stage='working-preimage-'+p)!=actual_pre:
+                raise Refused('SOURCE_WORKING_BYTES_DRIFT path='+p)
         else:
             if dst.exists() or dst.is_symlink():raise Refused('ALREADY_APPLIED_OR_CONFLICT path='+p+'; use status, do not replay')
     return actual
@@ -813,43 +819,14 @@ def _safe_fast_forward(root:Path, pinned:dict[str,str], *, label:str, enabled:bo
     switch, or network request when the checkout already matches. A fetch
     may update remote-tracking metadata; the exact pinned commit must equal FETCH_HEAD.
     """
-    current=repo_identity(root,clean=True)
-    if (current['repository']!=pinned['repository'] or
-            current['branch']!=pinned['branch']):
-        raise Refused('AUTO_FF_WRONG_ORIGIN_OR_BRANCH label='+label)
-    if current['source_sha']==pinned['source_sha']:
-        if current['source_tree']!=pinned['source_tree']:
-            raise Refused('AUTO_FF_SAME_HEAD_TREE_MISMATCH label='+label)
-        return
-    if not enabled:
-        raise Refused('AUTO_FF_DISABLED label='+label+' expected='+pinned['source_sha']+
-                      ' actual='+current['source_sha'])
-    _branch_ref(pinned['branch'])
-    target=pinned['source_sha']
-    say('LAUNCHER_V3_AUTO_FETCH label='+label+' branch='+pinned['branch']+' expected='+target[:12])
-    # A source-bound fetch works even when the local feature branch has no
-    # upstream, and doesn't rewrite its remote-tracking ref.
-    exec_cmd(['git','-C',str(root),'fetch','--no-tags','--no-recurse-submodules',
-              'origin','refs/heads/'+pinned['branch']],
-             stage='auto-fetch-'+label,timeout=100,live=True)
-    remote=validate_sha(git(root,'rev-parse','FETCH_HEAD',stage='auto-fetched-head'),
-                        'FETCH_HEAD')
-    if remote!=target:
-        raise Refused('AUTO_FF_REMOTE_NOT_PINNED label='+label+
-                      ' expected='+target+' fetched='+remote+'; no local branch changed')
-    ancestor=subprocess.run(['git','-C',str(root),'merge-base','--is-ancestor',
-                              current['source_sha'],target],
-                             capture_output=True,env=safe_env(),timeout=20)
-    if ancestor.returncode!=0:
-        raise Refused('AUTO_FF_DIVERGED_OR_UNPROVEN label='+label+'; no merge attempted')
-    if repo_identity(root,clean=True)['source_sha']!=current['source_sha']:
-        raise Refused('AUTO_FF_SOURCE_RACE label='+label)
-    exec_cmd(['git','-C',str(root),'merge','--ff-only',target],
-             stage='auto-fast-forward-'+label,timeout=70,live=True)
-    finished=repo_identity(root,clean=True)
-    if finished['source_sha']!=target or finished['source_tree']!=pinned['source_tree']:
-        raise Refused('AUTO_FF_RESULT_UNVERIFIED label='+label)
-    say('LAUNCHER_V3_FAST_FORWARD_PASS label='+label+' head='+target[:12])
+    from .native_repository import fast_forward, PreparationError
+    from .native_runtime_preflight import NativePreflightError
+    try:
+        result=fast_forward(root,pinned,approved=enabled,observe=repo_identity)
+    except (PreparationError,NativePreflightError,BlockingIOError) as exc:
+        raise Refused(str(exc)+' label='+label) from exc
+    if result['mutation_performed']:
+        say('LAUNCHER_V3_FAST_FORWARD_PASS label='+label+' head='+pinned['source_sha'][:12])
 
 
 def _linked_worktrees(root:Path)->list[Path]:
@@ -862,7 +839,7 @@ def _linked_worktrees(root:Path)->list[Path]:
     return candidates[:48]
 
 
-def _runtime_cache_root(target:Path)->Path:
+def _runtime_cache_root(target:Path, *, create:bool=True)->Path:
     # An independent detached worktree remains bound to the *original*
     # runtime SHA after applying the overlay to the target source worktree.
     root=Path(os.environ.get('XDG_STATE_HOME') or str(Path.home()/'.local/state'))
@@ -871,14 +848,15 @@ def _runtime_cache_root(target:Path)->Path:
         raise Refused('PINNED_RUNTIME_CACHE_INSIDE_TARGET')
     for p in (location,location.parent):
         if p.is_symlink():raise Refused('PINNED_RUNTIME_CACHE_SYMLINK')
-    location.mkdir(parents=True,exist_ok=True,mode=0o700)
-    if location.stat().st_mode & 0o077:
+    if create:
+        location.mkdir(parents=True,exist_ok=True,mode=0o700)
+    if location.exists() and location.stat().st_mode & 0o077:
         raise Refused('PINNED_RUNTIME_CACHE_NOT_PRIVATE')
     return location
 
 
 def resolve_runtime(target:Path, requested:Path,
-                    pinned:dict[str,str], *, allow_ff:bool=True)->Path:
+                    pinned:dict[str,str], *, allow_ff:bool=True, allow_prepare:bool=True)->Path:
     """Select a stable exact pinned runtime; do not rewrite feature branches.
 
     Prefer a separately pinned existing worktree, then FF an exact `main`
@@ -886,7 +864,8 @@ def resolve_runtime(target:Path, requested:Path,
     pinned `origin/main` only as needed and create a private detached worktree.
     The private runtime survives the overlay's eventual target commit.
     """
-    if _same_pinned_checkout(requested,pinned) and requested.resolve()!=target.resolve():
+    from .native_source_identity import separate
+    if _same_pinned_checkout(requested,pinned) and separate(requested,target):
         return requested
     # The provided runtime can be on an older independent branch: observe its
     # Git identity without assuming branch tracking. `target` can be a consumer
@@ -908,55 +887,33 @@ def resolve_runtime(target:Path, requested:Path,
     else:
         raise Refused('NO_TRUSTED_DEVTOOL_CHECKOUT: supply a clean linked Devtool worktree; no branch reset')
     for candidate in _linked_worktrees(base):
-        if candidate.resolve()!=target.resolve() and _same_pinned_checkout(candidate,pinned):
+        if separate(candidate,target) and _same_pinned_checkout(candidate,pinned):
             say('LAUNCHER_V3_REUSE_PINNED_RUNTIME '+str(candidate))
             return candidate
-    if base.resolve()==requested.resolve() and old and old['branch']=='main' and allow_ff:
+    if base.resolve()==requested.resolve() and old and old['branch']=='main' and allow_ff and allow_prepare:
         # Only update main when the remote points to the exact frozen commit.
         try:
             _safe_fast_forward(requested,{**pinned,'branch':'main'},
                                label='devtool-runtime',enabled=True)
-            if _same_pinned_checkout(requested,pinned) and requested.resolve()!=target.resolve():
+            if _same_pinned_checkout(requested,pinned) and separate(requested,target):
                 return requested
         except Refused as e:
             say('LAUNCHER_V3_RUNTIME_FF_UNAVAILABLE '+redact(str(e)))
-    dest=_runtime_cache_root(target)/('runtime-'+pinned['source_sha'])
+    dest=_runtime_cache_root(target,create=allow_prepare)/('runtime-'+pinned['source_sha'])
     if dest.exists() or dest.is_symlink():
         if not _same_pinned_checkout(dest,pinned):
             raise Refused('CACHED_DEVTOOL_RUNTIME_DRIFT: inspect '+str(dest))
         say('LAUNCHER_V3_REUSE_PINNED_RUNTIME '+str(dest))
         return dest
-    # Prefer already fetched exact object. If absent, ask Git for remote
-    # main without changing any local branch or remote-tracking refs.
-    def pinned_commit_available() -> bool:
-        cp=subprocess.run(['git','-C',str(base),'cat-file','-e',
-                           pinned['source_sha']+'^{commit}'],env=safe_env(),
-                          capture_output=True,timeout=15)
-        if cp.returncode:return False
-        try:
-            tree=git(base,'rev-parse',pinned['source_sha']+'^{tree}',stage='pinned-tree')
-        except Refused:
-            return False
-        return tree==pinned['source_tree']
-    if not pinned_commit_available():
-        if not allow_ff:
-            raise Refused('PINNED_RUNTIME_OBJECT_MISSING_AUTO_FETCH_DISABLED')
-        say('LAUNCHER_V3_AUTO_FETCH label=pinned-runtime-base branch=main expected='+pinned['source_sha'][:12])
-        exec_cmd(['git','-C',str(base),'fetch','--no-tags','--no-recurse-submodules',
-                  'origin','refs/heads/main'],stage='auto-fetch-pinned-runtime',
-                 timeout=100,live=True)
-        remote=validate_sha(git(base,'rev-parse','FETCH_HEAD',stage='pinned-fetched-head'),'FETCH_HEAD')
-        # main may have advanced after the launcher was built. Fetching it
-        # must not repin the launcher; accept only the original SHA/tree if
-        # Git proves that commit is reachable from freshly fetched main.
-        ancestry=subprocess.run(['git','-C',str(base),'merge-base','--is-ancestor',
-                                 pinned['source_sha'],remote],env=safe_env(),
-                                capture_output=True,timeout=20)
-        if not pinned_commit_available() or ancestry.returncode:
-            raise Refused('PINNED_RUNTIME_REMOTE_MAIN_DRIFT: pinned source is not in fetched main history; no checkout modified')
+    if not allow_prepare:
+        raise Refused('READ_ONLY_RUNTIME_PREPARATION_REQUIRED; select an existing separate runtime')
     say('LAUNCHER_V3_CREATE_PINNED_RUNTIME '+str(dest))
-    exec_cmd(['git','-C',str(base),'worktree','add','--detach',str(dest),pinned['source_sha']],
-             stage='native-pinned-runtime-worktree',timeout=90,live=True)
+    from .native_repository import detached_worktree, PreparationError
+    from .native_runtime_preflight import NativePreflightError
+    try:
+        detached_worktree(base,dest,pinned['source_sha'],pinned['source_tree'],target=target,allow_fetch=allow_ff,observe=repo_identity)
+    except (PreparationError,NativePreflightError,BlockingIOError) as exc:
+        raise Refused(str(exc)) from exc
     if not _same_pinned_checkout(dest,pinned):
         raise Refused('NEW_PINNED_RUNTIME_IDENTITY_MISMATCH')
     say('LAUNCHER_V3_PINNED_RUNTIME_READY '+str(dest))
@@ -967,6 +924,7 @@ def resolve_runtime(target:Path, requested:Path,
 def prepare_worktrees(repo:Path,devtool_root:Path,m:dict[str,Any],
                       *,allow_ff:bool=True, operation:str='check')->tuple[Path,Path]:
     pinned_src=m['source']
+    may_prepare=operation in ('apply','resume','deliver','ci')
     if operation in ('check','apply'):
         actual=repo_identity(repo,clean=True)
         if actual['source_sha']!=pinned_src['source_sha']:
@@ -986,7 +944,7 @@ def prepare_worktrees(repo:Path,devtool_root:Path,m:dict[str,Any],
             if reachable.returncode==0:
                 raise Refused('SOURCE_ALREADY_ADVANCED_NO_REPLAY expected='+
                               pinned_src['source_sha']+' actual='+actual['source_sha'])
-            _safe_fast_forward(repo,pinned_src,label='target-source',enabled=allow_ff)
+            _safe_fast_forward(repo,pinned_src,label='target-source',enabled=allow_ff and may_prepare)
         check_source(repo,m)
     else:
         # Source moves after a committed apply. Never rewind it to the old
@@ -996,12 +954,12 @@ def prepare_worktrees(repo:Path,devtool_root:Path,m:dict[str,Any],
             raise Refused('POST_APPLY_WORKTREE_IDENTITY_MISMATCH')
     pinned_dev={**m['devtool'],'branch':'main'}
     if 'runtime_compatibility' in pinned_dev:
-        return repo, resolve_compatible_runtime(repo,devtool_root,pinned_dev)
+        return repo, resolve_compatible_runtime(repo,devtool_root,pinned_dev,allow_prepare=may_prepare)
     # On generated v3 packages the original runtime can be a feature branch;
     # the exact SHA+tree is still the authority for selection.
     if pinned_dev.get('source_sha') is None or pinned_dev.get('source_tree') is None:
         raise Refused('DEVTOOL_RUNTIME_PINS_REQUIRED')
-    bound=resolve_runtime(repo,devtool_root,pinned_dev,allow_ff=allow_ff)
+    bound=resolve_runtime(repo,devtool_root,pinned_dev,allow_ff=allow_ff,allow_prepare=may_prepare)
     return repo,bound
 
 
@@ -1013,7 +971,7 @@ def runtime_probe(repo:Path,devtool_root:Path,m:dict[str,Any])->None:
     verify_postcommit_status(devtool_root)
     if dev['repository'] != 'Mikeyphw/devtool':raise Refused('DEVTOOL_ORIGIN_MISMATCH')
     if 'runtime_compatibility' in m['devtool']:
-        runtime=check_compatible_runtime(devtool_root,m['devtool'])
+        runtime=check_compatible_runtime(devtool_root,m['devtool'],mutation=True)
         # Fail closed on dropped/renamed required native CLI commands
         # even if the newer module claims a compatible 3.x version.
         from .core_parser import parser_identity_projection
@@ -1037,6 +995,12 @@ def runtime_probe(repo:Path,devtool_root:Path,m:dict[str,Any])->None:
     for k, actual in (('source_sha',dev['source_sha']),('source_tree',dev['source_tree'])):
         if actual != m['devtool'][k]:
             raise Refused('DEVTOOL_RUNTIME_'+k.upper()+'_DRIFT expected='+m['devtool'][k]+' actual='+actual)
+    from .native_source_identity import runtime_inventory
+    from .native_runtime_preflight import NativePreflightError
+    try:
+        runtime_inventory(devtool_root,dev['source_sha'],mutation=True)
+    except (NativePreflightError,OSError) as exc:
+        raise Refused(str(exc)) from exc
     module=git(devtool_root,'rev-parse','HEAD:devtool/launcher_contract_v3.py')
     if module != m['devtool']['module_blob']:
         raise Refused('DEVTOOL_LAUNCHER_MODULE_DRIFT')
@@ -1479,7 +1443,7 @@ def runtime_command(args:argparse.Namespace,package:Path)->int:
     raise Refused('UNKNOWN_RUNTIME_OPERATION')
 
 
-def check_compatible_runtime(root:Path, definition:dict[str,Any])->dict[str,str]:
+def check_compatible_runtime(root:Path, definition:dict[str,Any], *, mutation:bool=False)->dict[str,str]:
     """Attest the chosen Git *commit* and files, then verify declared 3.x ABI.
 
     Exact original devtool SHA/tree/blob remain in the immutable manifest as
@@ -1491,12 +1455,14 @@ def check_compatible_runtime(root:Path, definition:dict[str,Any])->dict[str,str]
     verify_postcommit_status(root)
     module='devtool/launcher_contract_v3.py'
     schema='devtool/core_cli_schema.json'
-    blobs={}
-    for path in (module,schema):
-        committed=validate_sha(git(root,'rev-parse','HEAD:'+path),path)
-        if committed!=git(root,'hash-object',path):
-            raise Refused('COMPATIBLE_RUNTIME_UNCOMMITTED_SOURCE '+path)
-        blobs[path]=committed
+    from .native_source_identity import runtime_inventory
+    from .native_runtime_preflight import NativePreflightError
+    try:
+        blobs=runtime_inventory(root,identity['source_sha'],mutation=mutation)
+        if not all(path in blobs for path in (module,schema)):
+            raise Refused('COMPATIBLE_RUNTIME_REQUIRED_SOURCE_MISSING')
+    except (NativePreflightError,OSError) as exc:
+        raise Refused(str(exc)) from exc
     requirement=definition.get('runtime_compatibility')
     try:
         version=declared_version(root/module)
@@ -1515,18 +1481,19 @@ def check_compatible_runtime(root:Path, definition:dict[str,Any])->dict[str,str]
             'module':blobs[module],'schema':blobs[schema]}
 
 
-def resolve_compatible_runtime(target:Path,requested:Path,definition:dict[str,Any])->Path:
+def resolve_compatible_runtime(target:Path,requested:Path,definition:dict[str,Any], *, allow_prepare:bool=True)->Path:
     """Use verified requested runtime; freeze it if the target will mutate it.
 
     Never silently downgrade, repin, reset, fetch, or update a branch. New 3.x
     runtimes are selected by semantic ABI and independent Git provenance.
     """
     runtime=check_compatible_runtime(requested,definition)
-    if requested.resolve()!=target.resolve():
+    from .native_source_identity import separate
+    if separate(requested,target):
         say('LAUNCHER_V3_SELECT_COMPATIBLE_RUNTIME '+runtime['version']+
             ' head='+runtime['sha']+' tree='+runtime['tree'])
         return requested
-    root=_runtime_cache_root(target)
+    root=_runtime_cache_root(target,create=allow_prepare)
     dest=root/('compatible-runtime-'+runtime['sha'])
     if dest.exists() or dest.is_symlink():
         if dest.is_symlink() or not dest.is_dir():
@@ -1536,10 +1503,16 @@ def resolve_compatible_runtime(target:Path,requested:Path,definition:dict[str,An
             raise Refused('COMPATIBLE_RUNTIME_CACHE_IDENTITY_DRIFT')
         say('LAUNCHER_V3_REUSE_COMPATIBLE_RUNTIME '+str(dest))
         return dest
+    if not allow_prepare:
+        raise Refused('READ_ONLY_RUNTIME_PREPARATION_REQUIRED; select an existing separate runtime')
     say('LAUNCHER_V3_FREEZE_COMPATIBLE_RUNTIME '+runtime['version']+
         ' head='+runtime['sha']+' worktree='+str(dest))
-    exec_cmd(['git','-C',str(requested),'worktree','add','--detach',str(dest),runtime['sha']],
-             stage='native-compatible-runtime-worktree',timeout=90,live=True)
+    from .native_repository import detached_worktree, PreparationError
+    from .native_runtime_preflight import NativePreflightError
+    try:
+        detached_worktree(requested,dest,runtime['sha'],runtime['tree'],target=target)
+    except (PreparationError,NativePreflightError,BlockingIOError) as exc:
+        raise Refused(str(exc)) from exc
     new=check_compatible_runtime(dest,definition)
     if new!=runtime:
         raise Refused('COMPATIBLE_RUNTIME_FREEZE_RESULT_MISMATCH')
@@ -1909,7 +1882,9 @@ def make_parser(is_builder:bool)->argparse.ArgumentParser:
 
 
 def main()->int:
-    return _with_failure_transcript(_main_impl)
+    from .native_source_identity import observation_scope
+    with observation_scope():
+        return _with_failure_transcript(_main_impl)
 
 
 def _main_impl()->int:

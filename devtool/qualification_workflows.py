@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import sys
 import uuid
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any, Iterator
 from zipfile import ZipFile, BadZipFile
 
@@ -173,6 +173,8 @@ def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
             or plan.get('workflow_path') != f'.github/workflows/{WORKFLOW}'
             or type(plan.get('workflow_id')) is not int):
             raise GitHubActionsError('CI24 read-only preflight identity mismatch; no dispatch attempted')
+        if client.exact_workflow_runs(slug,plan['workflow_id'],head,branch):
+            raise GitHubActionsError('Existing exact-source CI24 run without a correlated native receipt; inspect, never redispatch')
         record = {'schema': 1, 'kind': 'ci24', 'repo_root': str(root.resolve()),
                   'source_sha': head, 'branch': branch, 'repository': slug,
                   'workflow': WORKFLOW, 'workflow_id': plan['workflow_id'],
@@ -244,10 +246,11 @@ class _RunScopedClient:
 
 
 def _ci24_assert_same_remote_run(initial: dict[str, Any], final: dict[str, Any]) -> None:
-    identity = ('id', 'head_sha', 'head_branch', 'event', 'workflow_id',
-                'run_attempt', 'status', 'conclusion')
-    if any(initial.get(key) != final.get(key) for key in identity):
-        raise GitHubActionsError('GitHub CI24 run identity/attempt/status changed during verification')
+    from .native_ci_observation import assert_same_run
+    try:
+        assert_same_run(initial, final)
+    except GitHubActionsError as exc:
+        raise GitHubActionsError('GitHub CI24 run identity/attempt/status changed during verification') from exc
 
 
 def _ci24_verified_shard_receipt(file: Path, shard: int, source: str,
@@ -349,7 +352,9 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
     # The same authenticated observation is bound to all downstream artifact
     # checks; no bypass of those checks and no cross-invocation success cache.
     scoped_client = _RunScopedClient(client, slug, identity, raw_run)
-    jobs = scoped_client.run_attempt_jobs(slug, identity, 1)
+    from .native_ci_observation import validate_jobs
+    jobs = validate_jobs(scoped_client.run_attempt_jobs(slug, identity, 1), identity, 1,
+                         require_ids=True)
     checkpoint('jobs-fetch')
     shards: set[int] = set()
     summary = 0
@@ -536,6 +541,41 @@ def ci24_resume(root: Path, *, explicit_run_id: int | None = None,
                 'observation_completed': True, 'qualification_complete': bool(outcome.get('complete')),
                 'qualification_status': ('verified' if outcome.get('complete') else 'pending')}
 
+
+
+def ci24_track(root: Path, *, approved: bool, explicit_run_id: int | None = None,
+               checks: int = 960, interval: int = 15) -> dict[str, Any]:
+    """One native foreground continuation, with no second dispatch authority."""
+    if not 1 <= checks <= 960 or not 1 <= interval <= 120:
+        raise GitHubActionsError('CI24 polling bounds refused')
+    if explicit_run_id is not None and (type(explicit_run_id) is not int or explicit_run_id<=0):
+        raise GitHubActionsError('Invalid explicit CI24 run identity')
+    head, branch = _identity(root)
+    path = _state_path(root,head,'ci24')
+    if path.exists() or path.is_symlink():
+        record = _load(root,head,'ci24')
+    else:
+        record = None
+    if record is None or record.get('state') == 'PREFLIGHT_REJECTED':
+        if not approved or explicit_run_id is not None:
+            raise GitHubActionsError('Explicit CI24 dispatch approval required; no run guessed')
+        record = ci24_start(root)
+    rid = record.get('run_id') or explicit_run_id
+    if rid is None:
+        return {**_public_ci(_load(root,head,'ci24')), 'qualification_complete':False,
+                'qualification_status':'pending-explicit-run-id'}
+    if explicit_run_id is not None and explicit_run_id!=rid:
+        raise GitHubActionsError('Explicit CI24 run contradicts saved receipt')
+    for check in range(checks):
+        if _identity(root)!=(head,branch):
+            raise GitHubActionsError('CI24 source drift during observation')
+        result=ci24_resume(root,explicit_run_id=rid)
+        if result.get('ci_verified') is True:
+            return result
+        if check+1<checks:
+            print('CI24 pending: run '+str(rid),file=sys.stderr,flush=True)
+            sleep(interval)
+    return result
 
 def _read_hosted_g1_archive(file: Path, *, source: str, tree: str,
                             run_id: int) -> dict[str, Any]:
@@ -895,9 +935,12 @@ def qualify_seal(root: Path, *, client: GitHubActionsClient | None = None,
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('command', choices=('ci24-start','ci24-resume','g3r-remote-start','g3r-remote-resume', 'g3r-native','g3r-verify','qualify-status','qualify-seal'))
+    ap.add_argument('command', choices=('ci24-start','ci24-resume','ci24-track','g3r-remote-start','g3r-remote-resume', 'g3r-native','g3r-verify','qualify-status','qualify-seal'))
     ap.add_argument('--repo', type=Path, default=_root())
     ap.add_argument('--run-id', type=int, default=None, help='Explicit CI run identity (never guessed)')
+    ap.add_argument('--approve-dispatch',action='store_true')
+    ap.add_argument('--checks',type=int,default=960)
+    ap.add_argument('--interval',type=int,default=15)
     ap.add_argument('--candidate',type=Path,default=None,help='G3R evidence archive')
     args = ap.parse_args(argv)
     root = args.repo.resolve()
@@ -910,6 +953,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == 'ci24-start': output = ci24_start(root)
         elif args.command == 'ci24-resume': output = ci24_resume(root, explicit_run_id=run_id)
+        elif args.command == 'ci24-track': output = ci24_track(root, approved=args.approve_dispatch, explicit_run_id=run_id,checks=args.checks,interval=args.interval)
         elif args.command == 'g3r-remote-start': output = g3r_remote_start(root)
         elif args.command == 'g3r-remote-resume': output = g3r_remote_resume(root, explicit_run_id=run_id)
         elif args.command == 'g3r-native': output = g3r_native(root)
@@ -919,7 +963,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(output, sort_keys=True, indent=2))
         # The observation command succeeded even when the *remote qualification*
         # is pending. Keep ci_verified=false and seal blocked in machine output.
-        return 0
+        return 3 if args.command=='ci24-track' and output.get('ci_verified') is not True else 0
     except (GitHubActionsError, OSError, ValueError, RuntimeError) as exc:
         print(f'Qualification workflow blocked: {type(exc).__name__}: {exc}', file=sys.stderr)
         return 2

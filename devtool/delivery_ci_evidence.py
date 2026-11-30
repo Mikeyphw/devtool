@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any, Callable, Mapping
 
 from .github_actions import GitHubActionsError
+from .native_ci_observation import assert_same_run, validate_jobs
 
 _FINAL = frozenset({'success', 'failure', 'cancelled', 'timed_out', 'action_required',
                     'neutral', 'skipped', 'stale'})
@@ -128,6 +129,11 @@ def verify_exact_attempts(client: Any, slug: str, records: list[dict[str, Any]],
         if not isinstance(jobs, list) or not jobs or len(jobs) >= _MAX_JOB_ENTRIES:
             issues.append({'workflow': name, 'reason': 'incomplete-job-inventory'})
             continue
+        try:
+            validate_jobs(jobs, rid, attempt)
+        except GitHubActionsError:
+            issues.append({'workflow': name, 'reason': 'job-results-not-fully-successful'})
+            continue
         successful = 0
         skipped = 0
         invalid = False
@@ -153,6 +159,14 @@ def verify_exact_attempts(client: Any, slug: str, records: list[dict[str, Any]],
                 break
         if invalid or successful < 1:
             issues.append({'workflow': name, 'reason': 'job-results-not-fully-successful'})
+            continue
+        try:
+            latest = validate_run(client.get_run(slug, rid))
+            if not isinstance(latest, dict):
+                raise GitHubActionsError('Invalid final exact run')
+            assert_same_run(matched, latest, attempt_key='attempt')
+        except (GitHubActionsError, OSError, ValueError):
+            issues.append({'workflow': name, 'reason': 'run-changed-during-job-observation'})
             continue
         evidence.append({'name': name, 'run_id': rid, 'attempt': attempt,
                          'workflow_id': workflow_id, 'event': row['event'],

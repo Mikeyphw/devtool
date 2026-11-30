@@ -97,8 +97,9 @@ NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
     # Current verified production callsites. Preserve expression-level counting:
     # a new deletion within any of these modules must trigger fresh review.
     'devtool/delivery_adoption.py': (
-        'target.unlink()', 'os.unlink(temp_name)',
+        'os.unlink(temp_name)',
     ),
+    'devtool/host_capabilities.py': ('destination.unlink()',),
     'devtool/delivery_cross_consumer.py': ('os.unlink(temp)',),
     'devtool/delivery_integration_review.py': ('os.unlink(temporary)',),
     'devtool/delivery_session.py': ('os.unlink(temp)',),
@@ -149,7 +150,8 @@ NEW_REVIEWED_RATIONALES: dict[str, str] = {
     'devtool/reservations.py': 'Under the stable worktree coordinator lock, delete only the exclusive mkstemp used to publish the state-root index. No removal of a reservation, coordinator inode, or journal is authorized. The private directory and lock establish the publication boundary.',
     'devtool/run_store.py': 'Under the canonical catalog write lock, clean only the exclusive mkstemp for the attempted catalog replacement. Never delete RUN records, receipts, catalog authority, or the coordinator lock inode. The classification covers this exact expression only.',
     'devtool/recovery/engine.py': 'The native recovery engine operates only on an explicitly scoped, independently backed-up recovery session. These eight local unlink callsites clean exclusive atomic-write/download/bundle staging or invalid downloaded backup objects; they are not blanket repository garbage collection or remote deletion authority. Remote recreation and destructive operations retain separate engine authorization, identity, independent-backup, and durable-journal gates. Path-based cleanup still requires separate race-safety review; this record classifies exact expressions only.',
-    'devtool/delivery_adoption.py': 'S7 scaffolding owns an exclusive destination inode and unlinks on failed publication only when inode identity matches; a separate mkstemp is cleaned after attempted ZIP publication. No repository GC rights.',
+    'devtool/delivery_adoption.py': 'S7 scaffolding cleans only its exclusive mkstemp after attempted ZIP publication; publication cleanup is now in the native host interface. No repository GC rights.',
+    'devtool/host_capabilities.py': 'Exclusive publication failure cleanup checks device and inode of the destination created by this invocation; preserves failed archive evidence when requested. No removal of unrelated files, repositories or receipts. Path-based cleanup still requires trusted parent directory.',
     'devtool/delivery_cross_consumer.py': 'Cross-consumer review writes into exclusively created mkstemp staging; the observed os.unlink only removes unpromoted temp bytes after atomic placement, without broad deletion authority.',
     'devtool/delivery_integration_review.py': 'Integration-review output uses mkstemp then atomic os.replace, and the sole unlink removes only unpromoted temporary output on termination; not a general cleanup operation.',
     'devtool/delivery_session.py': 'Native delivery-session journal persistence uses private mkstemp with atomic replacement and unlink of the unpromoted temp on exit; sessions and receipts remain durable.',

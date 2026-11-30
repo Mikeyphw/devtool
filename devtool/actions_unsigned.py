@@ -53,27 +53,13 @@ def _publish_exclusive(source: Path, destination: Path, expected_sha256: str) ->
     """
     if not _SHA.fullmatch(expected_sha256):
         raise GitHubActionsError('Published APK requires an exact SHA-256 digest')
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0)
+    from .host_capabilities import publish_exclusive, PublicationError
     try:
-        fd = os.open(destination, flags, 0o600)
+        publish_exclusive(source, destination, expected_sha256, sync_directory=False)
     except FileExistsError:
         raise GitHubActionsError('APK destination already exists; refusing overwrite') from None
-    except OSError:
-        raise GitHubActionsError('Unable to create exclusive APK destination') from None
-    try:
-        digest = hashlib.sha256()
-        with os.fdopen(fd, 'wb') as sink:
-            with source.open('rb') as inp:
-                while block := inp.read(1024 * 1024):
-                    sink.write(block)
-                    digest.update(block)
-            sink.flush()
-            os.fsync(sink.fileno())
-        if digest.hexdigest() != expected_sha256 or _hash(destination) != expected_sha256:
-            raise GitHubActionsError('Published APK checksum differs from verified source')
-    except BaseException:
-        destination.unlink(missing_ok=True)
-        raise
+    except PublicationError as exc:
+        raise GitHubActionsError('Published APK checksum differs from verified source') from exc
 
 
 def _regular(path: Path, max_size: int) -> int:

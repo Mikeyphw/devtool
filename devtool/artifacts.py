@@ -3184,7 +3184,17 @@ def _operation_history_entry_files(repo_root: Path) -> list[Path]:
     return sorted(directory.glob("*.json")) if directory.exists() else []
 
 
-def load_history(repo_root: Path) -> list[dict[str, Any]]:
+def load_history(repo_root: Path, *, strict: bool = False) -> list[dict[str, Any]]:
+    # Recovery must distinguish an absent entry from an unreadable one. The
+    # historical best-effort reader remains unchanged for other consumers.
+    def read(path: Path):
+        if strict and (path.is_symlink() or not path.is_file() or path.stat().st_size > 8 * 1024 * 1024):
+            raise ValueError("Unsafe native artifact history")
+        return json.loads(path.read_text(encoding="utf-8"))
+    if strict:
+        for directory in (operation_history_entries_dir(repo_root), history_entries_dir(repo_root)):
+            if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+                raise ValueError("Unsafe native artifact history directory")
     entries: list[dict[str, Any]] = []
     seen: set[str] = set()
     # Runtime operation records are authoritative and are written only after
@@ -3192,10 +3202,14 @@ def load_history(repo_root: Path) -> list[dict[str, Any]]:
     # readable below for backward compatibility.
     for entry_path in _operation_history_entry_files(repo_root):
         try:
-            item = json.loads(entry_path.read_text(encoding="utf-8"))
+            item = read(entry_path)
         except Exception:
+            if strict:
+                raise
             continue
         if not isinstance(item, dict):
+            if strict:
+                raise ValueError("Invalid native artifact history record")
             continue
         key = str(item.get("history_id") or item.get("operation_id") or item.get("sha256") or entry_path.name)
         if key in seen:
@@ -3206,10 +3220,14 @@ def load_history(repo_root: Path) -> list[dict[str, Any]]:
     # Repository-local append records from older/current opted-in repositories.
     for entry_path in _history_entry_files(repo_root):
         try:
-            item = json.loads(entry_path.read_text(encoding="utf-8"))
+            item = read(entry_path)
         except Exception:
+            if strict:
+                raise
             continue
         if not isinstance(item, dict):
+            if strict:
+                raise ValueError("Invalid native artifact history record")
             continue
         key = str(item.get("history_id") or item.get("sha256") or entry_path.name)
         if key in seen:
@@ -3219,21 +3237,26 @@ def load_history(repo_root: Path) -> list[dict[str, Any]]:
 
     # Import legacy/index-only entries for backward compatibility.
     path = history_file(repo_root)
-    if path.exists():
+    if path.exists() or (strict and path.is_symlink()):
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = read(path)
             items = data.get("artifacts", []) if isinstance(data, dict) else data
             if isinstance(items, list):
                 for item in items:
                     if not isinstance(item, dict):
+                        if strict:
+                            raise ValueError("Invalid legacy artifact history record")
                         continue
                     key = str(item.get("history_id") or item.get("sha256") or json.dumps(item, sort_keys=True))
                     if key in seen:
                         continue
                     seen.add(key)
                     entries.append(item)
+            elif strict:
+                raise ValueError("Invalid legacy artifact history index")
         except Exception:
-            pass
+            if strict:
+                raise
     entries.sort(key=lambda item: str(item.get("applied_at") or ""))
     return entries
 
