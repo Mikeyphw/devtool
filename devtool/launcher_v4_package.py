@@ -21,8 +21,19 @@ from typing import Any
 from .launcher_runtime_compat import require_version
 from .launcher_validation_contract import verify_metadata_manifest, validation_execution_mode
 
-VERSION = '4.0.0'
+VERSION = '4.1.0'
 SCHEMA = 'devtool.launcher-data.v1'
+PROJECT_SCHEMA = 'devtool.launcher-data.v2'
+PROFILE_SCHEMA = 'devtool.launcher-validation-profile.v1'
+# This is an audited provider, not a package-selected arbitrary workflow.
+CI24_PROVIDER = 'devtool-ci24-v1'
+CI24_BLOBS = {
+    '.github/workflows/devtool-full-repository-pytest.yml': '1144477afdfc3756ac3c24341cc4a49bff5b9fad',
+    'tools/actions_full_pytest_ci.py': 'c66dbd309484e360f6d8825b8311c8ac27ca8119',
+}
+DEPENDENCIES = frozenset({'pytest','pexpect','cryptography','coverage','rich','textual'})
+TEST_MODULE = re.compile(r'tests/(?:[A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+\.py\Z')
+TEST_NODE = re.compile(r'tests/(?:[A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+\.py(?:::[A-Za-z_][A-Za-z0-9_]*){0,2}\Z')
 INTERFACE = 'devtool.native-interface.v1'
 MAX_ARCHIVE = 64 * 1024 * 1024
 MAX_MEMBER = 8 * 1024 * 1024
@@ -221,6 +232,40 @@ def native_manifest(m: dict, payload: dict[str, bytes], repository: str) -> None
         require(len(payload[name]) <= 5*1024*1024 and sha(payload[name]) == digest, 'native payload digest mismatch')
 
 
+def validation_profile(value: dict, repository: str, changes: list[dict]) -> dict:
+    """Compile a bounded declarative profile into the existing native plan.
+
+    There are no raw command strings, environment variables, skip flags, hooks
+    or optional test results in this profile. Hosted deferral is available only
+    for a reviewed complete-collection provider; the runtime checks the pins.
+    """
+    obj(value, {'schema','dependencies','local_pytest','hosted_pytest','hosted_provider'}, 'validation profile')
+    require(value['schema']==PROFILE_SCHEMA, 'unsupported validation profile')
+    deps=value['dependencies']; local=value['local_pytest']; hosted=value['hosted_pytest']; provider=value['hosted_provider']
+    require(isinstance(deps,list) and 0<len(deps)<=len(DEPENDENCIES)
+            and all(isinstance(x,str) and x in DEPENDENCIES for x in deps)
+            and len(set(deps))==len(deps) and 'pytest' in deps,'invalid local dependency roster')
+    require(isinstance(local,list) and 0<len(local)<=128 and all(isinstance(x,str) and len(x)<=220 and TEST_NODE.fullmatch(x) for x in local)
+            and len(set(local))==len(local),'invalid mandatory local test selectors')
+    require(isinstance(hosted,list) and len(hosted)<=1024 and all(isinstance(x,str) and TEST_MODULE.fullmatch(x) for x in hosted)
+            and len(set(hosted))==len(hosted),'invalid hosted module roster')
+    require(provider in ('none', CI24_PROVIDER), 'unknown hosted validation provider')
+    require((provider=='none' and not hosted) or (provider==CI24_PROVIDER and repository.casefold()=='mikeyphw/devtool' and bool(hosted)),
+            'hosted deferral lacks reviewed provider')
+    local_modules={x for x in local if '::' not in x}
+    require(not any(x.split('::')[0] in local_modules and '::' in x for x in local),'duplicate local module coverage')
+    require(not local_modules.intersection(hosted),'duplicate whole-module placement')
+    changed_tests={x['path'] for x in changes if TEST_MODULE.fullmatch(x['path'])}
+    require(changed_tests <= local_modules|set(hosted),'changed test module missing full coverage')
+    if provider==CI24_PROVIDER:
+        require(not any(x['path'] in CI24_BLOBS for x in changes),'reviewed hosted provider changes require separate qualification')
+    return {'schema_version':1,'changes':changes,'delivery_validation_mode':'full',
+            'validation':{'required':True,'mode':'required','rollback_on_failure':True,
+                          'restore':False,'build':False,'test':False,
+                          'tests':[{'id':'launcher-profile-local','runner':'python','required':True,
+                                    'command':['python3','-B','-m','pytest','-x','-q',*local]}]}}
+
+
 @dataclass(frozen=True)
 class Package:
     digest: str
@@ -232,6 +277,7 @@ class Package:
     entries: tuple[dict, ...]
     members: dict[str, bytes]
     roadmap: dict
+    protocol: str = SCHEMA
 
     def entry(self, entry_id: str | None = None) -> dict:
         found = [x for x in self.entries if x['id'] == (entry_id or self.current)]
@@ -245,12 +291,17 @@ class Package:
         native_manifest(m,payload,self.repository)
         return m, payload
 
+    def profile(self, entry_id: str | None = None) -> dict | None:
+        if self.protocol != PROJECT_SCHEMA: return None
+        return strict_json(self.members['payloads/'+self.entry(entry_id)['id']+'/profile.json'])
+
     def summary(self, entry_id: str | None = None) -> dict:
         e = self.entry(entry_id); m, _ = self.native(e['id'])
-        return {'schema':SCHEMA,'sha256':self.digest,'kind':self.kind,'project':self.project,
+        return {'schema':self.protocol,'sha256':self.digest,'kind':self.kind,'project':self.project,
                 'repository':self.repository,'current':self.current,'selected':e['id'],
                 'historical':e['id'] != self.current,'source':m['source'],'post_tree':e['post_tree'],
                 'roadmap':self.roadmap,'registry':[dict(x) for x in self.entries],
+                **({'validation_profile':self.profile(e['id']),'hosted_acceptance':'PENDING' if self.profile(e['id'])['hosted_pytest'] else 'NOT_APPLICABLE'} if self.protocol==PROJECT_SCHEMA else {}),
                 'release_qualified':False,'device_qualified':False}
 
 
@@ -259,8 +310,11 @@ def load_bytes(raw: bytes, expected: str) -> Package:
     files = zip_members(raw)
     require({'manifest.json','launcher.json','registry.json','roadmap.json'} <= files.keys(), 'missing package metadata')
     manifest = obj(strict_json(files['manifest.json']), {'schema','kind','previous_package_sha256','launcher_compatibility','native_interface','members'}, 'package manifest')
-    require(manifest['schema'] == SCHEMA and manifest['native_interface'] == INTERFACE, 'unsupported package protocol')
+    protocol=manifest['schema']
+    require(protocol in (SCHEMA,PROJECT_SCHEMA) and manifest['native_interface'] == INTERFACE, 'unsupported package protocol')
     require_version(VERSION, manifest['launcher_compatibility'])
+    if protocol==PROJECT_SCHEMA:
+        require_version(manifest['launcher_compatibility']['minimum'],{'major':4,'minimum':'4.1.0'})
     kind = manifest['kind']; previous = manifest['previous_package_sha256']
     require(kind in ('standalone','cumulative'), 'unknown package kind')
     if kind == 'standalone': require(previous is None, 'standalone predecessor refused')
@@ -290,6 +344,12 @@ def load_bytes(raw: bytes, expected: str) -> Package:
         name = prefix+'manifest.json'; require(name in files, 'missing native manifest')
         payload = {k[len(prefix+'files/'):]:v for k,v in files.items() if k.startswith(prefix+'files/')}
         native = strict_json(files[name]); native_manifest(native,payload,repository)
+        if protocol==PROJECT_SCHEMA:
+            profile_name=prefix+'profile.json'
+            require(profile_name in files,'missing declarative validation profile')
+            require(native['plan']==validation_profile(strict_json(files[profile_name]),repository,native['plan']['changes'])
+                    and native['artifact_metadata']==[],'native validation differs from declarative profile')
+            expected_names.add(profile_name)
         require(native['source']['source_tree'] != e['post_tree'], 'no-op registry entry')
         if entries:
             require(native['source']['source_tree'] == entries[-1]['post_tree'], 'non-contiguous registry source tree')
@@ -297,7 +357,7 @@ def load_bytes(raw: bytes, expected: str) -> Package:
         entries.append(e); prior=key
     require(set(files) == expected_names and registry['current'] == prior, 'extraneous member or invalid current entry')
     require((kind == 'standalone' and len(entries) == 1) or (kind == 'cumulative' and len(entries) >= 2), 'invalid package history length')
-    return Package(expected,kind,previous,project,repository,prior,tuple(entries),files,roadmap)
+    return Package(expected,kind,previous,project,repository,prior,tuple(entries),files,roadmap,protocol)
 
 
 def load(path: Path, expected: str) -> Package:
@@ -305,7 +365,7 @@ def load(path: Path, expected: str) -> Package:
 
 
 def verify_transition(old: Package, new: Package) -> None:
-    require(new.kind == 'cumulative' and new.previous == old.digest and new.repository == old.repository
+    require(new.protocol==old.protocol and new.kind == 'cumulative' and new.previous == old.digest and new.repository == old.repository
             and new.project == old.project and new.roadmap['id'] == old.roadmap['id'], 'predecessor identity mismatch')
     require(len(new.entries) == len(old.entries)+1 and new.entries[:-1] == old.entries, 'history replaced or skipped')
     require(new.roadmap['milestones'][:len(old.roadmap['milestones'])] == old.roadmap['milestones'], 'historical roadmap changed')
@@ -314,11 +374,12 @@ def verify_transition(old: Package, new: Package) -> None:
             require(new.members.get(name) == data, 'historic payload replaced')
 
 
-def build_data(members: dict[str, bytes], *, predecessor: str | None = None) -> bytes:
+def build_data(members: dict[str, bytes], *, predecessor: str | None = None, protocol: str = SCHEMA) -> bytes:
     """Deterministic library primitive; qualification/publishing are separate."""
     require('manifest.json' not in members, 'manifest generated, not caller supplied')
-    manifest = {'schema':SCHEMA,'kind':'cumulative' if predecessor else 'standalone',
-                'previous_package_sha256':predecessor,'launcher_compatibility':{'major':4,'minimum':VERSION},
+    require(protocol in (SCHEMA,PROJECT_SCHEMA),'unsupported build protocol')
+    manifest = {'schema':protocol,'kind':'cumulative' if predecessor else 'standalone',
+                'previous_package_sha256':predecessor,'launcher_compatibility':{'major':4,'minimum':'4.1.0' if protocol==PROJECT_SCHEMA else '4.0.0'},
                 'native_interface':INTERFACE,'members':{k:{'size':len(v),'sha256':sha(v)} for k,v in members.items()}}
     raw = archive_bytes({**members,'manifest.json':canonical(manifest)})
     load_bytes(raw,sha(raw))

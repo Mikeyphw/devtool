@@ -16,7 +16,8 @@ import zipfile
 
 from . import launcher_contract_v3 as v3
 from .launcher_v4_package import (GIT, SHA, INTERFACE, Package, PackageError,
-                                  load, require, token, pinned_read, sha, strict_json)
+                                  load, require, token, pinned_read, sha, strict_json,
+                                  PROJECT_SCHEMA, CI24_PROVIDER, CI24_BLOBS)
 from .native_runtime_preflight import attest_runtime, _git, _git_env, _trusted_git_binary
 from .native_source_identity import separate
 from .native_repository import identity
@@ -67,6 +68,13 @@ def verify_native_artifact(path: Path, digest: str, m: dict, payload: dict[str,b
         require(v3.canonical_remote(repo['remote']).casefold()==source['repository'].casefold() and repo.get('branch')==source['branch']
                 and repo.get('enforce_branch') is True and repo.get('enforce_remote') is True and meta.get('base_contract_mode')=='exact-tree','native artifact repository scope differs')
         require(meta.get('apply')=={'atomic':True,'conflict_policy':'fail','requires_clean_worktree':True},'native apply policy differs')
+        inventory=meta.get('inventory') or {}; entries=inventory.get('entries')
+        require(meta.get('schema_version')==2 and meta.get('type')=='overlay' and inventory.get('format')==1
+                and isinstance(entries,list) and len(entries)==len(m['inventory']), 'native artifact change roster differs')
+        require([(x.get('path'),x.get('action'),x.get('size'),x.get('sha256')) for x in entries]
+                ==[(x['path'],x['action'],len(payload[x['path']]),x['payload_sha256']) for x in m['inventory']],
+                'native artifact change actions or bytes differ')
+        require(meta.get('touched_paths')==[x['path'] for x in m['inventory']], 'native artifact touched paths differ')
         for name,data in payload.items():
             require(z.getinfo(name).file_size==len(data) and z.read(name)==data, 'native artifact payload differs')
         for field in ('validation','preflight','finalize'):
@@ -152,6 +160,34 @@ def _ci24(repo: Path, sid: str, args) -> tuple[int,dict]:
     return (0 if result.get('ci_verified') is True else 3), result
 
 
+def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], profile: dict,
+                          *, dependencies: bool = True) -> dict:
+    """Review selected paths and the fixed hosted provider before native apply.
+
+    A package cannot supply its own workflow, skip flags or dependency install.
+    The existing full CI24 runner collects every test module independently.
+    """
+    import importlib.util
+    source=manifest['source']['source_sha']
+    modules={x.split('::')[0] for x in profile['local_pytest']}|set(profile['hosted_pytest'])
+    for path in sorted(modules):
+        if path not in payload:
+            result=_git(repo,'ls-tree',source,'--',path).splitlines()
+            require(len(result)==1 and result[0].split('\t',1)[-1]==path
+                    and result[0].split()[0] in ('100644','100755')
+                    and result[0].split()[1]=='blob','declared test module missing from reviewed postimage')
+    if profile['hosted_provider']==CI24_PROVIDER:
+        require(manifest['source']['repository'].casefold()=='mikeyphw/devtool','hosted provider repository differs')
+        for path,blob in CI24_BLOBS.items():
+            require(path not in payload and _git(repo,'rev-parse',source+':'+path)==blob,
+                    'reviewed hosted provider source differs; no deferral allowed')
+    if dependencies:
+        missing=[name for name in profile['dependencies'] if importlib.util.find_spec(name) is None]
+        require(not missing,'required local validation dependency missing: '+','.join(missing))
+    return {'local_required':len(profile['local_pytest']),'hosted_modules':len(profile['hosted_pytest']),
+            'hosted_provider':profile['hosted_provider'],'hosted_acceptance':'PENDING' if profile['hosted_pytest'] else 'NOT_APPLICABLE'}
+
+
 def execute(args, package: Package) -> tuple[int,dict]:
     repo=args.repo; runtime=args.runtime; entry=args.entry or package.current
     m,payload=package.native(entry)
@@ -162,7 +198,9 @@ def execute(args, package: Package) -> tuple[int,dict]:
     require(action!='apply' or args.approve_apply,'explicit native apply approval required')
     require(action!='deliver' or args.approve_remote,'explicit remote approval required')
     require((action in ('recover','adopt')) == args.approve_recovery,'explicit native recovery/adoption approval required only for recovery routes')
-    require((action in ('recover','adopt')) == bool(args.recovery_artifact and args.recovery_sha256),'original native artifact and independent digest required')
+    explicit_artifact=bool(args.recovery_artifact and args.recovery_sha256)
+    require(bool(args.recovery_artifact)==bool(args.recovery_sha256) and (not explicit_artifact or action in ('recover','adopt')),'invalid original artifact binding')
+    require(action not in ('recover','adopt') or explicit_artifact or package.protocol==PROJECT_SCHEMA,'original native artifact and independent digest required')
     require(bool(args.preallocation_proof)==bool(args.preallocation_sha256) and (args.preallocation_proof is None or action=='recover'),'invalid preallocation proof route')
     require(not args.approve_remote or action in ('apply','deliver'),'remote approval is not valid on this route')
     require(not args.approve_apply or action=='apply','apply approval is not valid on this route')
@@ -178,10 +216,15 @@ def execute(args, package: Package) -> tuple[int,dict]:
             and _git(runtime,'rev-parse',provenance['source_sha']+':devtool/launcher_contract_v3.py')==provenance['module_blob']
             and _git(runtime,'rev-parse',provenance['source_sha']+':devtool/core_cli_schema.json')==provenance['schema_blob'], 'original runtime provenance differs')
     actual=current_source(repo,m,clean=(action in MUTATING and action!='recover') or action=='check')
+    profile=package.profile(entry)
+    if profile is not None and action in ('check','apply','policy'):
+        placement=verify_profile_source(repo,m,payload,profile,dependencies=action!='policy')
+        require(not (action=='apply' and args.approve_remote and profile['hosted_provider']==CI24_PROVIDER and not args.ci24),'deferred tests require explicit CI24 tracking on approved delivery')
+    else: placement=None
     if action=='check':
         v3.check_source(repo,m);prove_post_tree(repo,m,payload,package.entry(entry)['post_tree']);v3.runtime_probe(repo,runtime,m)
         from .native_validation_plan import normalize
-        return 0,{'source':actual,'runtime':attested.as_dict(),'validation':normalize(m['plan']).to_dict(),'snapshot_only':True}
+        return 0,{'source':actual,'runtime':attested.as_dict(),'validation':normalize(m['plan']).to_dict(),'snapshot_only':True,**({'test_placement':placement} if placement is not None else {})}
     if action=='inventory': return 0,execution_inventory(repo)
     if action=='capabilities':
         from .host_capabilities import observe
@@ -189,6 +232,10 @@ def execute(args, package: Package) -> tuple[int,dict]:
     if action=='qualification':
         from .qualification_workflows import qualify_status
         return 0,qualify_status(repo)
+    if action=='recovery-plan' and package.protocol==PROJECT_SCHEMA:
+        prove_post_tree(repo,m,payload,package.entry(entry)['post_tree']);prove_history(repo,package)
+        from .launcher_v4_recovery import recover_package
+        return 0,recover_package(repo,m,payload,package.entry(entry)['post_tree'],approved=False)
     if action=='recovery-plan':
         from .overlay.recovery import overlay_recovery_plan
         return 0,overlay_recovery_plan(repo)
@@ -197,12 +244,19 @@ def execute(args, package: Package) -> tuple[int,dict]:
         from .native_validation_plan import normalize
         try: ci=load_policy(repo,expected_repository=m['source']['repository'],expected_base=m['delivery']['base']).receipt()
         except DeliveryCIPolicyError: ci={'status':'UNVERIFIED','release_qualified':False}
-        return 0,{'required_ci':ci,'validation':normalize(m['plan']).to_dict(),'source':actual}
+        return 0,{'required_ci':ci,'validation':normalize(m['plan']).to_dict(),'source':actual,**({'test_placement':placement} if placement is not None else {})}
     if action in ('recover','adopt'):
         post=package.entry(entry)['post_tree'];source=m['source']
         require(actual['source_tree'] in (source['source_tree'],post),'worktree outside reviewed recovery scope')
-        meta=verify_native_artifact(args.recovery_artifact,args.recovery_sha256,m,payload)
         prove_post_tree(repo,m,payload,post);prove_history(repo,package)
+        if action=='recover' and not explicit_artifact:
+            require(args.preallocation_proof is None,'automatic discovery does not accept caller proof override')
+            from .launcher_v4_recovery import recover_package
+            return 0,recover_package(repo,m,payload,post,approved=True)
+        if action=='adopt' and not explicit_artifact:
+            from .launcher_v4_recovery import committed_artifact
+            args.recovery_artifact,args.recovery_sha256=committed_artifact(repo,m,payload,actual['source_sha'])
+        meta=verify_native_artifact(args.recovery_artifact,args.recovery_sha256,m,payload)
         if action=='recover':
             from .native_interruption import recover,manifest_scope
             proof=strict_json(pinned_read(args.preallocation_proof,args.preallocation_sha256,limit=1024*1024)) if args.preallocation_proof else None
@@ -245,6 +299,7 @@ def execute(args, package: Package) -> tuple[int,dict]:
     require(record.get('source_binding')=='matching' and actual['source_sha']==record['head_sha'],'native session source drift')
     v3.runtime_probe(repo,runtime,m)
     if action=='deliver':
+        require(profile is None or profile['hosted_provider']!=CI24_PROVIDER or args.ci24,'deferred tests require explicit CI24 tracking on approved delivery')
         v3.required_ci_preflight(repo,runtime,m)
         v3.push_pr(repo,runtime,m,args.session_id)
         verify_remote_session(repo,args.session_id)
@@ -288,6 +343,10 @@ def main(argv=None) -> int:
         print('Native child failed; inspect native receipts before retry.',file=sys.stderr)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as exc:
         data={'error_type':type(exc).__name__,'recovery_required':args.action in MUTATING}
+        if args.action in ('recover','adopt','recovery-plan'):
+            import re
+            if re.fullmatch(r'PREALLOCATION_[A-Z_]{1,96}',str(exc)):
+                data['refusal_code']=str(exc)
         print('Native Launcher refused; inspect native status/recovery.',file=sys.stderr)
     result={'schema':PROTOCOL,'action':args.action,'package_sha256':args.sha256,'exit_code':rc,
             'ok':rc==0,'data':data,'release_qualified':False,'device_qualified':False}
