@@ -261,7 +261,7 @@ def _terminal_effect(repo: Path, run_id: str, row: dict[str, Any]) -> dict[str, 
             "transaction_sha256": hashlib.sha256(raw).hexdigest()}
 
 
-def _plan(repo: Path, catalog: RunCatalog, run_id: str) -> dict[str, Any]:
+def _plan(repo: Path, catalog: RunCatalog, run_id: str, *, preallocation: dict | None = None) -> dict[str, Any]:
     if not _RUN.fullmatch(run_id):
         raise ValueError("Exact native RUN ID required")
     row = catalog.runs.get(run_id)
@@ -287,6 +287,8 @@ def _plan(repo: Path, catalog: RunCatalog, run_id: str) -> dict[str, Any]:
     active = recovery.get("active_transactions", [])
     issues = recovery.get("marker_issues", [])
     effect = None
+    preallocation_effect = None
+    refusal = None
     if not terminal:
         if row.get("repo_root") != str(repo) or owner == "unknown":
             classification = "owner_or_repository_unproven"
@@ -306,6 +308,14 @@ def _plan(repo: Path, catalog: RunCatalog, run_id: str) -> dict[str, Any]:
                 classification = "verified_terminal_effect_owner_gone"
             elif row.get("transaction_intents"):
                 classification = "native_transaction_or_session_review"
+            elif preallocation is not None and row.get('dispatch_state') == 'dispatched':
+                from .preallocation_recovery import observe, PreallocationRefusal
+                try:
+                    preallocation_effect = observe(repo, catalog, row, preallocation)
+                except PreallocationRefusal as exc:
+                    refusal = str(exc)
+                else:
+                    classification = 'verified_preallocation_interruption'
     result = {"schema": "devtool.native-run-recovery.v1", "repository": str(repo),
               "run_id": run_id, "operation_id": row.get("operation_id"),
               "record_sha256": _digest(row), "owner": owner, "classification": classification,
@@ -314,18 +324,20 @@ def _plan(repo: Path, catalog: RunCatalog, run_id: str) -> dict[str, Any]:
               "active_transaction_ids": sorted(str(r.get("transaction_id")) for r in active),
               "marker_issues": issues, "attachments": attachments, "relations": relations,
               "native_effect": effect,
-              "retirement_eligible": classification in {"undispatched_owner_gone", "verified_terminal_effect_owner_gone"},
+              "retirement_eligible": classification in {"undispatched_owner_gone", "verified_terminal_effect_owner_gone", "verified_preallocation_interruption"},
               "replay_authorized": False}
+    if preallocation is not None:
+        result.update(preallocation_proof=preallocation_effect, refusal_code=refusal)
     result["plan_sha256"] = _digest(result)
     return result
 
 
-def plan(repo: Path, run_id: str) -> dict[str, Any]:
+def plan(repo: Path, run_id: str, *, preallocation: dict | None = None) -> dict[str, Any]:
     repo = repo.resolve(strict=True)
-    return _plan(repo, RunCatalog.open(private_run_root(repo), create=False), run_id)
+    return _plan(repo, RunCatalog.open(private_run_root(repo), create=False), run_id, preallocation=preallocation)
 
 
-def reconcile(repo: Path, run_id: str, *, expected_plan_sha256: str) -> dict[str, Any]:
+def reconcile(repo: Path, run_id: str, *, expected_plan_sha256: str, preallocation: dict | None = None) -> dict[str, Any]:
     """Retire only proven undispatched or terminal-effect RUNs; preserve the original row.
 
     A CAS catalog save prevents overwriting a concurrently updated RUN. No exit
@@ -336,14 +348,14 @@ def reconcile(repo: Path, run_id: str, *, expected_plan_sha256: str) -> dict[str
     with reservation_coordinator(repo):
         if active_reservations(repo):
             raise RuntimeError("Native reservation active or uncertain; reconciliation refused")
-        return _reconcile_locked(repo, run_id, expected_plan_sha256)
+        return _reconcile_locked(repo, run_id, expected_plan_sha256, preallocation=preallocation)
 
 
-def _reconcile_locked(repo: Path, run_id: str, expected_plan_sha256: str) -> dict[str, Any]:
+def _reconcile_locked(repo: Path, run_id: str, expected_plan_sha256: str, *, preallocation: dict | None = None) -> dict[str, Any]:
     catalog = RunCatalog.open(private_run_root(repo), create=False)
-    result = _plan(repo, catalog, run_id)
+    result = _plan(repo, catalog, run_id, preallocation=preallocation)
     row = dict(catalog.runs[run_id])
-    if row.get("dispatch_state") in {"reconciled-undispatched", "reconciled-terminal-effect"}:
+    if row.get("dispatch_state") in {"reconciled-undispatched", "reconciled-terminal-effect", "reconciled-preallocation"}:
         previous = row.get("native_recovery", {})
         if previous.get("plan_sha256") != expected_plan_sha256:
             raise RuntimeError("Prior reconciliation differs from reviewed plan")
@@ -351,12 +363,14 @@ def _reconcile_locked(repo: Path, run_id: str, expected_plan_sha256: str) -> dic
     if result["plan_sha256"] != expected_plan_sha256 or not result["retirement_eligible"]:
         raise RuntimeError("RUN recovery plan changed or terminalization unproven")
     original = dict(row)
-    row.update(status="interrupted", dispatch_state=("reconciled-terminal-effect" if result["native_effect"] else "reconciled-undispatched"),
+    row.update(status="interrupted", dispatch_state=("reconciled-preallocation" if result.get("preallocation_proof") else "reconciled-terminal-effect" if result["native_effect"] else "reconciled-undispatched"),
                reconciled_at=datetime.now(timezone.utc).isoformat(),
                native_recovery={"classification": result["classification"],
                                 "plan_sha256": expected_plan_sha256,
                                 "original_run": original, "exit_code_known": False,
                                 "native_effect": result["native_effect"]})
+    if result.get("preallocation_proof"):
+        row["native_recovery"]["preallocation_proof"] = result["preallocation_proof"]
     catalog.add_run(row)
     catalog.save(require_unchanged=True)
     return {**result, "reconciled": True, "already_reconciled": False}

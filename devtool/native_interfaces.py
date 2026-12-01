@@ -100,6 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     recover = routes.add_parser('recover-interruption'); recover.add_argument('--yes',action='store_true')
     recover.add_argument('--manifest-sha256',action='append',default=[])
     recover.add_argument('--result-tree',default='')
+    recover.add_argument('--preallocation-proof',type=Path)
     policy = routes.add_parser('policy'); policy.add_argument('--base',default='main')
     policy.add_argument('--manifest',type=Path)
     args = p.parse_args(argv)
@@ -158,7 +159,8 @@ def main(argv: list[str] | None = None) -> int:
             data = plan(root,_id(args.run_id))
         elif args.action == 'recover-interruption':
             from .native_interruption import recover
-            data = recover(root,approved=args.yes,manifests=tuple(args.manifest_sha256),result_tree=args.result_tree)
+            data = recover(root,approved=args.yes,manifests=tuple(args.manifest_sha256),result_tree=args.result_tree,
+                           preallocation=_file(args.preallocation_proof) if args.preallocation_proof else None)
         elif args.action == 'policy':
             from .delivery_ci_policy import load_policy, DeliveryCIPolicyError
             from .native_validation_plan import normalize
@@ -175,8 +177,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except (OSError,ValueError,RuntimeError,KeyError,TypeError) as exc:
         # Exclude subprocess output and untrusted input contents from diagnostics.
-        print(json.dumps({'schema':SCHEMA,'ok':False,'action':args.action,
-                          'error_type':type(exc).__name__},sort_keys=True))
+        error = {'schema':SCHEMA,'ok':False,'action':args.action,'error_type':type(exc).__name__}
+        from .preallocation_recovery import PreallocationRefusal
+        if isinstance(exc, PreallocationRefusal) and re.fullmatch(r'PREALLOCATION_[A-Z_]{1,80}', str(exc)):
+            error['error_code'] = str(exc)
+        print(json.dumps(error,sort_keys=True))
         return 2
 
 

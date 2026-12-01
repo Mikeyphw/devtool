@@ -19,7 +19,7 @@ def _repo(tmp_path: Path, monkeypatch):
     return repo
 
 
-def _marker(repo: Path, identity: str, *, status: str = "rollback-failed", pid: int = -1, entries=None):
+def _marker(repo: Path, identity: str, *, status: str = "rollback-failed", pid: int = 0, entries=None):
     root = transaction_root(repo)
     journal = root / identity / "transaction.json"
     journal.parent.mkdir(parents=True)

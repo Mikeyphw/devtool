@@ -761,56 +761,17 @@ def _read_existing_json_authority(path: Path, *, label: str) -> Mapping[str, Any
 
 
 def _verify_active_transaction_authority_markers(repo_root: Path) -> None:
-    """Fail closed on corrupt active transaction pointers before cleanup mutates.
-
-    transactions.find_active_transactions() intentionally prunes malformed legacy
-    markers for ordinary rollback/recovery UX.  Destructive cleanup has a stricter
-    contract: an existing active transaction pointer is itself cleanup-critical
-    authority and must be readable, point at an existing transaction record, and
-    resolve to a readable transaction before any deletion can proceed.
-    """
+    """Fail closed on incomplete, markerless or corrupt transaction authority."""
     try:
-        from .transactions import transaction_root, read_transaction
+        from .transactions import transaction_root
+        from .reservations import scoped_transaction_inventory
+        _,issues=scoped_transaction_inventory(repo_root,transaction_root(repo_root))
     except Exception as exc:
-        raise CleanupAuthorityUnavailableError(
-            f"Cannot load transaction cleanup authority helpers: {type(exc).__name__}: {exc}"
-        ) from exc
+        raise CleanupAuthorityUnavailableError('Cannot load transaction cleanup authority') from exc
+    if issues:
+        raise CleanupAuthorityUnavailableError('Cannot read transaction cleanup authority: '+
+                                               ', '.join(x['name'] for x in issues))
 
-    root = transaction_root(repo_root)
-    markers: list[Path] = []
-    legacy = root / "active.json"
-    if legacy.exists():
-        markers.append(legacy)
-    active_dir = root / "active"
-    if active_dir.exists():
-        try:
-            markers.extend(sorted(active_dir.glob("*.json")))
-        except OSError as exc:
-            raise CleanupAuthorityUnavailableError(
-                f"Cannot enumerate transaction cleanup authority {active_dir}: {type(exc).__name__}: {exc}"
-            ) from exc
-
-    for marker in markers:
-        data = _read_existing_json_authority(marker, label="transaction")
-        transaction_path = Path(str(data.get("path") or ""))
-        if not transaction_path.is_absolute():
-            raise CleanupAuthorityUnavailableError(
-                f"Cannot read transaction cleanup authority {marker}: missing absolute transaction path."
-            )
-        if not transaction_path.exists():
-            raise CleanupAuthorityUnavailableError(
-                f"Cannot read transaction cleanup authority {marker}: transaction path is missing: {transaction_path}"
-            )
-        try:
-            tx = read_transaction(marker)
-        except Exception as exc:
-            raise CleanupAuthorityUnavailableError(
-                f"Cannot read transaction cleanup authority {marker}: {type(exc).__name__}: {exc}"
-            ) from exc
-        if not isinstance(tx, Mapping):
-            raise CleanupAuthorityUnavailableError(
-                f"Cannot read transaction cleanup authority {marker}: expected transaction JSON object."
-            )
 
 def refresh_cleanup_ownership_view(ownership: CleanupOwnershipView, *, strict_authorities: bool = False) -> CleanupOwnershipView:
     """Re-read live lifecycle protection roots immediately before mutation.

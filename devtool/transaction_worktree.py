@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -27,6 +28,7 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
             stderr=subprocess.STDOUT,
             text=True,
             check=False,
+            timeout=600,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise TransactionWorktreeError(f"Unable to execute Git command {' '.join(args)}: {exc}") from exc
@@ -73,6 +75,121 @@ def git_status_bytes(root: Path) -> bytes:
 
 def git_status_identity(root: Path) -> str:
     return hashlib.sha256(git_status_bytes(root)).hexdigest()
+
+
+def _gitlinks(root: Path) -> dict[str, str]:
+    proc=_git(root,'ls-tree','-r','-z','HEAD')
+    if proc.returncode:raise TransactionWorktreeError('Unable to inspect pinned Git tree')
+    links={}
+    for row in proc.stdout.split('\0'):
+        if not row:continue
+        header, sep, path=row.partition('\t')
+        fields=header.split()
+        if len(fields)!=3 or fields[0]!='160000':continue
+        rel=Path(path)
+        if not sep or fields[1]!='commit' or not re.fullmatch(r'[0-9a-f]{40,64}',fields[2]) or rel.is_absolute() or '..' in rel.parts or any(x.lower()=='.git' for x in rel.parts):
+            raise TransactionWorktreeError('Unsafe gitlink in pinned tree')
+        links[path]=fields[2]
+    return links
+
+
+def _offline_env() -> dict[str,str]:
+    # Do not inherit transport, alternate-object, config, credential or hook
+    # overrides. The only permissible transport is the verified local cache.
+    env={k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
+    env.update(GIT_CONFIG_NOSYSTEM='1',GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_ALLOW_PROTOCOL='file',GIT_NO_REPLACE_OBJECTS='1',
+               GIT_NO_LAZY_FETCH='1',GIT_TERMINAL_PROMPT='0',GIT_LFS_SKIP_SMUDGE='1')
+    return env
+
+
+def _offline_git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(['git','-c','core.hooksPath='+os.devnull,*args],cwd=root,
+                              env=_offline_env(),capture_output=True,text=True,timeout=600,check=False)
+    except (OSError,subprocess.SubprocessError) as exc:
+        raise TransactionWorktreeError('Offline submodule Git operation failed') from exc
+
+
+def _populate_gitlinks(root: Path, primary: Path, *, depth=0, seen=None, primary_admin=None) -> list[dict[str,str]]:
+    """Populate isolated submodule Git dirs at exact committed pins, without init writes to shared config."""
+    if depth>16:raise TransactionWorktreeError('Recursive submodule depth exceeded')
+    links=_gitlinks(root)
+    if not links:return []
+    seen=[] if seen is None else seen
+    metadata=_git(root,'config','--blob','HEAD:.gitmodules','-z','--get-regexp',r'^submodule\..*\.path$')
+    if metadata.returncode:raise TransactionWorktreeError('Pinned gitlinks lack committed .gitmodules mapping')
+    names={}
+    for entry in metadata.stdout.split('\0'):
+        if not entry:continue
+        key,sep,value=entry.partition('\n')
+        name=key[len('submodule.'):-len('.path')]
+        if not sep or not re.fullmatch(r'[A-Za-z0-9_./-]+',name) or name.startswith('/') or '..' in name.split('/') or value in names:
+            raise TransactionWorktreeError('Unsafe or duplicate pinned submodule mapping')
+        names[value]=name
+    result=[]
+    for path,sha in sorted(links.items()):
+        if len(seen)>=256:raise TransactionWorktreeError('Recursive submodule inventory exceeds bound')
+        if path not in names:raise TransactionWorktreeError('Pinned gitlink missing .gitmodules mapping')
+        name=names[path];dest=root/path;cached=primary/path
+        if any(x.is_symlink() for x in (dest,*[v for v in dest.parents if v!=root and v.is_relative_to(root)])):
+            raise TransactionWorktreeError('Symlink in isolated submodule path')
+        url=_git(root,'config','--blob','HEAD:.gitmodules','--get',f'submodule.{name}.url')
+        if url.returncode:raise TransactionWorktreeError('Pinned submodule URL missing')
+        diagnostic=f'Missing offline pinned submodule object closure: {path} @ {sha}; populate the verified primary cache explicitly before retry'
+        caches=[]
+        if cached.is_dir() and cached.resolve()==cached.absolute():
+            top=_offline_git(cached,'rev-parse','--show-toplevel')
+            admin=_offline_git(cached,'rev-parse','--absolute-git-dir')
+            if not top.returncode and Path(top.stdout.strip()).resolve()==cached.resolve() and not admin.returncode:
+                caches.append(Path(admin.stdout.strip()))
+        if primary_admin is None:
+            common=_offline_git(primary,'rev-parse','--path-format=absolute','--git-common-dir')
+            admin=_offline_git(primary,'rev-parse','--absolute-git-dir')
+            parents=[Path(p.stdout.strip()) for p in (common,admin) if not p.returncode and p.stdout.strip()]
+        else:
+            parents=[primary_admin]
+        caches.extend(parent/'modules'/name for parent in parents)
+        cache=None
+        for candidate in dict.fromkeys(caches):
+            if not candidate.is_absolute() or not candidate.is_dir() or candidate.resolve()!=candidate:
+                continue
+            obj=_offline_git(root,'--git-dir='+str(candidate),'--work-tree='+str(root),'cat-file','-t',sha)
+            if not obj.returncode and obj.stdout.strip()=='commit':
+                cache=candidate;break
+        if cache is None:raise TransactionWorktreeError(diagnostic)
+        if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
+            raise TransactionWorktreeError('Nonempty isolated gitlink directory: '+path)
+        dest.mkdir(parents=True,exist_ok=True)
+        # Fresh independent object store. Fetch only from the proven local Git
+        # administration path, not the committed URL or dirty worktree files.
+        init=_offline_git(dest,'init','--quiet','--template=')
+        if init.returncode:raise TransactionWorktreeError(diagnostic)
+        # Pack the exact reachable object closure locally. No upload-pack
+        # hooks, transport, or dependency on a deinitialized core.worktree.
+        with tempfile.TemporaryFile() as pack:
+            packed=subprocess.run(['git','--git-dir='+str(cache),'--work-tree='+str(root),
+                                   'pack-objects','--stdout','--revs'],cwd=root,env=_offline_env(),
+                                  input=(sha+'\n').encode(),stdout=pack,stderr=subprocess.PIPE,timeout=600)
+            if packed.returncode:raise TransactionWorktreeError(diagnostic)
+            pack.seek(0)
+            indexed=subprocess.run(['git','index-pack','--stdin','--strict'],cwd=dest,env=_offline_env(),
+                                   stdin=pack,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=600)
+            if indexed.returncode:raise TransactionWorktreeError(diagnostic)
+        checkout=_offline_git(dest,'checkout','--quiet','--detach',sha)
+        if checkout.returncode:raise TransactionWorktreeError(diagnostic)
+        actual=_offline_git(dest,'rev-parse','--verify','HEAD');gitdir=_offline_git(dest,'rev-parse','--absolute-git-dir')
+        top=_offline_git(dest,'rev-parse','--show-toplevel')
+        if actual.returncode or actual.stdout.strip()!=sha or gitdir.returncode or top.returncode or Path(top.stdout.strip()).resolve()!=dest.resolve() or Path(gitdir.stdout.strip()).resolve()!=dest.resolve()/'.git':
+            raise TransactionWorktreeError('Submodule checkout pin or isolation proof failed: '+path)
+        if (dest/'.git/objects/info/alternates').exists():raise TransactionWorktreeError('Unexpected shared submodule object store: '+path)
+        seen.append(str(dest));nested=_populate_gitlinks(dest,cached,depth=depth+1,seen=seen,primary_admin=cache)
+        # Dirty cached primary checkout is not copied; only committed objects.
+        status=_git(dest,'status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none')
+        if status.returncode or status.stdout.strip():raise TransactionWorktreeError('Isolated submodule not clean: '+path)
+        result.append({'path':path,'sha':sha,'source':'primary-object-cache'})
+        result.extend({**item,'path':path+'/'+item['path']} for item in nested)
+    return result
 
 
 def prepare_transaction_worktree(
@@ -129,7 +246,14 @@ def prepare_transaction_worktree(
         cleanup_transaction_worktree(root, {"effective": "worktree", "execution_root": str(worktree)})
         raise TransactionWorktreeError("Isolated transaction worktree did not resolve to the captured start commit")
 
+    try:
+        modules=_populate_gitlinks(worktree,root)
+    except (TransactionWorktreeError,OSError,ValueError,subprocess.SubprocessError) as exc:
+        cleanup_transaction_worktree(root,{"effective":"worktree","execution_root":str(worktree)})
+        raise TransactionWorktreeError('Pinned submodule isolation failed: '+str(exc)) from exc
+
     base.update({
+        "submodules": modules,
         "effective": "worktree",
         "execution_root": str(worktree.resolve()),
         "state": "ready",
@@ -178,8 +302,8 @@ def worktree_changed_paths(worktree_root: Path) -> list[str]:
     root = worktree_root.resolve()
     paths: set[str] = set()
     commands: tuple[tuple[str, ...], ...] = (
-        ("diff", "--name-only", "-z", "HEAD", "--"),
-        ("diff", "--cached", "--name-only", "-z", "HEAD", "--"),
+        ("diff", "--name-only", "--ignore-submodules=none", "-z", "HEAD", "--"),
+        ("diff", "--cached", "--name-only", "--ignore-submodules=none", "-z", "HEAD", "--"),
         ("ls-files", "--others", "--exclude-standard", "-z"),
     )
     for command in commands:
@@ -201,12 +325,23 @@ def worktree_changed_paths(worktree_root: Path) -> list[str]:
             if rel.is_absolute() or ".." in rel.parts or (rel.parts and rel.parts[0] == ".git"):
                 raise TransactionWorktreeError(f"Unsafe transaction worktree path: {text}")
             paths.add(str(rel))
+    gitlinks=_gitlinks(root)
+    if any(p==link or p.startswith(link+'/') for p in paths for link in gitlinks):
+        raise TransactionWorktreeError('Submodule changes require an explicit gitlink-aware transaction')
     return sorted(paths)
 
 
 def sync_paths(source_root: Path, destination_root: Path, paths: Iterable[str]) -> None:
     src_root = source_root.resolve()
     dst_root = destination_root.resolve()
+    paths=list(paths)
+    # Validate every integration path before modifying any file.
+    gitlinks=set()
+    for root in (src_root,dst_root):
+        probe=_git(root,"rev-parse","--verify","HEAD")
+        if not probe.returncode:gitlinks.update(_gitlinks(root))
+    if any(str(p)==link or str(p).startswith(link+'/') or link.startswith(str(p).rstrip('/')+'/') for p in paths for link in gitlinks):
+        raise TransactionWorktreeError("Submodule integration requires an explicit gitlink-aware transaction")
     for raw in paths:
         rel = Path(str(raw))
         if rel.is_absolute() or ".." in rel.parts or (rel.parts and rel.parts[0] == ".git"):

@@ -177,43 +177,14 @@ def _one(repo: Path, tx_path: Path, tx: dict[str, Any]) -> dict[str, Any]:
 
 
 def _transactions(repo: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    root = transaction_root(repo)
-    marker_dir = root / "active"
-    markers = [root / "active.json"]
-    issues: list[dict[str, str]] = []
-    if marker_dir.is_symlink():
-        issues.append({"kind": "unsafe_marker_directory", "name": "active", "detail": "symbolic link"})
-    elif marker_dir.is_dir():
-        markers.extend(sorted(marker_dir.glob("*.json")))
-    if len(markers) > _MAX_MARKERS:
-        issues.append({"kind": "marker_count_exceeded", "name": "active", "detail": "inspection bounded"})
-        markers = markers[:_MAX_MARKERS]
-    seen: set[str] = set()
-    found: list[dict[str, Any]] = []
-    for marker in markers:
-        if not marker.exists() and not marker.is_symlink():
-            continue
-        try:
-            data = _regular_json(marker)
-            destination = Path(str(data.get("path") or ""))
-            # Require the exact journal location owned by this repository;
-            # never follow an arbitrary marker pointer outside the state root.
-            if not destination.is_absolute() or destination.name != "transaction.json":
-                raise ValueError("invalid transaction journal pointer")
-            if destination.parent.parent != root or destination.parent.is_symlink():
-                raise ValueError("journal pointer outside exact repository state")
-            if marker.parent == marker_dir and marker.stem != destination.parent.name:
-                raise ValueError("marker filename and transaction ID disagree")
-            if str(destination) in seen:
-                continue
-            seen.add(str(destination))
-            if len(found) >= _MAX_TRANSACTIONS:
-                raise ValueError("transaction count inspection limit reached")
-            tx = _regular_json(destination)
-            found.append(_one(repo, destination, tx))
-        except (ValueError, KeyError, TypeError, OSError, json.JSONDecodeError) as exc:
-            issues.append({"kind": "unreadable_marker_or_journal", "name": marker.name, "detail": f"{type(exc).__name__}: {exc}"[:160]})
-    return sorted(found, key=lambda x: x["transaction_id"]), issues
+    from ..reservations import scoped_transaction_inventory
+    rows,issues=scoped_transaction_inventory(repo,transaction_root(repo))
+    found=[]
+    for path,tx in rows:
+        try:found.append(_one(repo,path,tx))
+        except (ValueError,KeyError,TypeError,OSError,json.JSONDecodeError):
+            issues.append({'kind':'unreadable_marker_or_journal','name':path.parent.name,'detail':'invalid recovery journal'})
+    return sorted(found,key=lambda x:x['transaction_id']),issues
 
 
 def _life_runs(repo: Path, *, limit: int) -> dict[str, Any]:

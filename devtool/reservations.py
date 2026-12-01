@@ -288,40 +288,102 @@ def _run_reservations(repo_root: Path, state_root: Path | None = None) -> list[R
     return reservations
 
 
+def transaction_inventory(repo_root: Path, root: Path) -> tuple[list[tuple[Path, dict]], list[dict[str,str]]]:
+    """Bounded read-only journal inventory; active markers are indexes, not authority.
+
+    A valid markerless journal is recoverable. Unknown/incomplete evidence
+    protects the repository, and no discovery path removes it.
+    """
+    rows={}; issues=[]; repo=str(repo_root.resolve()); marked=set()
+    def issue(path,detail):
+        issues.append({'kind':'unreadable_marker_or_journal','name':path.name,'detail':detail})
+    def read(path):
+        info=path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size>4*1024*1024:
+            raise ValueError('not bounded regular JSON')
+        data=json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(data,dict):raise ValueError('not JSON object')
+        return data
+    if not root.exists() and not root.is_symlink():return [],[]
+    if root.is_symlink() or not root.is_dir() or root.resolve()!=root.absolute():
+        issue(root,'unsafe transaction root');return [],issues
+    try:
+        children=sorted(root.iterdir())
+        if len(children)>512:
+            issue(root,'transaction inventory exceeds bound');return [],issues
+        active=root/'active'; markers=[]
+        legacy=root/'active.json'
+        if legacy.exists() or legacy.is_symlink():markers.append(legacy)
+        if active.is_symlink() or (active.exists() and not active.is_dir()):issue(active,'unsafe marker directory')
+        elif active.is_dir():
+            markers.extend(sorted(active.iterdir()))
+        if len(markers)>256:
+            issue(active,'marker inventory exceeds bound');return [],issues
+        for marker in markers:
+            match=re.fullmatch(r'\..+\.(\d+)\.[0-9a-f]{32}\.tmp',marker.name)
+            if match and _pid_is_alive(int(match.group(1))):continue
+            try:
+                data=read(marker); path=Path(str(data.get('path') or ''))
+                if path.name!='transaction.json' or not path.is_absolute() or path.parent.parent!=root or path.parent.is_symlink() or (marker.parent==active and marker.stem!=path.parent.name):
+                    raise ValueError('journal pointer outside owned transaction or ID mismatch')
+                marked.add(path)
+                if not path.is_file():raise ValueError('journal missing')
+            except (OSError,ValueError,TypeError):issue(marker,'unsafe or unreadable transaction marker')
+        for child in children:
+            if child.name in ('active','active.json'):continue
+            if child.name=='history':
+                if child.is_symlink() or not child.is_dir():issue(child,'unsafe history root')
+                continue
+            try:
+                if child.is_symlink() or not child.is_dir():raise ValueError('unknown transaction inventory entry')
+                path=child/'transaction.json'; data=read(path)
+                if data.get('repo_root')!=repo or data.get('transaction_id')!=child.name or not isinstance(data.get('status'),str) or type(data.get('pid',0)) is not int or data.get('pid',0)<0 or type(data.get('schema_version',0)) is not int:
+                    raise ValueError('journal identity mismatch')
+                if data['status'] in ('completed','rolled-back','abandoned-kept-changes'):
+                    # A crash after final journal write but before archiving must
+                    # retain a blocking reservation, not authorize deletion.
+                    history=root/'history'/f'{child.name}.json'
+                    if history.parent.is_symlink():raise ValueError('unsafe history root')
+                    summary=read(history)
+                    if any(summary.get(k)!=data.get(k) for k in ('transaction_id','repo_root','status','rollback_receipt')):
+                        raise ValueError('terminal archive identity mismatch')
+                    if path in marked:raise ValueError('terminal journal retains active marker')
+                    continue
+                if len(rows)>=128:raise ValueError('active transaction count exceeds bound')
+                rows[path]=data
+            except (OSError,ValueError,TypeError):issue(child,'unsafe, incomplete or unresolved transaction journal')
+    except (OSError,ValueError,TypeError):issue(root,'transaction inventory unreadable')
+    return sorted(rows.items()),issues
+
+
+def scoped_transaction_inventory(repo_root: Path, root: Path) -> tuple[list[tuple[Path,dict]],list[dict[str,str]]]:
+    """Discover journals across known bindings; never recover via the wrong archive root."""
+    from .transactions import _repo_key
+    rows,issues=transaction_inventory(repo_root,root)
+    try:
+        others={data/'transactions'/key for _,data in _root_inventory(repo_root)
+                for key in {repo_key(repo_root),_repo_key(repo_root)}}-{root}
+    except ReservationConflict:
+        return rows,issues+[{'kind':'unreadable_marker_or_journal','name':'root-inventory','detail':'known transaction bindings could not be audited'}]
+    for other in sorted(others):
+        foreign,problems=transaction_inventory(repo_root,other)
+        if foreign or problems:
+            issues.append({'kind':'unreadable_marker_or_journal','name':other.name,
+                           'detail':'unresolved transaction in another registered state binding; recover using that exact DEVTOOL_XDG_DIR'})
+    return rows,issues
+
+
 def _transaction_reservations(repo_root: Path, data_root: Path | None = None) -> list[Reservation]:
-    root = (data_root or data_dir()) / "transactions" / repo_key(repo_root)
-    markers: list[Path] = []
-    legacy = root / "active.json"
-    if legacy.exists() or legacy.is_symlink():
-        markers.append(legacy)
-    active = root / "active"
-    if active.is_symlink():
-        raise ReservationConflict("Unsafe native transaction marker directory")
-    if active.exists():
-        markers.extend(sorted(active.glob("*.json")))
-    reservations: list[Reservation] = []
-    seen: set[str] = set()
-    for marker in markers:
-        marker_data = None if marker.is_symlink() else _read_json(marker)
-        if not marker_data:
-            reservations.append(Reservation("transaction", marker.stem, "", (), False, status="unknown", metadata_path=str(marker)))
-            continue
-        tx_path = Path(str(marker_data.get("path") or ""))
-        if (not tx_path.is_absolute() or tx_path.name != "transaction.json"
-                or tx_path.parent.parent != root or tx_path.is_symlink()
-                or tx_path.parent.is_symlink()):
-            reservations.append(Reservation("transaction", marker.stem, "", (), False, status="unknown", metadata_path=str(marker)))
-            continue
-        tx = _read_json(tx_path) if tx_path.is_file() else None
-        if tx is None or tx.get("repo_root") != str(repo_root.resolve()):
-            reservations.append(Reservation("transaction", marker.stem, "", (), False, status="unknown", metadata_path=str(marker)))
-            continue
-        data = tx
-        txid = str(data.get("transaction_id") or marker_data.get("transaction_id") or "")
-        identity = txid or str(tx_path)
-        if not identity or identity in seen:
-            continue
-        seen.add(identity)
+    from .transactions import _repo_key
+    root=(data_root or data_dir())/'transactions'/_repo_key(repo_root)
+    rows,issues=transaction_inventory(repo_root,root)
+    alternate=root.parent/repo_key(repo_root)
+    if alternate!=root:
+        extra,problems=transaction_inventory(repo_root,alternate)
+        rows.extend(extra);issues.extend(problems)
+    reservations=[Reservation('transaction',x['name'],'',(),False,status='unknown',metadata_path=str(root/x['name'])) for x in issues]
+    for tx_path,data in rows:
+        txid=str(data['transaction_id']); identity=txid
         raw_paths = data.get("reserved_paths")
         if not isinstance(raw_paths, list) and isinstance(data.get("affected_paths"), list):
             raw_paths = [
@@ -341,14 +403,14 @@ def _transaction_reservations(repo_root: Path, data_root: Path | None = None) ->
         reservations.append(Reservation(
             source="transaction",
             reservation_id=identity,
-            target=str(data.get("target") or marker_data.get("target") or "").strip(),
+            target=str(data.get("target") or "").strip(),
             paths=reserved,
             paths_known=paths_known,
-            status=str(data.get("status") or marker_data.get("status") or "active"),
-            pid=int(data.get("pid") or marker_data.get("pid") or 0),
-            run_id=str(data.get("run_id") or marker_data.get("run_id") or ""),
+            status=str(data.get("status") or "active"),
+            pid=int(data.get("pid") or 0),
+            run_id=str(data.get("run_id") or ""),
             transaction_id=txid,
-            metadata_path=str(tx_path or marker),
+            metadata_path=str(tx_path),
         ))
     return reservations
 

@@ -1,11 +1,5 @@
 name: Devtool S7 Native Consumer Adoption
 on:
-  pull_request:
-    paths:
-      - 'devtool/delivery_adoption.py'
-      - 'tests/test_delivery_adoption.py'
-      - 'docs/DELIVERY_S7_ADOPTION.md'
-      - '.github/workflows/devtool-delivery-s7.yml'
   workflow_dispatch:
 permissions:
   contents: read

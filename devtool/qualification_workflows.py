@@ -150,6 +150,16 @@ def _client(root: Path) -> tuple[GitHubActionsClient, str]:
 def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
                slug: str | None = None) -> dict[str, Any]:
     head, branch = _identity(root)
+    # The new PR lane must be adopted even while its registration is pending.
+    # Historical source and explicit main qualification retain manual dispatch.
+    workflow_path = root / '.github/workflows' / WORKFLOW
+    if branch != 'main' and workflow_path.is_file():
+        from .host_capabilities import canonical_host_path
+        if workflow_path.is_symlink() or canonical_host_path(workflow_path).resolve() != canonical_host_path(workflow_path):
+            raise GitHubActionsError('Unsafe CI24 workflow source')
+        text = workflow_path.read_text(encoding='utf-8')
+        if re.search(r'^  pull_request:', text, re.MULTILINE):
+            raise GitHubActionsError('CI24 automatic PR source; use ci24-track --pr-number, no manual dispatch')
     with _lock(root, head, 'ci24'):
         path = _state_path(root, head, 'ci24')
         previous_failures: list[dict[str, str]] = []
@@ -215,12 +225,90 @@ def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
         return _public_ci(record)
 
 
+def _ci24_pr_binding(client, slug, number, head, branch):
+    """Require independently observed same-repository PR, not a merge SHA."""
+    if type(number) is not int or number <= 0:
+        raise GitHubActionsError('CI24 PR identity must be a positive integer')
+    pr = client._get(f'/repos/{slug}/pulls/{number}')
+    if not isinstance(pr, dict):
+        raise GitHubActionsError('CI24 PR identity unavailable')
+    h, b = pr.get('head') or {}, pr.get('base') or {}
+    if (pr.get('number') != number or pr.get('state') != 'open'
+            or (h.get('repo') or {}).get('full_name', '').casefold() != slug.casefold()
+            or (b.get('repo') or {}).get('full_name', '').casefold() != slug.casefold()
+            or h.get('sha') != head or h.get('ref') != branch or b.get('ref') != 'main'):
+        raise GitHubActionsError('CI24 PR source/repository/base identity mismatch')
+
+
+def _ci24_pr_run(raw, record):
+    prs = raw.get('pull_requests')
+    if (raw.get('run_attempt') != 1 or raw.get('event') != 'pull_request' or raw.get('head_sha') != record['source_sha']
+            or raw.get('head_branch') != record['branch']
+            or raw.get('workflow_id') != record['workflow_id']
+            or raw.get('path') != f'.github/workflows/{WORKFLOW}'
+            or (raw.get('repository') or {}).get('full_name', '').casefold() != record['repository'].casefold()
+            or not isinstance(prs, list) or len(prs) != 1
+            or not isinstance(prs[0], dict) or prs[0].get('number') != record['pr_number']
+            or (prs[0].get('head') or {}).get('sha') != record['source_sha']
+            or (prs[0].get('head') or {}).get('ref') != record['branch']
+            or (prs[0].get('base') or {}).get('ref') != 'main'):
+        raise GitHubActionsError('CI24 PR run provenance mismatch')
+
+
+def ci24_adopt_pr(root: Path, *, pr_number: int, client=None, slug=None):
+    """Observe automatic PR CI24 without acquiring dispatch authority."""
+    head, branch = _identity(root)
+    if client is None or slug is None:
+        client, slug = _client(root)
+    with _lock(root, head, 'ci24'):
+        path = _state_path(root, head, 'ci24')
+        if path.exists() or path.is_symlink():
+            record = _load(root, head, 'ci24')
+            if (record.get('event') != 'pull_request' or record.get('pr_number') != pr_number
+                    or record.get('branch') != branch or record.get('repository','').casefold() != slug.casefold()):
+                raise GitHubActionsError('Existing CI24 receipt contradicts requested PR; no rebind')
+            return _public_ci(record)
+        _ci24_pr_binding(client, slug, pr_number, head, branch)
+        workflow = client.workflow(slug, WORKFLOW)
+        wid = workflow.get('id')
+        if (type(wid) is not int or wid <= 0 or workflow.get('state') != 'active'
+                or workflow.get('path') != f'.github/workflows/{WORKFLOW}'):
+            raise GitHubActionsError('CI24 PR workflow identity mismatch')
+        record = {'schema': 1, 'kind': 'ci24', 'repo_root': str(root.resolve()),
+                  'source_sha': head, 'branch': branch, 'repository': slug,
+                  'workflow': WORKFLOW, 'workflow_id': wid, 'event': 'pull_request',
+                  'pr_number': pr_number, 'state': 'WAITING_PR_RUN',
+                  'qualified_release': False, 'run_id': None, 'request_id': None,
+                  'run_correlated': False}
+        rows = client.exact_workflow_runs(slug, wid, head, branch, event='pull_request')
+        if not rows:
+            # No POST, no run selected, no fabricated remote receipt.
+            return {**_public_ci(record), 'qualification_complete': False,
+                    'qualification_status': 'pending-pr-run'}
+        if len(rows) != 1:
+            raise GitHubActionsError('CI24 PR run inventory ambiguous; no run guessed')
+        rid = rows[0].get('id')
+        if type(rid) is not int or rid <= 0:
+            raise GitHubActionsError('CI24 PR run lacks exact identity')
+        _ci24_pr_run(rows[0], record)
+        observed = client.get_run(slug, rid)
+        _normalize_run(observed, slug, rid)
+        _ci24_pr_run(observed, record)
+        _ci24_pr_binding(client, slug, pr_number, head, branch)
+        if _identity(root) != (head, branch):
+            raise GitHubActionsError('CI24 source drift during PR adoption')
+        record.update(state='PR_RUN_ADOPTED', run_id=rid, run_correlated=True)
+        _save(root, head, 'ci24', record)
+        return _public_ci(record)
+
+
 def _public_ci(record: dict[str, Any]) -> dict[str, Any]:
     reused = record.get('state') == 'PASS_CI24_TREE_REUSED'
     exact = record['state'] == 'PASS_CI24_VERIFIED'
     return {'schema': 1, 'workflow': 'CI24', 'source_sha': record['source_sha'],
             'repository': record['repository'], 'run_id': record.get('run_id'),
             'request_id': record.get('request_id'), 'state': record['state'],
+            **({'event': 'pull_request', 'pr_number': record['pr_number']} if record.get('event') == 'pull_request' else {}),
             'run_correlated': record.get('run_correlated', False),
             'ci_verified': exact, 'tree_verified': exact or reused,
             'qualification_scope': 'tree-equivalent' if reused else 'exact-source',
@@ -406,9 +494,12 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
     # Always rebind to remote source and workflow, even if the dispatch was uncorrelated.
     if run.get('head_sha') != record['source_sha'] or run.get('head_branch') != record['branch']:
         raise GitHubActionsError('GitHub run does not match exact source SHA/branch')
-    if (run.get('event') != 'workflow_dispatch' or type(record.get('workflow_id')) is not int
+    if (run.get('event') != record.get('event', 'workflow_dispatch') or type(record.get('workflow_id')) is not int
         or run.get('workflow_id') != record['workflow_id']):
         raise GitHubActionsError('GitHub workflow/event identity mismatch')
+    if record.get('event') == 'pull_request':
+        _ci24_pr_binding(client, slug, record.get('pr_number'), record['source_sha'], record['branch'])
+        _ci24_pr_run(raw_run, record)
     checkpoint('remote-run')
     if run['status'] != 'completed':
         return {'status': 'WAITING_REMOTE', 'run_id': identity, 'complete': False}
@@ -515,7 +606,11 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
         raise GitHubActionsError('CI24 24 shard receipts disagree with complete summary')
     # Reobserve the actual GitHub run after all local and remote artifact proofs.
     # The frozen snapshot is an optimization, NEVER an authority across runs.
-    final_remote = _normalize_run(client.get_run(slug, identity), slug, identity)
+    final_raw = client.get_run(slug, identity)
+    final_remote = _normalize_run(final_raw, slug, identity)
+    if record.get('event') == 'pull_request':
+        _ci24_pr_run(final_raw, record)
+        _ci24_pr_binding(client, slug, record.get('pr_number'), record['source_sha'], record['branch'])
     _ci24_assert_same_remote_run(run, final_remote)
     checkpoint('final-remote')
     return {'status': 'PASS_CI24_VERIFIED', 'run_id': identity,
@@ -606,7 +701,8 @@ def ci24_resume(root: Path, *, explicit_run_id: int | None = None,
                           'status': 'VERIFIED' if outcome.get('complete') else 'PENDING',
                           'error_code': None, 'run_id': rid})
         _save(root, head, 'ci24', record)
-        if not reused and record['state'] == 'PASS_CI24_VERIFIED' and slug.casefold() == 'mikeyphw/devtool':
+        if (not reused and record['state'] == 'PASS_CI24_VERIFIED' and slug.casefold() == 'mikeyphw/devtool'
+                and record.get('event', 'workflow_dispatch') == 'workflow_dispatch'):
             try:
                 tree_evidence.remember(root, record)
             except (GitHubActionsError, OSError, ValueError, RuntimeError):
@@ -621,7 +717,8 @@ def ci24_resume(root: Path, *, explicit_run_id: int | None = None,
 
 
 def ci24_track(root: Path, *, approved: bool, explicit_run_id: int | None = None,
-               checks: int = 960, interval: int = 15, auth: str = 'auto') -> dict[str, Any]:
+               checks: int = 960, interval: int = 15, auth: str = 'auto',
+               pr_number: int | None = None) -> dict[str, Any]:
     """One native foreground continuation, with no second dispatch authority."""
     if auth not in ('auto', 'app'):
         raise GitHubActionsError('Unsupported CI24 authentication mode')
@@ -642,6 +739,22 @@ def ci24_track(root: Path, *, approved: bool, explicit_run_id: int | None = None
         slug = resolve_repository('', root)
         return {'client': make_app_client(slug, capability), 'slug': slug}
 
+    if pr_number is not None:
+        if approved or explicit_run_id is not None:
+            raise GitHubActionsError('PR adoption cannot grant dispatch or explicit run selection')
+        observation = scoped('checks_evidence')
+        for check in range(checks):
+            if _identity(root) != (head, branch):
+                raise GitHubActionsError('CI24 source drift during PR observation')
+            record = ci24_adopt_pr(root, pr_number=pr_number, **observation)
+            result = (ci24_resume(root, explicit_run_id=record['run_id'], **observation)
+                      if record.get('run_id') is not None else record)
+            if result.get('ci_verified') is True:
+                return result
+            if check+1 < checks:
+                print('CI24 PR run or qualification pending', file=sys.stderr, flush=True)
+                sleep(interval)
+        return result
     if record is None or record.get('state') == 'PREFLIGHT_REJECTED':
         if not approved or explicit_run_id is not None:
             raise GitHubActionsError('Explicit CI24 dispatch approval required; no run guessed')
@@ -652,7 +765,7 @@ def ci24_track(root: Path, *, approved: bool, explicit_run_id: int | None = None
                 'qualification_status':'pending-explicit-run-id'}
     if explicit_run_id is not None and explicit_run_id!=rid:
         raise GitHubActionsError('Explicit CI24 run contradicts saved receipt')
-    observation = scoped('actions_read')
+    observation = scoped('checks_evidence' if record.get('event') == 'pull_request' else 'actions_read')
     for check in range(checks):
         if _identity(root)!=(head,branch):
             raise GitHubActionsError('CI24 source drift during observation')
@@ -1028,11 +1141,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--repo', type=Path, default=_root())
     ap.add_argument('--auth', choices=('auto','app'), default='auto', help='CI24 native operation-scoped authentication')
     ap.add_argument('--run-id', type=int, default=None, help='Explicit CI run identity (never guessed)')
+    ap.add_argument('--pr-number', type=int, default=None, help='Adopt automatic exact-head PR CI24 (read only)')
     ap.add_argument('--approve-dispatch',action='store_true')
     ap.add_argument('--checks',type=int,default=960)
     ap.add_argument('--interval',type=int,default=15)
     ap.add_argument('--candidate',type=Path,default=None,help='G3R evidence archive')
     args = ap.parse_args(argv)
+    if args.pr_number is not None and args.command != 'ci24-track':
+        ap.error('--pr-number is valid only for ci24-track')
     root = args.repo.resolve()
     run_id = args.run_id
     if run_id is None and os.getenv('DEVTOOL_CI24_RUN_ID'):
@@ -1048,10 +1164,15 @@ def main(argv: list[str] | None = None) -> int:
             if args.command in ('ci24-start','ci24-resume'):
                 from .github_app import make_app_client
                 slug=resolve_repository('',root)
-                kwargs={'client':make_app_client(slug,'actions_dispatch' if args.command=='ci24-start' else 'actions_read'),'slug':slug}
+                capability = 'actions_dispatch' if args.command=='ci24-start' else 'actions_read'
+                if args.command == 'ci24-resume':
+                    head, _ = _identity(root)
+                    if _load(root, head, 'ci24').get('event') == 'pull_request':
+                        capability = 'checks_evidence'
+                kwargs={'client':make_app_client(slug,capability),'slug':slug}
         if args.command == 'ci24-start': output = ci24_start(root, **kwargs)
         elif args.command == 'ci24-resume': output = ci24_resume(root, explicit_run_id=run_id, **kwargs)
-        elif args.command == 'ci24-track': output = ci24_track(root, approved=args.approve_dispatch, explicit_run_id=run_id,checks=args.checks,interval=args.interval,auth=args.auth)
+        elif args.command == 'ci24-track': output = ci24_track(root, approved=args.approve_dispatch, explicit_run_id=run_id,checks=args.checks,interval=args.interval,auth=args.auth,pr_number=args.pr_number)
         elif args.command == 'g3r-remote-start': output = g3r_remote_start(root)
         elif args.command == 'g3r-remote-resume': output = g3r_remote_resume(root, explicit_run_id=run_id)
         elif args.command == 'g3r-native': output = g3r_native(root)

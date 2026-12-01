@@ -1,16 +1,5 @@
 name: Devtool M8 Event Automation Source Acceptance
 on:
-  pull_request:
-    paths:
-      - 'devtool/m8_webhooks.py'
-      - 'devtool/m8_automation.py'
-      - 'devtool/delivery_session.py'
-      - 'devtool/github_app.py'
-      - 'tests/test_m8_webhooks.py'
-      - 'tests/test_m8_automation.py'
-      - 'tests/test_m8_native_bridge.py'
-      - '.github/workflows/devtool-m8-event-automation.yml'
-      - 'docs/DEVTOOL_M8_EVENT_AUTOMATION.md'
   workflow_dispatch:
 permissions:
   contents: read

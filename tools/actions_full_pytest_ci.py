@@ -76,6 +76,26 @@ def repo_sha(root: Path) -> str:
     return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
 
 
+def expected_source() -> str | None:
+    """GitHub's PR event supplies the exact head, not the synthetic merge SHA."""
+    if os.environ.get('GITHUB_EVENT_NAME') != 'pull_request':
+        return os.environ.get('GITHUB_SHA')
+    event_path = os.environ.get('GITHUB_EVENT_PATH')
+    if not event_path:
+        raise SystemExit('FAIL: PR event source missing')
+    try:
+        with Path(event_path).open('rb') as stream:
+            raw = stream.read(4 * 1024 * 1024 + 1)
+        if len(raw) > 4 * 1024 * 1024:
+            raise ValueError('event exceeds bound')
+        head = json.loads(raw)['pull_request']['head']['sha']
+        if not isinstance(head, str) or not re.fullmatch('[0-9a-f]{40}', head):
+            raise ValueError('invalid PR source')
+        return head
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise SystemExit('FAIL: invalid PR event source') from exc
+
+
 def terminate_group(proc: subprocess.Popen[bytes]) -> None:
     if proc.poll() is not None:
         return
@@ -188,7 +208,7 @@ def run_shard(args) -> int:
     if not 1 <= args.shard <= args.shards:
         raise SystemExit('invalid shard number')
     sha = repo_sha(root)
-    expected = os.environ.get('GITHUB_SHA')
+    expected = expected_source()
     if expected and sha != expected:
         raise SystemExit(f'Source SHA mismatch: checkout={sha}, GitHub={expected}')
     chosen = partitions(root, names, args.shards)[args.shard - 1]
@@ -233,6 +253,9 @@ def summarize(args) -> int:
     root = Path(args.root).resolve()
     names = modules(root)
     expected_sha = repo_sha(root)
+    expected = expected_source()
+    if expected and expected_sha != expected:
+        raise SystemExit('FAIL: summary checkout source mismatch')
     inventory = inventory_digest(names)
     found = sorted(Path(args.artifacts).glob('devtool-full-shard-*/receipt.json'))
     issues = []

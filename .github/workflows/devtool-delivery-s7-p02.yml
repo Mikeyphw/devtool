@@ -1,6 +1,5 @@
 name: Devtool S7 P02 Canonical Consumer CLI
 on:
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read

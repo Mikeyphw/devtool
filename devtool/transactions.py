@@ -1410,35 +1410,14 @@ def register_transaction_paths(
     return tx
 
 def find_active_transactions(repo_root: Path, *, include_live: bool = False) -> list[Path]:
-    repo_root = repo_root.resolve()
-    markers: list[Path] = []
-    legacy = _active_file(repo_root)
-    if legacy.exists():
-        markers.append(legacy)
-    active_dir = _active_dir(repo_root)
-    if active_dir.exists():
-        markers.extend(sorted(active_dir.glob("*.json")))
-
-    found: list[Path] = []
-    for marker in markers:
-        try:
-            data = _read_json(marker)
-            path = Path(str(data.get("path") or ""))
-            if not path.exists():
-                marker.unlink(missing_ok=True)
-                continue
-            pid = int(data.get("pid", 0) or 0)
-            live = _process_is_alive(pid, str(data.get("process_start") or ""))
-            if live and not include_live:
-                continue
-            if path not in found:
-                found.append(path)
-        except Exception:
-            # Malformed legacy markers do not contain enough trustworthy metadata
-            # to identify a transaction safely.  Remove the broken pointer instead
-            # of surfacing it as a resumable rollback target that later crashes.
-            marker.unlink(missing_ok=True)
-    return found
+    from .reservations import scoped_transaction_inventory
+    repo_root=repo_root.resolve()
+    rows,issues=scoped_transaction_inventory(repo_root,transaction_root(repo_root))
+    if issues:
+        raise ReservationConflict('Unresolved native transaction inventory; inspect recovery-plan before mutation: '+
+                                  ', '.join(x['name'] for x in issues))
+    return [path for path,data in rows if include_live or not _process_is_alive(
+        int(data.get('pid') or 0),str(data.get('process_start') or ''))]
 
 
 def find_active_transaction(repo_root: Path) -> Path | None:

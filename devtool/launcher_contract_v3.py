@@ -302,7 +302,7 @@ def canonical_remote(remote: str) -> str:
     return m.group(1)
 
 
-def safe_env(*, devtool_root: Path | None = None, target_root: Path | None = None, color_output: bool = False) -> dict[str, str]:
+def safe_env(*, devtool_root: Path | None = None, target_root: Path | None = None, color_output: bool | None = None) -> dict[str, str]:
     env = dict(os.environ)
     env['GIT_NO_REPLACE_OBJECTS'] = '1'
     env['GIT_TERMINAL_PROMPT'] = '0'
@@ -321,7 +321,7 @@ def safe_env(*, devtool_root: Path | None = None, target_root: Path | None = Non
     if color_output and (sys.stdout.isatty() and env.get('TERM', '') != 'dumb'
             and 'NO_COLOR' not in env and env.get('CLICOLOR') != '0'):
         env.setdefault('FORCE_COLOR', '1')
-    elif not color_output:
+    elif color_output is False:
         env.pop('FORCE_COLOR', None)
         env.setdefault('NO_COLOR', '1')
     if devtool_root is not None:
@@ -371,7 +371,7 @@ def _exec_with_env(argv:list[str], *,stage:str,cwd:Path|None,env:dict[str,str],t
         # `gh watch` output. Do not print argv, which might contain secrets.
         say('LAUNCHER_NATIVE_BEGIN stage='+stage)
         try:
-            # Only CI/watch uses inherited real terminal file descriptors.
+            # Foreground native lifecycle operations inherit real terminal descriptors.
             # A child behind stdout/stderr pipes is not a TTY and cannot
             # enable Devtool's interactive Rich monitor. Never forge one.
             real_tty = (tty_live and 'NO_COLOR' not in env
@@ -1033,7 +1033,7 @@ def _presentation_boundary(stage: str, *, enabled: bool = True):
 
 
 def native(repo:Path,devtool_root:Path,*parts:str,stage:str,timeout:float=120,
-           live:bool=False,tty_live:bool=False)->str:
+           live:bool=False,tty_live:bool|None=None)->str:
     # The supported native global flag prevents both the post-run copy prompt
     # and automatic copying. Only Devtool CLI children receive this option;
     # never replace internal overlay file transactions with clipboard controls.
@@ -1043,7 +1043,7 @@ def native(repo:Path,devtool_root:Path,*parts:str,stage:str,timeout:float=120,
         return exec_cmd([sys.executable,'-B','-m','devtool','--host','--repo',str(repo),
                          '--no-clipboard',*parts],
                         stage=stage,cwd=devtool_root,devtool_root=devtool_root,target_root=repo,
-                        timeout=timeout,live=live,tty_live=tty_live)
+                        timeout=timeout,live=live,tty_live=live if tty_live is None else tty_live)
 
 
 def native_json(repo:Path,devtool_root:Path,*parts:str,stage:str)->dict[str,Any]:

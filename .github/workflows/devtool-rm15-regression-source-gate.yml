@@ -1,14 +1,6 @@
 name: Devtool RM15 strict regression qualification
 
 on:
-  pull_request:
-    paths:
-      - 'devtool/roadmap_gate_audit.py'
-      - 'devtool/actions_graph_export.py'
-      - 'tests/test_remed_r03b_destructive_fixed_point.py'
-      - 'tests/test_rm06_graph_export.py'
-      - 'tests/test_rm15_hf01_regression.py'
-      - '.github/workflows/devtool-rm15-regression-source-gate.yml'
   workflow_dispatch:
 
 permissions:
