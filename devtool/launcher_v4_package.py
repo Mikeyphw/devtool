@@ -1,0 +1,325 @@
+"""Strict data-only Launcher v4 package; no extraction or executable bootstrap.
+
+An expected archive digest is an independently supplied trust decision, never
+obtained from the archive. Native plan commands remain inside the reviewed
+native overlay contract; no package-defined launcher commands are interpreted.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import io
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import stat
+import struct
+import zipfile
+from typing import Any
+
+from .launcher_runtime_compat import require_version
+from .launcher_validation_contract import verify_metadata_manifest, validation_execution_mode
+
+VERSION = '4.0.0'
+SCHEMA = 'devtool.launcher-data.v1'
+INTERFACE = 'devtool.native-interface.v1'
+MAX_ARCHIVE = 64 * 1024 * 1024
+MAX_MEMBER = 8 * 1024 * 1024
+MAX_JSON = 1024 * 1024
+MAX_MEMBERS = 2048
+MAX_ENTRIES = 128
+MAX_NATIVE_FILES = 48
+SHA = re.compile(r'[0-9a-f]{64}\Z')
+GIT = re.compile(r'[0-9a-f]{40}\Z')
+ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z')
+REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z')
+BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.\-/]{0,119}\Z')
+
+
+class PackageError(ValueError):
+    pass
+
+
+def require(condition: bool, reason: str) -> None:
+    if not condition:
+        raise PackageError(reason)
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def token(value: Any, pattern: re.Pattern, label: str) -> str:
+    require(isinstance(value, str) and pattern.fullmatch(value) is not None, 'invalid '+label)
+    return value
+
+
+def label(value: Any, maximum: int) -> str:
+    require(isinstance(value, str) and 0 < len(value) <= maximum and value.strip() == value
+            and all(c.isprintable() for c in value), 'invalid display text')
+    return value
+
+
+def obj(value: Any, keys: set[str], context: str) -> dict:
+    require(isinstance(value, dict) and set(value) == keys, 'invalid '+context+' fields')
+    return value
+
+
+def safe_name(value: Any) -> str:
+    require(isinstance(value, str) and 0 < len(value) <= 300 and value.isascii()
+            and '\\' not in value and all(32 < ord(c) < 127 for c in value)
+            and not value.startswith('/') and PurePosixPath(value).as_posix() == value
+            and not any(c.casefold() in ('', '.', '..', '.git') for c in value.split('/')),
+            'unsafe archive path')
+    return value
+
+
+def strict_json(raw: bytes) -> dict:
+    require(len(raw) <= MAX_JSON, 'JSON size limit')
+    def pairs(items):
+        out = {}
+        for k, v in items:
+            require(k not in out, 'duplicate JSON key')
+            out[k] = v
+        return out
+    def nonfinite(_):
+        raise PackageError('nonfinite JSON')
+    try:
+        value = json.loads(raw.decode('utf-8'), object_pairs_hook=pairs, parse_constant=nonfinite)
+    except (UnicodeError, ValueError, RecursionError) as exc:
+        raise PackageError('malformed JSON') from exc
+    require(isinstance(value, dict), 'JSON object required')
+    return value
+
+
+def canonical(value: Any) -> bytes:
+    return (json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False)+'\n').encode()
+
+
+def pinned_read(path: Path, expected: str, *, limit: int = MAX_ARCHIVE) -> bytes:
+    token(expected, SHA, 'independent SHA-256')
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
+    with os.fdopen(fd, 'rb') as stream:
+        first = os.fstat(stream.fileno())
+        require(stat.S_ISREG(first.st_mode) and 0 < first.st_size <= limit, 'unsafe input or archive size')
+        raw = stream.read(first.st_size+1)
+        last = os.fstat(stream.fileno())
+    require(len(raw) == first.st_size and (first.st_dev, first.st_ino, first.st_size, first.st_mtime_ns, first.st_ctime_ns)
+            == (last.st_dev, last.st_ino, last.st_size, last.st_mtime_ns, last.st_ctime_ns)
+            and sha(raw) == expected, 'input SHA-256 or identity mismatch')
+    return raw
+
+
+def zip_members(raw: bytes) -> dict[str, bytes]:
+    require(22 < len(raw) <= MAX_ARCHIVE and raw.startswith(b'PK\x03\x04') and raw[-22:-18]==b'PK\x05\x06', 'invalid ZIP framing')
+    disk,central_disk,local_count,count,central_size,central_offset,comment=struct.unpack('<4H2IH',raw[-18:])
+    require(disk==central_disk==comment==0 and local_count==count and 0<count<=MAX_MEMBERS
+            and central_offset+central_size==len(raw)-22, 'noncanonical ZIP directory')
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            require(not archive.comment, 'archive comment refused')
+            infos = archive.infolist()
+            require(len(infos)==count and archive.start_dir==central_offset, 'archive member or directory limit')
+            total = 0
+            names = set()
+            for info in infos:
+                name = safe_name(info.orig_filename)
+                require(name == info.filename and name.casefold() not in names, 'duplicate archive member')
+                names.add(name.casefold())
+                mode = info.external_attr >> 16
+                require(not info.is_dir() and stat.S_IFMT(mode) == stat.S_IFREG
+                        and not (mode & 0o7111) and info.flag_bits in (0,0x800)
+                        and info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED), 'unsafe archive entry')
+                require(0 <= info.file_size <= MAX_MEMBER, 'archive member size limit')
+                total += info.file_size
+                require(total <= MAX_ARCHIVE, 'archive expansion limit')
+            offset=0
+            for info in sorted(infos,key=lambda i:i.header_offset):
+                require(info.header_offset==offset and raw[offset:offset+4]==b'PK\x03\x04' and offset+30<=central_offset,'overlapping or undeclared local ZIP entries')
+                header=struct.unpack('<4s5H3I2H',raw[offset:offset+30])
+                require(header[2]==info.flag_bits and header[3]==info.compress_type
+                        and header[6]==info.CRC and header[7]==info.compress_size and header[8]==info.file_size,'local ZIP header differs')
+                offset+=30+header[9]+header[10]+info.compress_size
+                require(offset<=central_offset,'local ZIP entry exceeds directory')
+            require(offset==central_offset,'undeclared ZIP bytes')
+            require(not any('/'.join(n.split('/')[:i]) in names for n in names for i in range(1,len(n.split('/')))), 'archive file/directory collision')
+            out = {}
+            for info in infos:
+                with archive.open(info) as source:
+                    data = source.read(info.file_size+1)
+                require(len(data) == info.file_size, 'archive member size mismatch')
+                out[info.filename] = data
+            return out
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError) as exc:
+        raise PackageError('invalid or corrupt ZIP') from exc
+
+
+def archive_bytes(members: dict[str, bytes]) -> bytes:
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        for path, data in sorted(members.items()):
+            info = zipfile.ZipInfo(safe_name(path), (1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = (stat.S_IFREG | 0o644) << 16
+            z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    return stream.getvalue()
+
+
+def _branch(value):
+    token(value, BRANCH, 'branch')
+    require(not any(x in value for x in ('..', '//', '@{')) and all(x and not x.startswith('.') and not x.endswith(('.', '.lock')) for x in value.split('/')), 'unsafe branch')
+    return value
+
+
+def native_manifest(m: dict, payload: dict[str, bytes], repository: str) -> None:
+    obj(m, {'schema','name','source','devtool','plan','inventory','delivery','limitations','artifact_metadata'}, 'native manifest')
+    require(m['schema'] == 'devtool.launcher-contract.v3', 'unsupported native manifest')
+    token(m['name'], ID, 'native name')
+    source = obj(m['source'], {'repository','branch','source_sha','source_tree'}, 'source')
+    require(source['repository'] == repository, 'native repository mismatch')
+    _branch(source['branch'])
+    for k in ('source_sha','source_tree'):
+        token(source[k], GIT, k)
+    dev = obj(m['devtool'], {'repository','source_sha','source_tree','schema_blob','module_blob','runtime_compatibility','bootstrap_profile'}, 'native runtime provenance')
+    require(dev['repository'] == 'Mikeyphw/devtool' and dev['bootstrap_profile'] == 'native-terminal-v1', 'native runtime profile mismatch')
+    for k in ('source_sha','source_tree','schema_blob','module_blob'):
+        token(dev[k], GIT, k)
+    requirement = obj(dev['runtime_compatibility'], {'major','minimum'}, 'native ABI')
+    require(requirement['major'] == 3, 'unsupported native ABI')
+    require_version(requirement['minimum'], requirement)
+    delivery = obj(m['delivery'], {'base','commit_message','pr_title','pr_body'}, 'delivery')
+    require(_branch(delivery['base']) != source['branch'], 'base branch apply refused')
+    label(delivery['commit_message'], 240); label(delivery['pr_title'], 160)
+    require(isinstance(delivery['pr_body'], str) and len(delivery['pr_body']) <= 8000
+            and all(c in '\n\t' or c.isprintable() for c in delivery['pr_body']), 'invalid PR body')
+    limitations = obj(m['limitations'], {'release_qualified','device_qualified','auto_merge_permitted','local_gradle_permitted'}, 'limitations')
+    require(all(v is False for v in limitations.values()), 'package cannot confer authority')
+    plan = m['plan']
+    require(isinstance(plan, dict) and type(plan.get('schema_version')) is int and validation_execution_mode(plan) == 'full'
+            and plan.get('validation', {}).get('required') is True
+            and plan['validation'].get('rollback_on_failure') is True, 'new data packages require full rollback-safe native validation')
+    verify_metadata_manifest(plan, m['artifact_metadata'])
+    require(isinstance(m['inventory'], list) and 0 < len(m['inventory']) <= MAX_NATIVE_FILES, 'native file count limit')
+    expected, changes = {}, []
+    for item in m['inventory']:
+        obj(item, {'path','action','source_blob_sha','payload_sha256'}, 'native inventory item')
+        name = safe_name(item['path'])
+        require(name not in ('manifest.json','__main__.py') and len(name) <= 220 and name not in expected, 'invalid native path')
+        require(item['action'] in ('add','modify'), 'unsupported native action')
+        if item['action'] == 'modify': token(item['source_blob_sha'], GIT, 'preimage')
+        else: require(item['source_blob_sha'] == '', 'add preimage refused')
+        expected[name] = token(item['payload_sha256'], SHA, 'payload hash')
+        changes.append({'path':name,'action':item['action']})
+    require(plan['changes'] == changes, 'native plan/inventory mismatch')
+    for item in m['artifact_metadata']:
+        name = safe_name(item['path'])
+        require(name not in expected and name in payload and len(payload[name]) == item['size'], 'native hook inventory mismatch')
+        expected[name] = item['sha256']
+    require(set(payload) == set(expected) and sum(map(len,payload.values())) <= 6*1024*1024 + 512*1024, 'native payload inventory/size mismatch')
+    for name, digest in expected.items():
+        require(len(payload[name]) <= 5*1024*1024 and sha(payload[name]) == digest, 'native payload digest mismatch')
+
+
+@dataclass(frozen=True)
+class Package:
+    digest: str
+    kind: str
+    previous: str | None
+    project: str
+    repository: str
+    current: str
+    entries: tuple[dict, ...]
+    members: dict[str, bytes]
+    roadmap: dict
+
+    def entry(self, entry_id: str | None = None) -> dict:
+        found = [x for x in self.entries if x['id'] == (entry_id or self.current)]
+        require(len(found) == 1, 'unknown registry entry')
+        return found[0]
+
+    def native(self, entry_id: str | None = None) -> tuple[dict, dict[str, bytes]]:
+        e = self.entry(entry_id); prefix = 'payloads/'+e['id']+'/'
+        m = strict_json(self.members[prefix+'manifest.json'])
+        payload = {k[len(prefix+'files/'):]:v for k,v in self.members.items() if k.startswith(prefix+'files/')}
+        native_manifest(m,payload,self.repository)
+        return m, payload
+
+    def summary(self, entry_id: str | None = None) -> dict:
+        e = self.entry(entry_id); m, _ = self.native(e['id'])
+        return {'schema':SCHEMA,'sha256':self.digest,'kind':self.kind,'project':self.project,
+                'repository':self.repository,'current':self.current,'selected':e['id'],
+                'historical':e['id'] != self.current,'source':m['source'],'post_tree':e['post_tree'],
+                'roadmap':self.roadmap,'registry':[dict(x) for x in self.entries],
+                'release_qualified':False,'device_qualified':False}
+
+
+def load_bytes(raw: bytes, expected: str) -> Package:
+    require(sha(raw) == token(expected, SHA, 'independent archive digest'), 'archive SHA-256 mismatch')
+    files = zip_members(raw)
+    require({'manifest.json','launcher.json','registry.json','roadmap.json'} <= files.keys(), 'missing package metadata')
+    manifest = obj(strict_json(files['manifest.json']), {'schema','kind','previous_package_sha256','launcher_compatibility','native_interface','members'}, 'package manifest')
+    require(manifest['schema'] == SCHEMA and manifest['native_interface'] == INTERFACE, 'unsupported package protocol')
+    require_version(VERSION, manifest['launcher_compatibility'])
+    kind = manifest['kind']; previous = manifest['previous_package_sha256']
+    require(kind in ('standalone','cumulative'), 'unknown package kind')
+    if kind == 'standalone': require(previous is None, 'standalone predecessor refused')
+    else: token(previous, SHA, 'predecessor archive')
+    require(isinstance(manifest['members'], dict) and set(manifest['members']) == set(files)-{'manifest.json'}, 'package inventory mismatch')
+    for name, record in manifest['members'].items():
+        obj(record, {'size','sha256'}, 'member pin')
+        require(type(record['size']) is int and record['size'] == len(files[name]) and sha(files[name]) == token(record['sha256'], SHA, 'member digest'), 'member hash/size mismatch')
+    config = obj(strict_json(files['launcher.json']), {'project','repository'}, 'launcher config')
+    project = label(config['project'], 80); repository = token(config['repository'], REPO, 'repository')
+    registry = obj(strict_json(files['registry.json']), {'current','entries'}, 'registry')
+    require(isinstance(registry['entries'], list) and 0 < len(registry['entries']) <= MAX_ENTRIES, 'registry entry count')
+    entries = []; prior = None
+    expected_names = {'manifest.json','launcher.json','registry.json','roadmap.json'}
+    roadmap = obj(strict_json(files['roadmap.json']), {'id','revision','milestones'}, 'roadmap')
+    token(roadmap['id'], ID, 'roadmap id'); label(roadmap['revision'], 40)
+    require(isinstance(roadmap['milestones'], list) and 0 < len(roadmap['milestones']) <= 512, 'roadmap count')
+    milestones = set()
+    for row in roadmap['milestones']:
+        obj(row, {'id','title'}, 'milestone'); key = token(row['id'], ID, 'milestone id')
+        require(key not in milestones, 'duplicate milestone'); milestones.add(key); label(row['title'], 160)
+    for e in registry['entries']:
+        obj(e, {'id','predecessor','milestone','post_tree'}, 'registry entry')
+        key = token(e['id'], ID, 'entry id'); token(e['post_tree'], GIT, 'postimage tree')
+        require(e['predecessor'] == prior and e['milestone'] in milestones and key not in [x['id'] for x in entries], 'registry history mismatch')
+        prefix = 'payloads/'+key+'/'
+        name = prefix+'manifest.json'; require(name in files, 'missing native manifest')
+        payload = {k[len(prefix+'files/'):]:v for k,v in files.items() if k.startswith(prefix+'files/')}
+        native = strict_json(files[name]); native_manifest(native,payload,repository)
+        require(native['source']['source_tree'] != e['post_tree'], 'no-op registry entry')
+        if entries:
+            require(native['source']['source_tree'] == entries[-1]['post_tree'], 'non-contiguous registry source tree')
+        expected_names.add(name); expected_names.update(prefix+'files/'+p for p in payload)
+        entries.append(e); prior=key
+    require(set(files) == expected_names and registry['current'] == prior, 'extraneous member or invalid current entry')
+    require((kind == 'standalone' and len(entries) == 1) or (kind == 'cumulative' and len(entries) >= 2), 'invalid package history length')
+    return Package(expected,kind,previous,project,repository,prior,tuple(entries),files,roadmap)
+
+
+def load(path: Path, expected: str) -> Package:
+    return load_bytes(pinned_read(path, expected), expected)
+
+
+def verify_transition(old: Package, new: Package) -> None:
+    require(new.kind == 'cumulative' and new.previous == old.digest and new.repository == old.repository
+            and new.project == old.project and new.roadmap['id'] == old.roadmap['id'], 'predecessor identity mismatch')
+    require(len(new.entries) == len(old.entries)+1 and new.entries[:-1] == old.entries, 'history replaced or skipped')
+    require(new.roadmap['milestones'][:len(old.roadmap['milestones'])] == old.roadmap['milestones'], 'historical roadmap changed')
+    for name, data in old.members.items():
+        if name.startswith('payloads/'):
+            require(new.members.get(name) == data, 'historic payload replaced')
+
+
+def build_data(members: dict[str, bytes], *, predecessor: str | None = None) -> bytes:
+    """Deterministic library primitive; qualification/publishing are separate."""
+    require('manifest.json' not in members, 'manifest generated, not caller supplied')
+    manifest = {'schema':SCHEMA,'kind':'cumulative' if predecessor else 'standalone',
+                'previous_package_sha256':predecessor,'launcher_compatibility':{'major':4,'minimum':VERSION},
+                'native_interface':INTERFACE,'members':{k:{'size':len(v),'sha256':sha(v)} for k,v in members.items()}}
+    raw = archive_bytes({**members,'manifest.json':canonical(manifest)})
+    load_bytes(raw,sha(raw))
+    return raw
