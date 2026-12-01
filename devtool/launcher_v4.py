@@ -1,0 +1,425 @@
+"""Shared Devtool Launcher v4 — data interpretation and native delegation only.
+
+Invoke an independently qualified installation with Python -I -B. The package
+and the separate native Git runtime require independent exact trust pins.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import textwrap
+from typing import Any
+
+from . import launcher_v4_package as package
+from .host_capabilities import canonical_host_path
+from .host_context import detect_host_context
+from .native_runtime_preflight import attest_runtime, _regular_root, _git
+from .native_source_identity import separate, runtime_inventory
+from .launcher_v4_install import install, inspect as inspect_install, build as build_executable
+
+VERSION=package.VERSION
+NATIVE_SCHEMA='devtool.launcher-native.v1'
+RESULT_SCHEMA='devtool.launcher-result.v1'
+ACTIONS=('check','inventory','policy','capabilities','qualification','recovery-plan',
+         'status','report','resume','apply','recover','adopt','deliver','ci','ci24')
+EXECUTION={'apply','recover','adopt','deliver','ci','ci24'}
+SESSION_ACTIONS={'status','report','resume','deliver','ci','ci24'}
+# Constant code only. No user/package strings are inserted into Python source.
+NATIVE_BOOT=('import sys; sys.path.insert(0, sys.argv.pop(1)); '
+             'from devtool.launcher_v4_native import main; raise SystemExit(main())')
+MAX_RESULT=8*1024*1024
+
+
+def state_root() -> Path:
+    return canonical_host_path(Path(os.environ.get('XDG_STATE_HOME') or Path.home()/'.local/state')/'devtool/launcher-v4')
+
+
+def _private(path: Path) -> Path:
+    path=canonical_host_path(path)
+    package.require('..' not in path.parts and not any(p.is_symlink() for p in (path,*path.parents))
+                    and not str(path).startswith(('/sdcard/','/storage/','/mnt/media_rw/')), 'unsafe Launcher state path')
+    path.mkdir(parents=True,mode=0o700,exist_ok=True)
+    info=path.stat()
+    package.require(path.is_dir() and info.st_uid==os.geteuid() and not info.st_mode&0o077, 'Launcher state must be private')
+    return path
+
+
+def _secrets() -> tuple[str,...]:
+    return tuple(sorted({v for k,v in os.environ.items() if len(v)>=4 and re.search(r'TOKEN|SECRET|PASSWORD|PRIVATE_KEY|AUTHORIZATION|CREDENTIAL',k,re.I)},key=len,reverse=True))
+
+
+def redact(text: str, secrets: tuple[str,...]=()) -> str:
+    for secret in secrets: text=text.replace(secret,'[REDACTED]')
+    text=re.sub(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))','',text)
+    text=re.sub(r'\b(?:github_pat_|gh[pousr]_)[A-Za-z0-9_]{8,}\b','[REDACTED_TOKEN]',text)
+    text=re.sub(r'(?i)\b(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s,;]+',r'\1[REDACTED]',text)
+    text=re.sub(r'(?i)(https?://)[^\s/@]+(?::[^\s/@]*)?@',r'\1[REDACTED]@',text)
+    text=re.sub(r'(?i)\b([\w.-]*(?:token|secret|password|private_key|credential)[\w.-]*\s*[:=]\s*)["\']?[^\s,"\';}]+',r'\1[REDACTED]',text)
+    return ''.join(c for c in text if c in '\n\t' or c.isprintable())
+
+
+def _json_safe(value: Any, secrets: tuple[str,...]) -> Any:
+    if isinstance(value,str): return redact(value,secrets)
+    if isinstance(value,list): return [_json_safe(x,secrets) for x in value]
+    if isinstance(value,dict):
+        return {redact(k,secrets):('[REDACTED]' if re.search(r'(?i)^(token|secret|password|private_key|authorization|credential_value)$',k) else _json_safe(v,secrets)) for k,v in value.items()}
+    return value
+
+
+class Transcript:
+    """Sanitized invocation facts, not a replacement native transaction log.
+
+    Native interactive output stays on the real terminal, so the frontend
+    never steals input or owns a second Live display. For captured output log
+    only classified native stage/exit markers, byte counts and digests; never
+    persist arbitrary project stdout, which can contain unknown secrets.
+    """
+    def __init__(self, root: Path, action: str, digest: str, *, tty: bool):
+        self.root=_private(root/'logs')
+        fd,name=tempfile.mkstemp(prefix='invocation-',suffix='.jsonl',dir=self.root)
+        self.path=Path(name);self.stream=os.fdopen(fd,'w',encoding='utf-8');self.incomplete=False
+        self.event('start',action=action,package_sha256=digest,coverage='native-terminal-boundary' if tty else 'classified-native-stream')
+
+    def event(self, kind: str, **facts) -> None:
+        if self.incomplete: return
+        try: self.stream.write(json.dumps({'event':kind,**facts},sort_keys=True,allow_nan=False)+'\n');self.stream.flush()
+        except OSError: self.incomplete=True
+
+    def captured(self, raw: bytes) -> None:
+        self.event('native-output',bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+        for line in raw.splitlines():
+            match=re.fullmatch(rb'LAUNCHER_NATIVE_(BEGIN|END) stage=([a-z0-9-]{1,100})(?: rc=([0-9]{1,3}))?',line)
+            if match: self.event('native-stage',phase=match[1].decode(),stage=match[2].decode(),exit=int(match[3]) if match[3] else None)
+
+    def close(self, result: dict) -> None:
+        self.event('finish',exit_code=result['exit_code'],native_result_verified=result.get('native_result_verified',False))
+        try: self.stream.flush();os.fsync(self.stream.fileno())
+        finally: self.stream.close()
+        if self.incomplete: raise OSError('transcript incomplete')
+        # Keep a sanitized receipt, not raw native evidence or a session journal.
+        with open(self.path.with_suffix('.receipt.json'),'x',encoding='utf-8',opener=_private_opener) as f:
+            f.write(json.dumps(_json_safe(result,_secrets()),sort_keys=True,allow_nan=False)+'\n');f.flush();os.fsync(f.fileno())
+
+
+def _private_opener(path,flags):
+    return os.open(path,flags|getattr(os,'O_NOFOLLOW',0),0o600)
+
+
+def _startup(data: dict, action: str) -> None:
+    entry=data['selected']; current=data['current']; source=data['source']
+    milestone=next(e['milestone'] for e in data['registry'] if e['id']==entry)
+    title=next(x['title'] for x in data['roadmap']['milestones'] if x['id']==milestone)
+    rows=[f"{data['project']} · {data['roadmap']['id']} {data['roadmap']['revision']}",
+          f"{milestone} · {title}", f"{action} · {entry}"+(' (historical)' if entry!=current else ''),
+          f"{source['repository']} · {source['branch']}",f"Source {source['source_sha'][:12]} · tree {source['source_tree'][:12]}"]
+    rows.extend(('> ' if item['id']==milestone else '  ')+item['id']+' · '+item['title'] for item in data['roadmap']['milestones'])
+    rows=[redact(row,_secrets()) for row in rows]
+    if sys.stderr.isatty() and 'NO_COLOR' not in os.environ:
+        try:
+            from rich.console import Console
+            from rich.text import Text
+            console=Console(stderr=True,highlight=False)
+            for i,row in enumerate(rows): console.print(Text(row,style='bold cyan' if i==0 else 'default'),overflow='fold')
+            sys.stderr.flush()
+            return
+        except ImportError: pass
+    try: width=max(20,os.get_terminal_size(sys.stderr.fileno()).columns)
+    except (OSError,ValueError): width=80
+    for row in rows:
+        for line in textwrap.wrap(row,width=width) or ['']: print(line,file=sys.stderr)
+    sys.stderr.flush()
+
+
+def _native_env(repo: Path, runtime: Path, cache: Path) -> dict:
+    env={k:v for k,v in os.environ.items() if not k.startswith('GIT_') and not k.startswith('PYTHON')}
+    env.update(GIT_NO_REPLACE_OBJECTS='1',GIT_TERMINAL_PROMPT='0',GIT_OPTIONAL_LOCKS='0',
+               PYTHONDONTWRITEBYTECODE='1',PYTHONPYCACHEPREFIX=str(cache),PYTHONSAFEPATH='1')
+    # Preserve existing canonical native state; never invent a new session root.
+    native_path=Path(env.get('DEVTOOL_XDG_DIR') or Path(env.get('XDG_STATE_HOME') or Path.home()/'.local/state')/'devtool/launcher-native').expanduser()
+    package.require(native_path.is_absolute(),'native state root must be absolute')
+    native=canonical_host_path(native_path)
+    package.require(separate(native,repo) and separate(native,runtime) and not any(p.is_symlink() for p in (native,*native.parents)), 'unsafe native state root')
+    env['DEVTOOL_XDG_DIR']=str(native)
+    return env
+
+
+def _authorize(args, p: package.Package) -> tuple[dict, bytes|None]:
+    selected=p.entry(args.entry)['id']; action=args.action
+    package.require(action not in EXECUTION or selected==p.current,'historical registry entry is read-only')
+    package.require(action!='apply' or args.approve_apply,'explicit --approve-apply required')
+    package.require(action!='deliver' or args.approve_remote,'explicit --approve-remote required')
+    package.require((action in ('recover','adopt'))==args.approve_recovery,'explicit --approve-recovery required only for native recovery/adoption')
+    package.require((action in ('recover','adopt'))==bool(args.recovery_artifact and args.recovery_sha256),'original native artifact and independent digest required')
+    package.require(bool(args.preallocation_proof)==bool(args.preallocation_sha256) and (args.preallocation_proof is None or action=='recover'),'invalid preallocation proof route')
+    if args.recovery_artifact: package.pinned_read(args.recovery_artifact,args.recovery_sha256,limit=10*1024*1024)
+    if args.preallocation_proof: package.pinned_read(args.preallocation_proof,args.preallocation_sha256,limit=1024*1024)
+    package.require(not args.approve_apply or action=='apply','unexpected apply approval')
+    package.require(not args.approve_remote or action in ('apply','deliver'),'unexpected remote approval')
+    package.require(not args.ci24 or (action in ('apply','deliver') and args.approve_remote),'CI24 continuation requires approved delivery')
+    package.require((action in SESSION_ACTIONS)==(args.session_id is not None),'exact session id required only on session routes')
+    if args.session_id is not None: package.token(args.session_id,re.compile(r'[a-f0-9]{32}\Z'),'session id')
+    package.require(1<=args.checks<=60 and 1<=args.ci24_checks<=960 and 1<=args.interval<=120,'polling bounds refused')
+    previous=None
+    if action=='apply' and p.kind=='cumulative':
+        package.require(args.approve_transition and args.predecessor is not None,'explicit cumulative transition and exact predecessor required')
+        previous=package.pinned_read(args.predecessor,p.previous)
+        package.verify_transition(package.load_bytes(previous,p.previous),p)
+    else: package.require(not args.approve_transition and args.predecessor is None,'unexpected transition approval')
+    m,_=p.native(selected)
+    return m,previous
+
+
+def _notify(rc: int) -> bool:
+    try:
+        if not detect_host_context().termux: return False
+        exe=shutil.which('termux-toast')
+        if exe is None: return False
+        return subprocess.run([exe,'-s','Devtool Launcher: completed' if rc==0 else f'Devtool Launcher: exit {rc}'],
+                              stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                              check=False,timeout=10).returncode==0
+    except (OSError,subprocess.SubprocessError): return False
+
+
+def _read_result(path: Path, args, process_rc: int) -> dict:
+    package.require(path.is_file() and not path.is_symlink() and path.stat().st_size<=MAX_RESULT,'native machine result unavailable')
+    # Native result has a bounded independent schema, and is created in a private
+    # directory by the independently attested native runtime.
+    raw=path.read_bytes()
+    value=json.loads(raw.decode('utf-8'),object_pairs_hook=_unique_pairs,parse_constant=_bad_constant)
+    package.obj(value,{'schema','action','package_sha256','exit_code','ok','data','release_qualified','device_qualified'},'native result')
+    package.require(value['schema']==NATIVE_SCHEMA and value['action']==args.action and value['package_sha256']==args.sha256
+                    and type(value['exit_code']) is int and value['exit_code']==process_rc
+                    and value['ok'] is (process_rc==0) and isinstance(value['data'],dict)
+                    and value['release_qualified'] is False and value['device_qualified'] is False,'native result binding mismatch')
+    return value
+
+
+def _unique_pairs(items):
+    result={}
+    for k,v in items:
+        package.require(k not in result,'duplicate native JSON key');result[k]=v
+    return result
+
+
+def _bad_constant(_): raise package.PackageError('nonfinite native JSON')
+
+
+class NativeSignals:
+    """Keep native work owned until exit; never start a competing cancel engine.
+
+    A captured child has a dedicated process group; relay explicit signals
+    once to that group. A real terminal already directs job-control signals
+    to its foreground native group. For a parent-only signal in terminal
+    mode, retain ownership and wait, rather than double-signal or kill a
+    different foreground job. Native detached workers retain their own
+    recovery/lease authority; never enumerate or kill them here.
+    """
+    def __init__(self, *, tty: bool):
+        self.tty=tty;self.child=None;self.received=None;self.forwarded=False;self.previous={};self.finalizing=False
+
+    def _forward(self):
+        if self.tty or self.forwarded or self.received is None or self.child is None:
+            return
+        # Before wait/reap, this is our own dedicated process group, never a
+        # group obtained from an untrusted PID file or external journal.
+        self.forwarded=True
+        if self.child.returncode is None:
+            try: os.killpg(self.child.pid,self.received)
+            except ProcessLookupError: pass
+
+    def _signal(self, signum, _frame):
+        if not self.finalizing and self.received is None:
+            self.received=signum;self._forward()
+
+    def __enter__(self):
+        for signum in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP):
+            self.previous[signum]=signal.signal(signum,self._signal)
+        return self
+
+    def attach(self, child):
+        self.child=child;self._forward()
+
+    def detach(self):
+        self.child=None
+
+    def finish(self):
+        # Once the native child exited and the result was read, preserve the
+        # actual terminal receipt even if a later signal arrives while saving.
+        self.finalizing=True
+
+    def __exit__(self,*_):
+        self.child=None
+        for signum,handler in self.previous.items(): signal.signal(signum,handler)
+
+
+def _relay_tty(argv: list[str], *, cwd: Path, env: dict, signals: NativeSignals) -> int:
+    # Native and terminal share the actual foreground group. The frontend
+    # never takes an input lease, creates a second PTY or changes termios.
+    with subprocess.Popen(argv,cwd=cwd,env=env) as child:
+        signals.attach(child)
+        try:return child.wait()
+        finally:signals.detach()
+
+
+def _relay_capture(argv: list[str], *, cwd: Path, env: dict, transcript: Transcript|None,
+                   signals: NativeSignals) -> int:
+    # No artificial timeout kills a viable native transaction. Native stages
+    # own their own timeouts. The frontend is not a second process supervisor.
+    with subprocess.Popen(argv,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,start_new_session=True) as child:
+        signals.attach(child)
+        assert child.stdout is not None
+        secrets=_secrets()
+        digest=hashlib.sha256();total=0;omitting=False
+        while chunk:=child.stdout.readline(65537):
+            digest.update(chunk);total+=len(chunk)
+            complete=chunk.endswith(b'\n')
+            if omitting:
+                if complete: omitting=False
+                continue
+            if not complete and len(chunk)>=65537:
+                omitting=True
+                try: print('[oversized native output line omitted]',file=sys.stderr,flush=True)
+                except OSError: pass
+                continue
+            text=redact(chunk.decode('utf-8',errors='replace'),secrets)
+            try: print(text,end='' if text.endswith('\n') else '\n',file=sys.stderr,flush=True)
+            except OSError: pass
+            if transcript and total<=2*1024*1024: transcript.captured(chunk)
+        if transcript: transcript.event('native-stream-total',bytes=total,sha256=digest.hexdigest())
+        try:return child.wait()
+        finally:signals.detach()
+
+
+def run_native(args, p: package.Package, raw: bytes) -> dict:
+    m,previous=_authorize(args,p)
+    repo=_regular_root(args.repo,'target');runtime=_regular_root(args.runtime,'native runtime')
+    package.require(separate(repo,runtime),'runtime and target overlap')
+    package.token(args.runtime_commit,package.GIT,'authorized runtime commit');package.token(args.runtime_tree,package.GIT,'authorized runtime tree')
+    attested=attest_runtime(runtime,m['devtool']['runtime_compatibility'],mutation=args.action in EXECUTION)
+    package.require(attested.commit==args.runtime_commit and attested.tree==args.runtime_tree,'authorized runtime commit/tree mismatch')
+    blobs=runtime_inventory(runtime,attested.commit,mutation=args.action in EXECUTION)
+    package.require('devtool/launcher_v4_native.py' in blobs and 'devtool/launcher_v4_package.py' in blobs,'native v4 interface unavailable; no fallback/repin')
+    tty=not args.json and sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty()
+    if not args.json: _startup(p.summary(args.entry),args.action)
+    transcript=None
+    if args.action in EXECUTION:
+        root=state_root();package.require(separate(root,repo) and separate(root,runtime),'Launcher log state overlaps source')
+        transcript=Transcript(root,args.action,p.digest,tty=tty)
+    result={'schema':RESULT_SCHEMA,'action':args.action,'package_sha256':p.digest,'exit_code':2,
+            'ok':False,'native_result_verified':False,'release_qualified':False,'device_qualified':False}
+    with NativeSignals(tty=tty) as signals:
+        try:
+            with tempfile.TemporaryDirectory(prefix='devtool-v4-') as temp:
+                tmp=Path(temp); frozen=tmp/'package.zip';frozen.write_bytes(raw);result_file=tmp/'result.json';cache=tmp/'cache'
+                env=_native_env(repo,runtime,cache)
+                argv=[sys.executable,'-I','-B','-X','pycache_prefix='+str(cache),'-c',NATIVE_BOOT,str(runtime),
+                      args.action,'--package',str(frozen),'--sha256',p.digest,'--repo',str(repo),'--runtime',str(runtime),
+                      '--runtime-commit',attested.commit,'--runtime-tree',attested.tree,'--result',str(result_file),
+                      '--entry',p.entry(args.entry)['id'],'--checks',str(args.checks),'--interval',str(args.interval),'--ci24-checks',str(args.ci24_checks)]
+                for name in ('approve_apply','approve_remote','ci24','approve_transition','approve_recovery'):
+                    if getattr(args,name): argv.append('--'+name.replace('_','-'))
+                if args.session_id: argv+=['--session-id',args.session_id]
+                if args.recovery_artifact: argv+=['--recovery-artifact',str(args.recovery_artifact.absolute()),'--recovery-sha256',args.recovery_sha256]
+                if args.preallocation_proof: argv+=['--preallocation-proof',str(args.preallocation_proof.absolute()),'--preallocation-sha256',args.preallocation_sha256]
+                if previous is not None:
+                    pred=tmp/'predecessor.zip';pred.write_bytes(previous);argv+=['--predecessor',str(pred)]
+                rc=(_relay_tty(argv,cwd=runtime,env=env,signals=signals) if tty else _relay_capture(argv,cwd=runtime,env=env,transcript=transcript,signals=signals))
+                rc=rc if rc>=0 else 128-rc
+                result['process_exit']=rc
+                try:
+                    native=_read_result(result_file,args,rc)
+                except (OSError,ValueError,TypeError,RecursionError) as exc:
+                    result.update(exit_code=rc or 2,error_type=type(exc).__name__,recovery_required=args.action in EXECUTION)
+                else:
+                    result.update(exit_code=rc,ok=rc==0,native_result_verified=True,native=native)
+        except KeyboardInterrupt:
+            result.update(exit_code=130,error_type='KeyboardInterrupt',recovery_required=args.action in EXECUTION)
+        except (OSError,ValueError,RuntimeError,TypeError) as exc:
+            result.update(error_type=type(exc).__name__,recovery_required=args.action in EXECUTION)
+        signals.finish()
+        if signals.received is not None:
+            result.update(exit_code=128+signals.received,ok=False,signal_received=signals.received,
+                          recovery_required=args.action in EXECUTION)
+            if transcript: transcript.event('operator-signal',number=signals.received,forwarded=signals.forwarded)
+        if args.notify and args.action in EXECUTION: result['notification_delivered']=_notify(result['exit_code'])
+        if transcript:
+            result['transcript']=str(transcript.path)
+            try: transcript.close(result)
+            except (OSError,ValueError,TypeError): result['transcript_incomplete']=True
+            if result['exit_code'] and not result.get('transcript_incomplete'):
+                print('Optional manual copy (review first): termux-clipboard-set < '+shlex.quote(str(transcript.path)),file=sys.stderr)
+        return result
+
+
+def parser() -> argparse.ArgumentParser:
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--version',action='version',version=VERSION)
+    sub=p.add_subparsers(dest='action',required=True)
+    view=sub.add_parser('inspect',help='Read pinned data without executing native code')
+    view.add_argument('--package',type=Path,required=True);view.add_argument('--sha256',required=True);view.add_argument('--entry');view.add_argument('--json',action='store_true')
+    for action in ACTIONS:
+        q=sub.add_parser(action)
+        q.add_argument('--package',type=Path,required=True);q.add_argument('--sha256',required=True);q.add_argument('--entry')
+        q.add_argument('--repo',type=Path,required=True);q.add_argument('--runtime',type=Path,required=True)
+        q.add_argument('--runtime-commit',required=True);q.add_argument('--runtime-tree',required=True)
+        q.add_argument('--session-id');q.add_argument('--approve-apply',action='store_true');q.add_argument('--approve-remote',action='store_true')
+        q.add_argument('--ci24',action='store_true');q.add_argument('--checks',type=int,default=25);q.add_argument('--interval',type=int,default=8);q.add_argument('--ci24-checks',type=int,default=960)
+        q.add_argument('--predecessor',type=Path);q.add_argument('--approve-transition',action='store_true');q.add_argument('--notify',action='store_true');q.add_argument('--json',action='store_true')
+        q.add_argument('--approve-recovery',action='store_true');q.add_argument('--recovery-artifact',type=Path);q.add_argument('--recovery-sha256')
+        q.add_argument('--preallocation-proof',type=Path);q.add_argument('--preallocation-sha256')
+    q=sub.add_parser('build-shared',help='Deterministic shared executable builder; no installation or qualification')
+    q.add_argument('--source',type=Path,required=True);q.add_argument('--output',type=Path,required=True)
+    for operation in ('install','rollback','recover-install','cleanup-install','installation-status'):
+        q=sub.add_parser(operation);q.add_argument('--root',type=Path,default=state_root()/'installation')
+        if operation!='installation-status':
+            q.add_argument('--expected-current',required=True,help='Exact current SHA-256, or none for an empty installation')
+            q.add_argument('--yes',action='store_true')
+        if operation=='install': q.add_argument('--artifact',type=Path,required=True);q.add_argument('--sha256',required=True)
+        if operation=='cleanup-install': q.add_argument('--sha256',required=True)
+    return p
+
+
+def main(argv=None) -> int:
+    args=parser().parse_args(argv)
+    try:
+        if args.action=='build-shared':
+            raw=build_executable(args.source)
+            fd=os.open(args.output,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,'O_NOFOLLOW',0),0o600)
+            with os.fdopen(fd,'wb') as stream: stream.write(raw);stream.flush();os.fsync(stream.fileno())
+            package.require(args.output.read_bytes()==raw,'shared executable readback failed')
+            result={'schema':RESULT_SCHEMA,'action':args.action,'sha256':package.sha(raw),'size':len(raw),'qualified':False,'exit_code':0}
+        elif args.action in ('install','rollback','recover-install','cleanup-install','installation-status'):
+            if args.action=='installation-status': data=inspect_install(args.root)
+            else:
+                data=install(args.root,artifact=getattr(args,'artifact',None),digest=getattr(args,'sha256',None),
+                             expected_current=None if args.expected_current=='none' else args.expected_current,approved=args.yes,
+                             operation={'recover-install':'recover','cleanup-install':'cleanup'}.get(args.action,args.action))
+            result={'schema':RESULT_SCHEMA,'action':args.action,'data':data,'exit_code':0,'release_qualified':False}
+        else:
+            raw=package.pinned_read(args.package,args.sha256);p=package.load_bytes(raw,args.sha256)
+            if args.action=='inspect':
+                data=p.summary(args.entry)
+                if not args.json: _startup(data,args.action)
+                result={'schema':RESULT_SCHEMA,'action':args.action,'data':data,'exit_code':0}
+            else: result=run_native(args,p,raw)
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,RecursionError) as exc:
+        # No untrusted data or raw exception content is copied into the receipt.
+        print('Launcher refused: '+type(exc).__name__+'; no implicit retry.',file=sys.stderr)
+        result={'schema':RESULT_SCHEMA,'action':args.action,'error_type':type(exc).__name__,'exit_code':2,'release_qualified':False}
+    print(json.dumps(_json_safe(result,_secrets()),sort_keys=True,allow_nan=False),flush=True)
+    return result['exit_code']
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

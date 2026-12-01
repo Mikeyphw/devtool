@@ -106,6 +106,10 @@ NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
     'devtool/launcher_contract_v3.py': (
         'transcript.path.unlink(missing_ok=True)', 'dst.unlink(missing_ok=True)',
     ),
+    'devtool/launcher_v4_install.py': (
+        'tmp.unlink(missing_ok=True)',
+        "_write_state(root,new);(versions/(digest+'.pyz')).unlink();_fsync_dir(versions)",
+    ),
     'devtool/operator_workspace.py': ('os.unlink(name)',),
     'devtool/storage_layout.py': (
         'if os.path.exists(temp): os.unlink(temp)',
@@ -156,6 +160,7 @@ NEW_REVIEWED_RATIONALES: dict[str, str] = {
     'devtool/delivery_integration_review.py': 'Integration-review output uses mkstemp then atomic os.replace, and the sole unlink removes only unpromoted temporary output on termination; not a general cleanup operation.',
     'devtool/delivery_session.py': 'Native delivery-session journal persistence uses private mkstemp with atomic replacement and unlink of the unpromoted temp on exit; sessions and receipts remain durable.',
     'devtool/launcher_contract_v3.py': 'Launcher removes its owned successful-run transcript to minimize retained sensitive logs, and unlinks its exclusive output on failed initial write. Neither permits arbitrary workspace or release deletion.',
+    'devtool/launcher_v4_install.py': 'Under the exclusive private installation lock, atomic publication cleans only its own mkstemp staging file. Explicit approved cleanup verifies the digest of a registered immutable executable, excludes both active and rollback versions, and durably unregisters it before removing only that digest-named version. No repository, session or receipt pruning authority; exact callsites only.',
     'devtool/operator_workspace.py': 'Workspace selection cache persistence uses a local mkstemp and atomic replacement; cleanup removes only its unpromoted temp file after an attempted write.',
     'devtool/storage_layout.py': 'Storage migration atomic JSON and receipt handling removes only owned unpromoted staging; cutover marker removal occurs when post-publication source drift invalidates authority and MUST fail closed.',
  'devtool/actions_dn03_dotnet.py': 'DN03 export creates absent workflow and receipt paths with exclusive creation and attempts to unlink only files created during this operation when rollback is necessary; this is a classification, not proof of race-free deletion or general GC authority.',

@@ -256,6 +256,14 @@ class Refused(RuntimeError):
     """Fail-closed guard with actionable stage-specific message."""
 
 
+class NativeCommandRefused(Refused):
+    """Structured native child exit for the shared Launcher; legacy CLI unchanged."""
+
+    def __init__(self, message: str, returncode: int):
+        super().__init__(message)
+        self.returncode = returncode
+
+
 def say(*args: Any) -> None:
     # Rich is presentation only: unmodified native output still owns the record.
     msg=' '.join(str(item) for item in args)
@@ -391,7 +399,7 @@ def _exec_with_env(argv:list[str], *,stage:str,cwd:Path|None,env:dict[str,str],t
         except (OSError, subprocess.TimeoutExpired) as e:
             raise Refused(f'COMMAND_UNAVAILABLE_OR_TIMED_OUT stage={stage} cause={type(e).__name__}') from e
         if rc:
-            raise Refused(f'NATIVE_COMMAND_FAILED stage={stage} rc={rc} (native output above)')
+            raise NativeCommandRefused(f'NATIVE_COMMAND_FAILED stage={stage} rc={rc} (native output above)', rc)
         say('LAUNCHER_NATIVE_END stage='+stage+' rc=0')
         return ''
     try:
@@ -418,7 +426,7 @@ def _exec_with_env(argv:list[str], *,stage:str,cwd:Path|None,env:dict[str,str],t
             except (ValueError,TypeError):
                 pass
         diagnostic=redact((diagnostic or cp.stdout)[-4000:]).strip()
-        raise Refused(f'NATIVE_COMMAND_FAILED stage={stage} rc={cp.returncode}\n{diagnostic}')
+        raise NativeCommandRefused(f'NATIVE_COMMAND_FAILED stage={stage} rc={cp.returncode}\n{diagnostic}', cp.returncode)
     return cp.stdout
 
 
