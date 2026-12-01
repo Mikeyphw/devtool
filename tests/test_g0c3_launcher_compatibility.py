@@ -157,7 +157,15 @@ def test_existing_hosted_gate_runs_current_compatibility_tests_without_losing_pr
                  "test_launcher_runtime_compat.py","test_g0c3_launcher_compatibility.py"):
         assert name in workflow
     assert "core surfaces --check share/core-generated" in workflow
-    assert "workflow_dispatch:" in workflow and "pull_request:" in workflow
+    assert "workflow_dispatch:" in workflow and "pull_request:" not in workflow
+    root = Path(__file__).resolve().parents[1]
+    ci24 = (root/".github/workflows/devtool-full-repository-pytest.yml").read_text()
+    assert "pull_request:" in ci24 and "workflow_dispatch:" in ci24
+    assert "--shards 24" in ci24 and "core surfaces --check share/core-generated" in ci24
+    for name in ("test_delivery_adoption.py", "test_delivery_adoption_cli.py",
+                 "test_delivery_cli_surface.py", "test_launcher_contract_v3.py",
+                 "test_launcher_runtime_compat.py", "test_g0c3_launcher_compatibility.py"):
+        assert (root/"tests"/name).is_file()
     assert "gradle" not in workflow.lower()
 
 

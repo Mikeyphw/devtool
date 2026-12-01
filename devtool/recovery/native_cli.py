@@ -83,7 +83,8 @@ def run_native(args: argparse.Namespace) -> int:
             resume(session,ack_delete=args.ack_delete,
                    accept_base_drift=args.accept_base_drift,
                    secrets_vault=args.secrets_vault,age_identity=args.age_identity,
-                   adopt_created_repo_id=args.adopt_created_repo_id)
+                   adopt_created_repo_id=args.adopt_created_repo_id,
+                   ack_reconcile_default=args.ack_reconcile_default)
             if args.post_recovery:
                 from .operational import recover_operational
                 recover_operational(session,
@@ -163,7 +164,15 @@ def run_native(args: argparse.Namespace) -> int:
         return 0
     except (Refused,RecoveryTransportError,safety.SafetyError,ValueError,KeyError,UnicodeError,OSError,subprocess.SubprocessError,
             urllib.error.URLError,zipfile.BadZipFile) as e:
-        CONSOLE.print(Panel(str(e),title='Recovery stopped — no unsafe retry',style='red'))
+        detail=str(e)
+        if getattr(args,'session',None):
+            try:
+                recovery_stage=load_state(args.session).get('stage')
+                if isinstance(recovery_stage,str) and re.fullmatch(r'[a-z-]{1,64}',recovery_stage):
+                    detail='Stage: '+recovery_stage+'\n'+detail
+            except (OSError,ValueError,KeyError,Refused):
+                pass
+        CONSOLE.print(Panel(detail,title='Recovery stopped — no unsafe retry',style='red'))
         if getattr(args,'session',None):
             CONSOLE.print(f'[yellow]Journal preserved:[/yellow] {args.session}')
             CONSOLE.print('Inspect: devtool recovery status --session '+

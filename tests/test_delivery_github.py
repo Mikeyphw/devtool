@@ -287,3 +287,73 @@ def test_unrelated_dispatch_cannot_satisfy_unlinked_required_ci(session):
     cli=Client(data,runs=[run(data,event='workflow_dispatch')])
     result=target.observe_ci(data['id'],client=cli,state_root=root,required=('Unit CI',))
     assert result['state']=='WAITING_REGISTRATION'
+
+
+def test_pred_hf02_post_push_visibility_lag(session, monkeypatch):
+    data, root = session
+    probes = iter([None, None, None, data['head_sha']])
+    pushes, reads = [], []
+    monkeypatch.setattr(target.time, 'sleep', lambda n: None)
+    def remote(*args):
+        value = next(probes)
+        reads.append(value)
+        return value
+    result = target.push(data['id'], yes=True, state_root=root,
+                         remote_probe=remote, git_push=lambda *a: pushes.append(a) or 0)
+    assert result['state'] == 'PUSH_VERIFIED'
+    assert len(pushes) == 1 and len(reads) == 4
+    assert status(data['id'], state_root=root)['remote_verified'] is True
+
+
+def test_pred_hf02_post_push_competing_ref_refused(session, monkeypatch):
+    data, root = session
+    probes = iter([None, 'b'*40])
+    pushes = []
+    monkeypatch.setattr(target.time, 'sleep', lambda n: pytest.fail('unexpected ref must not be polled'))
+    with pytest.raises(DeliverySessionError, match='uncertain'):
+        target.push(data['id'], yes=True, state_root=root,
+                    remote_probe=lambda *a: next(probes), git_push=lambda *a: pushes.append(a) or 0)
+    assert len(pushes) == 1
+
+
+def test_pred_hf02_confirmed_push_api_projection_lag(session, monkeypatch):
+    data, root = session
+    seq = iter([None, data['head_sha']])
+    target.push(data['id'], yes=True, state_root=root, remote_probe=lambda *a:next(seq), git_push=lambda *a:0)
+    cli = Client(data, items=[fake_pr(data)])
+    remote = iter(['b'*40, data['head_sha'], data['head_sha']])
+    cli._get = lambda path: {'commit':{'sha':next(remote)}}
+    monkeypatch.setattr(target.time,'sleep',lambda n:None)
+    monkeypatch.setattr(target,'pull_requests',lambda *a:cli.items)
+    assert target.pr(data['id'],state_root=root,client=cli)['state'] == 'PR_VERIFIED'
+    assert cli.posts == 0
+
+
+def test_pred_hf02_confirmed_push_stale_pr_projection(session, monkeypatch):
+    data, root = session
+    seq = iter([None, data['head_sha']])
+    target.push(data['id'], yes=True, state_root=root, remote_probe=lambda *a:next(seq), git_push=lambda *a:0)
+    assert status(data['id'],state_root=root)['remote_verified'] is True
+    cli=Client(data)
+    stale=fake_pr(data,sha='b'*40)
+    inventory=iter([[stale],[],[fake_pr(data)]])
+    monkeypatch.setattr(target.time,'sleep',lambda n:None)
+    monkeypatch.setattr(target,'pull_requests',lambda *a:next(inventory))
+    out=target.pr(data['id'],yes=True,state_root=root,client=cli)
+    assert out['state']=='PR_VERIFIED' and out['created_now'] is False
+    assert cli.posts==0
+
+
+def test_pred_hf02_pr_post_projection_lag_never_reposts(session,monkeypatch):
+    data,root=session
+    cli=Client(data)
+    inventory=iter([[],[],[fake_pr(data)]])
+    monkeypatch.setattr(target.time,'sleep',lambda n:None)
+    monkeypatch.setattr(target,'pull_requests',lambda *a:next(inventory))
+    def post(client,method,path,payload):
+        assert method=='POST'
+        cli.posts+=1
+        return fake_pr(data)
+    monkeypatch.setattr(target,'_github_request',post)
+    assert target.pr(data['id'],yes=True,client=cli,state_root=root)['created_now']
+    assert cli.posts==1

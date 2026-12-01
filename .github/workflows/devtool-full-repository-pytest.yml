@@ -1,7 +1,10 @@
 name: Devtool Full Python Regression (24 Shards)
 
-# Deliberately manual. This is a regression/evidence workflow, NOT release qualification.
+# Exact PR head or manually selected source; NOT release qualification.
 on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
 permissions:
@@ -26,24 +29,26 @@ jobs:
         uses: actions/checkout@v6
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0  # Phase D SHA-256 proof uses git show <ancestor>:<path>.
       - name: Python 3.13
         uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
+      - name: Install pinned build and test prerequisites
+        run: python -m pip install 'setuptools>=75,<82' wheel 'coverage>=7,<9' 'cryptography>=43,<47'
       - name: Install Devtool test dependencies
-        shell: bash
+        run: python -m pip install -e '.[textual]' pytest pexpect
+      - name: Verify hosted test runtime and signing fixture prerequisites
         run: |
-          set -euo pipefail
-          python -m pip install --upgrade pip
-          python -m pip install 'setuptools>=75,<82' wheel 'coverage>=7,<9' 'cryptography>=43,<47'
-          python -m pip install -e '.[textual]' pytest pexpect
+          python -B -c "import coverage, cryptography, pexpect, pytest, textual" && keytool -help >/dev/null 2>&1
       - name: Run assigned modules with bounded subprocesses and live output
         shell: bash
         env:
           DT_SHARD: ${{ matrix.shard }}
         run: |
-          set -euo pipefail
           python tools/actions_full_pytest_ci.py run \
             --shards 24 --shard "$DT_SHARD" \
             --module-timeout 600 --idle-timeout 240 \
@@ -68,6 +73,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0  # Phase D SHA-256 proof uses git show <ancestor>:<path>.
       - name: Python 3.13
         uses: actions/setup-python@v6
@@ -85,6 +91,29 @@ jobs:
         run: |
           python tools/actions_full_pytest_ci.py summarize \
             --shards 24 --artifacts artifacts --out out/summary
+      - name: Preserve consolidated source compatibility and generated guides
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install exact candidate for retained non-pytest gates
+        run: python -m pip install -e '.[textual]'
+      - name: Verify compile, CLI and generated source parity
+        shell: bash
+        run: |
+          python -m compileall -q devtool/delivery_receipt.py devtool/delivery_session.py devtool/delivery_cli.py &&
+          python -B -m compileall -q devtool/m8_webhooks.py devtool/m8_automation.py tests/test_m8_webhooks.py tests/test_m8_automation.py tests/test_m8_native_bridge.py &&
+          python -m py_compile devtool/delivery_adoption.py &&
+          python -B -m devtool.launcher_contract_v3 --help &&
+          python -B -m devtool.launcher_contract_v3 build --help &&
+          python -B -m devtool --help &&
+          python -B -m devtool.delivery_adoption --help &&
+          python -m devtool core surfaces --check share/core-generated &&
+          python -B tools/generate_complete_feature_guides.py --check
+      - name: Require all matrix jobs to succeed
+        if: always()
+        env:
+          MATRIX_RESULT: ${{ needs.pytest.result }}
+        run: test "$MATRIX_RESULT" = success
       - name: Upload consolidated report
         if: always()
         uses: actions/upload-artifact@v7

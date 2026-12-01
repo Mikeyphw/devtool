@@ -72,12 +72,40 @@ def test_fixture_source_is_bounded_and_shares_pinned_toolchains():
     assert 'connectedDebugAndroidTest' not in (TEMPLATE/'.devtool.toml').read_text()
 
 
-def test_real_fixture_preparation_rejects_forged_wrapper_jar(tmp_path):
+@pytest.mark.parametrize('hosted', [False, True], ids=['local', 'hosted'])
+def test_real_fixture_preparation_rejects_forged_wrapper_jar(tmp_path, monkeypatch, hosted):
+    # CI24 checks out the PR head, while Actions supplies the merge commit in
+    # GITHUB_SHA. Bind this source-only fixture to the actual checkout, without
+    # changing the production origin guard or any workflow environment.
+    checkout_sha = subprocess.check_output(
+        ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True
+    ).strip()
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true' if hosted else 'false')
+    monkeypatch.setenv('GITHUB_SHA', checkout_sha)
     wrapper=tmp_path/'spoof.jar'
     wrapper.write_bytes(b'GradleWrapperMain-junk')
-    with pytest.raises(SystemExit,match='SHA-256 mismatch'):
+    with pytest.raises(SystemExit,match='official Gradle 8.11.1 wrapper JAR SHA-256 mismatch'):
         prepare(ROOT,tmp_path/'out',wrapper)
     assert not (tmp_path/'out').exists()
+
+
+@pytest.mark.parametrize('missing_sha', [False, True], ids=['wrong-sha', 'missing-sha'])
+def test_real_fixture_preparation_rejects_invalid_hosted_origin(tmp_path, monkeypatch, missing_sha):
+    checkout_sha = subprocess.check_output(
+        ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True
+    ).strip()
+    monkeypatch.setenv('GITHUB_ACTIONS', 'true')
+    if missing_sha:
+        monkeypatch.delenv('GITHUB_SHA', raising=False)
+    else:
+        # Use a valid-looking but definitively different commit identifier.
+        wrong_sha = ('0' if checkout_sha[0] != '0' else '1') + checkout_sha[1:]
+        monkeypatch.setenv('GITHUB_SHA', wrong_sha)
+    wrapper = tmp_path / 'spoof.jar'
+    wrapper.write_bytes(b'GradleWrapperMain-junk')
+    with pytest.raises(SystemExit, match='GitHub Devtool origin SHA mismatch'):
+        prepare(ROOT, tmp_path / 'out', wrapper)
+    assert not (tmp_path / 'out').exists()
 
 
 def test_real_node_refuses_local_fake_github_evidence(tmp_path,monkeypatch):

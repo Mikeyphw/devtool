@@ -284,8 +284,10 @@ def test_malformed_legacy_active_transaction_marker_does_not_surface_as_recovera
         root.mkdir(parents=True)
         (root / "active.json").write_text("not-json", encoding="utf-8")
 
-        assert find_active_transactions(repo, include_live=True) == []
-        assert not (root / "active.json").exists()
+        from devtool.reservations import ReservationConflict
+        with pytest.raises(ReservationConflict,match="Unresolved native transaction inventory"):
+            find_active_transactions(repo, include_live=True)
+        assert (root / "active.json").read_text() == "not-json"
 
 
 def test_payload_and_delete_manifest_same_path_conflict_is_rejected(tmp_path: Path) -> None:

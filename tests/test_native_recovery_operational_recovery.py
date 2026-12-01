@@ -1,6 +1,7 @@
 """Post-restoration tests use a fake GitHub API: NEVER contact or modify GitHub."""
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -43,15 +44,25 @@ class FakeGitHub:
             return {'enabled':self.enabled,**self.policy}
         if endpoint.endswith('/branches/master'):
             return {'name':'master','protected':self.protected}
+        if '/pulls/' in endpoint:
+            row=next(p for p in self.pulls if p['number']==int(endpoint.rsplit('/',1)[1]))
+            if method=='PATCH':
+                row['base']['ref']=payload['base'];row['base']['sha']=self.refs['refs/heads/'+payload['base']]
+            return row
         if endpoint.endswith('/branches/master/rename'):
             if method!='POST':raise AssertionError(method)
             assert self.refs.get('refs/heads/master')==SEED
             self.refs[PRESERVED]=self.refs.pop('refs/heads/master')
             self.default=payload['new_name']
+            for pull in self.pulls:
+                if pull.get('base',{}).get('ref')=='master':pull['base']['ref']=self.default
             if self.fail_after_rename_once:
                 self.fail_after_rename_once=False
                 raise rr.Refused('GitHub performed rename but response was lost')
             return {'name':payload['new_name']}
+        if '/contents/.github/workflows/mmrl-release-seal.yml?ref='+OLD in endpoint:
+            assert method=='GET'
+            return None
         if '/rulesets?' in endpoint:return self.rules
         if endpoint.endswith('/git/refs'):
             assert method=='POST' and payload['ref']=='refs/heads/master'
@@ -91,6 +102,8 @@ class ReconcileTests(unittest.TestCase):
             # credential failure injection is exercised in the new boundary suite.
             patch('devtool.recovery.credentials.post_restore',return_value={'status':'verified'}),
             patch.object(rr,'verify_pair',return_value={}),
+            patch.object(rr,'restored_source',return_value=self.s/'fixture-mirror'),
+            patch.object(rr,'run',side_effect=self._workflow_tree),
             patch.object(rr,'require_independent_backup',return_value=None),
             patch.object(rr,'get_new_repo',side_effect=self.gh.info),
             patch.object(rr,'live_refs',side_effect=lambda r:self.gh.refs.copy()),
@@ -99,6 +112,33 @@ class ReconcileTests(unittest.TestCase):
         ]
         for p in patches:
             p.start();self.addCleanup(p.stop)
+
+    def _workflow_tree(self, argv, **kwargs):
+        assert argv[:3]==['git','--git-dir',self.s/'fixture-mirror']
+        assert argv[3]=='ls-tree' and argv[4] in (OLD,'a'*40)
+        assert argv[5:]==['--','.github/workflows/mmrl-release-seal.yml']
+        return subprocess.CompletedProcess(argv,0,stdout='')
+
+    def test_legacy_imported_pr_retarget_is_exact_and_resumable(self):
+        old={'number':3,'state':'open','title':'original','draft':False,
+             'head':{'ref':'next','sha':'a'*40},'base':{'ref':'master','sha':OLD}}
+        rr.write_json(self.s/'primary/metadata/pulls.json',[old])
+        self.state['objects']={'pr:3':{'number':10}}
+        self.state['accepted_pr_base_drifts']={'3':{'previous':OLD,'restored_base':SEED}}
+        self.state['stage']='configuration-intent';rr.save_state(self.s,self.state)
+        self.gh.pulls=[{'number':10,'state':'open','title':'original','draft':False,
+                       'body':rr.sentinel(self.s,'pr',3),
+                       'head':{'ref':'next','sha':'a'*40,'repo':{'id':1463338730}},
+                       'base':{'ref':'master','sha':SEED,'repo':{'id':1463338730}}}]
+        self.gh.fail_once_on=('PATCH',f'repos/{REPO}/pulls/10')
+        with self.assertRaisesRegex(rr.Refused,'simulated'):op.reconcile_default(self.s,ack_repo=REPO)
+        self.assertEqual(self.gh.pulls[0]['base']['ref'],PRESERVED.removeprefix('refs/heads/'))
+        op.reconcile_default(self.s,ack_repo=REPO)
+        op.reconcile_default(self.s,ack_repo=REPO)
+        self.assertEqual(self.gh.pulls[0]['base']['sha'],OLD)
+        self.assertEqual(self.gh.pulls[0]['number'],10)
+        self.assertEqual(sum(m=='POST' and e.endswith('/rename') for m,e,p in self.gh.calls),1)
+        self.assertEqual(rr.load_state(self.s)['default_reconciliation']['phase'],'verified')
 
     def test_preview_is_read_only(self):
         op.reconcile_default(self.s)

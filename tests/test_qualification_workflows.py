@@ -500,13 +500,15 @@ def test_ci24_gateway_exhaustion_preserves_dispatch_and_verification(tmp_path,mo
 
 def test_ci24_cli_explicit_app_operation_scope(tmp_path,monkeypatch,capsys):
     from devtool import github_app
+    root = fixture_source(tmp_path, monkeypatch)
+    api, _, _ = start(root, monkeypatch)
     calls=[];client=object()
     monkeypatch.setattr(q,'resolve_repository',lambda *a:SLUG)
     monkeypatch.setattr(github_app,'make_app_client',lambda slug,capability:calls.append((slug,capability)) or client)
     monkeypatch.setattr(q,'ci24_start',lambda root,**kw: {'client_bound':kw['client'] is client})
     monkeypatch.setattr(q,'ci24_resume',lambda root,**kw: {'client_bound':kw['client'] is client})
     for op in ('ci24-start','ci24-resume'):
-        assert q.main([op,'--repo',str(tmp_path),'--auth','app'])==0
+        assert q.main([op,'--repo',str(root),'--auth','app'])==0
         assert json.loads(capsys.readouterr().out)['client_bound'] is True
     assert calls==[(SLUG,'actions_dispatch'),(SLUG,'actions_read')]
     assert q.main(['qualify-seal','--repo',str(tmp_path),'--auth','app'])==2
@@ -574,3 +576,134 @@ def test_ci24_track_app_fresh_dispatch_requires_distinct_scope(tmp_path, monkeyp
     assert q.ci24_track(root, approved=True, auth='app', checks=1)['ci_verified']
     assert calls == [(SLUG, 'actions_dispatch'), (SLUG, 'actions_read')]
     assert posts == [1]
+
+
+class PrApi(FakeApi):
+    def __init__(self):
+        super().__init__()
+        self.pr_sha = SHA
+        self.rows = [1234]
+        self.pr_number = 9
+    def _get(self, path):
+        assert path.endswith('/pulls/9')
+        return {'number':9, 'state':'open',
+                'head': {'sha':self.pr_sha, 'ref':'feature/source', 'repo':{'full_name':SLUG}},
+                'base': {'ref':'main', 'repo':{'full_name':SLUG}}}
+    def workflow(self, slug, workflow):
+        return {'id':42, 'path':'.github/workflows/'+q.WORKFLOW, 'state':'active'}
+    def exact_workflow_runs(self, slug, workflow_id, source, branch, *, event):
+        assert event == 'pull_request'
+        return [self.get_run(slug, rid) for rid in self.rows]
+    def get_run(self, slug, rid):
+        return {**super().get_run(slug, rid), 'event':'pull_request',
+                'path':'.github/workflows/'+q.WORKFLOW,
+                'pull_requests':[{'number':self.pr_number,
+                    'head':{'sha':self.sha, 'ref':'feature/source'}, 'base':{'ref':'main'}}]}
+
+
+def test_pred_hf02_adopt_automatic_pr_run(tmp_path, monkeypatch):
+    root = fixture_source(tmp_path, monkeypatch)
+    api = PrApi()
+    monkeypatch.setattr(q, '_client', lambda _: (api, SLUG))
+    monkeypatch.setattr(q, 'dispatch_workflow', lambda *a, **k: pytest.fail('PR adoption may not dispatch'))
+    fake_artifacts(monkeypatch, tmp_path)
+    api.rows = []
+    pending = q.ci24_track(root, approved=False, pr_number=9, checks=1)
+    assert pending['qualification_status'] == 'pending-pr-run' and pending['run_id'] is None
+    api.rows = [1234]
+    result = q.ci24_track(root, approved=False, pr_number=9, checks=1)
+    assert result['ci_verified'] and result['verification']['artifact_archives_verified'] == 25
+    assert result['request_id'] is None and result['run_correlated']
+    assert q.ci24_track(root, approved=False, pr_number=9, checks=1)['ci_verified']
+    api.pr_sha = 'b'*40
+    with pytest.raises(GitHubActionsError, match='PR source'):
+        q.ci24_track(root, approved=False, pr_number=9, checks=1)
+
+
+@pytest.mark.parametrize('flaw', ['duplicate', 'wrong-pr', 'wrong-sha', 'stale-pr'])
+def test_pred_hf02_pr_run_refuses_conflicts(tmp_path, monkeypatch, flaw):
+    root = fixture_source(tmp_path, monkeypatch)
+    api = PrApi()
+    if flaw == 'duplicate': api.rows = [1234, 1235]
+    if flaw == 'wrong-pr': api.pr_number = 10
+    if flaw == 'wrong-sha': api.sha = 'b'*40
+    if flaw == 'stale-pr': api.pr_sha = 'b'*40
+    with pytest.raises(GitHubActionsError):
+        q.ci24_adopt_pr(root, pr_number=9, client=api, slug=SLUG)
+    assert not q._state_path(root, SHA, 'ci24').exists()
+
+
+def test_pred_hf02_pr_adoption_never_grants_dispatch(tmp_path, monkeypatch):
+    root = fixture_source(tmp_path, monkeypatch)
+    with pytest.raises(GitHubActionsError, match='cannot grant dispatch'):
+        q.ci24_track(root, approved=True, pr_number=9, checks=1)
+
+
+def test_pred_hf02_automatic_pr_manual_dispatch_refusal(tmp_path, monkeypatch):
+    root = fixture_source(tmp_path, monkeypatch)
+    wf = root/'.github/workflows'/q.WORKFLOW
+    wf.parent.mkdir(parents=True)
+    wf.write_text('on:\n  pull_request:\n  workflow_dispatch:\n')
+    monkeypatch.setattr(q, 'dispatch_workflow', lambda *a, **k: pytest.fail('dispatch forbidden'))
+    with pytest.raises(GitHubActionsError, match='automatic PR source'):
+        q.ci24_start(root, client=PrApi(), slug=SLUG)
+    assert not q._state_path(root, SHA, 'ci24').exists()
+
+
+def test_pred_hf02_pr_app_resume_has_read_only_scope(tmp_path, monkeypatch, capsys):
+    from devtool import github_app
+    root = fixture_source(tmp_path, monkeypatch)
+    api = PrApi()
+    fake_artifacts(monkeypatch, tmp_path)
+    q.ci24_adopt_pr(root, pr_number=9, client=api, slug=SLUG)
+    calls=[]
+    monkeypatch.setattr(q, 'resolve_repository', lambda *a: SLUG)
+    monkeypatch.setattr(github_app, 'make_app_client', lambda slug, capability: calls.append(capability) or api)
+    assert q.main(['ci24-resume', '--repo', str(root), '--auth', 'app']) == 0
+    assert json.loads(capsys.readouterr().out)['ci_verified']
+    assert calls == ['checks_evidence']
+
+
+def test_pred_hf02_ci_runner_pr_checkout_not_merge(tmp_path, monkeypatch):
+    import runpy
+    mod = runpy.run_path(str(Path(__file__).resolve().parents[1]/'tools/actions_full_pytest_ci.py'))
+    monkeypatch.setenv('GITHUB_EVENT_NAME','pull_request')
+    monkeypatch.setenv('GITHUB_SHA','b'*40)
+    event=tmp_path/'event.json';event.write_text(json.dumps({'pull_request':{'head':{'sha':SHA}}}))
+    monkeypatch.setenv('GITHUB_EVENT_PATH',str(event))
+    assert mod['expected_source']() == SHA
+    event.write_text('{}')
+    with pytest.raises(SystemExit, match='invalid PR event source'):
+        mod['expected_source']()
+    monkeypatch.setenv('GITHUB_EVENT_NAME','workflow_dispatch')
+    assert mod['expected_source']() == 'b'*40
+
+
+def test_pred_hf02_consolidated_ci_preserves_manual_inventory():
+    import re, runpy
+    root = Path(__file__).resolve().parents[1]
+    folder = root/'.github/workflows'
+    ci24 = (folder/q.WORKFLOW).read_text()
+    mod = runpy.run_path(str(root/'tools/actions_full_pytest_ci.py'))
+    modules = set(mod['modules'](root))
+    for name in ('devtool-launcher-v3', 'devtool-rm15-regression-source-gate',
+                 'devtool-delivery-s6', 'devtool-delivery-s7', 'devtool-delivery-s7-p02',
+                 'devtool-ga-source-acceptance', 'devtool-m8-event-automation'):
+        source = (folder/(name+'.yml')).read_text()
+        assert '  workflow_dispatch:' in source and '  pull_request:' not in source
+        assert set(re.findall(r'tests/test_[a-zA-Z0-9_]+\.py', source)) <= modules
+    from tests.w3_native_validate import TESTS as w3
+    from tests.w4_native_validate import TESTS as w4
+    assert set(w3)|set(w4) <= modules
+    for pattern in re.findall(r"-p '([^']+)'", (folder/'devtool-launcher-v3.yml').read_text()):
+        assert 'tests/'+pattern in modules
+    assert any(x.startswith('tests/test_m8_') for x in modules)
+    assert ci24.count('ref: ${{ github.event.pull_request.head.sha || github.sha }}') == 2
+    assert 'needs.pytest.result' in ci24 and 'name: Summarize all 24 shards (fail closed)' in ci24
+    for command in ('core surfaces --check share/core-generated', 'generate_complete_feature_guides.py --check',
+                    'keytool -help', 'python -B -m devtool.delivery_adoption --help',
+                    'python -B -m devtool.launcher_contract_v3 build --help'):
+        assert command in ci24
+    policy = json.loads((root/'config/delivery-required-ci.json').read_text())
+    assert {'name':'Devtool Full Python Regression (24 Shards)','workflow_id':383977915} in policy['required_workflows']
+    assert len(policy['required_workflows']) == 7

@@ -365,7 +365,8 @@ def preflight(session: Path, state:dict, policy_path:Path|None, *, accept_manual
     config=rr.read_json(session/'primary'/'configuration.json')
     source_audit_path=session/'primary'/'dependency-audit.json'
     source_audit=rr.read_json(source_audit_path) if source_audit_path.is_file() else {}
-    candidates=sorted(set(secret_candidates(config)) |
+    from . import external_dependencies as external
+    candidates=sorted(set(secret_candidates(config)) | {x['name'] for x in external.profile(state['repo'])} |
                       {n for n in source_audit.get('referenced_secret_names',[])
                        if HIGH_RISK.search(n) and n not in ('GITHUB_TOKEN','GH_TOKEN')})
     bound=session/'credential-policy.json'
@@ -417,6 +418,78 @@ def preflight(session: Path, state:dict, policy_path:Path|None, *, accept_manual
                'Use --credentials-policy and resolve dependencies, or explicitly '
                '--accept-credential-manual-risk (never marks credentials operational).')
     return result
+
+
+def discover_policy(session: Path, state: dict) -> Path:
+    """Generate source-bound candidate metadata and guide explicit declaration.
+
+    Discovery never reads secret values or assumes unknown inbound repositories.
+    Non-interactive callers receive a durable proposal, not inferred approval.
+    """
+    from . import external_dependencies as external
+    import sys
+    rr=_rr(); repo=state['repo']; backup=session/'primary'
+    cfg=rr.read_json(backup/'configuration.json'); deps=rr.read_json(backup/'dependency-audit.json')
+    known={row['name']:row for row in external.profile(repo)}
+    names=sorted(set(secret_candidates(cfg)) | set(known) |
+                 {n for n in deps.get('referenced_secret_names',[]) if isinstance(n,str) and
+                  SAFE_NAME.fullmatch(n) and HIGH_RISK.search(n) and n not in ('GITHUB_TOKEN','GH_TOKEN')})
+    rr.require(len(names)<=100,'credential discovery exceeds reviewed inventory bound')
+    report={'schema':1,'repository':repo,'configuration_sha256':rr.sha256(backup/'configuration.json'),
+            'dependency_audit_sha256':rr.sha256(backup/'dependency-audit.json'),
+            'manifest_sha256':rr.sha256(backup/'MANIFEST.json'),
+            'candidates':[{'name':n,'known_profile':known.get(n),'kind_verified':False} for n in names],
+            'scope':'local secret metadata, source references and known inbound profiles; unknown inbound dependencies require owner declaration',
+            'secret_values_collected':False,'authorization_verified':False,'approved':False}
+    proposal=session/'credential-discovery.json';rr.write_json(proposal,report)
+    rr.log('Credential discovery: '+str(len(names))+' candidate(s); '+str(proposal))
+    rr.require(sys.stdin.isatty() and sys.stdout.isatty(),
+               'credential discovery saved; review candidates and provide explicit --credentials-policy before deletion')
+    from rich.prompt import Prompt, Confirm
+    def repositories(prompt, default):
+        return sorted(set(x.strip() for x in Prompt.ask(prompt,default=default).split(',') if x.strip()))
+    def declaration(name):
+        profile=known.get(name) or {}
+        kind=Prompt.ask('Credential kind for '+name,choices=['fine_grained_pat','github_app','manual'],
+                        default=profile.get('kind','manual'))
+        if kind=='manual':return None
+        repos=repositories('Affected repositories (comma separated)',','.join(profile.get('repositories',[repo])))
+        if kind=='fine_grained_pat':
+            return {'name':name,'kind':kind,'repositories':repos,
+                    'token_env':Prompt.ask('Dedicated environment variable NAME only',default='DEVTOOL_RECOVERY_'+name.upper()),
+                    'probe':Prompt.ask('Protected read probe',choices=list(AUTHENTICATED_PROBES),default='actions-secrets'),
+                    'secret_hosts':repositories('Secret host repositories (comma separated; blank if none)',','.join(profile.get('secret_hosts',[])))}
+        installation=Prompt.ask('GitHub App installation ID')
+        rr.require(installation.isdecimal() and int(installation)>0,'invalid installation ID')
+        perms=Prompt.ask('Required App permissions key:read/write/admin (comma separated, blank if none)',default='')
+        pairs=[v.split(':',1) for v in perms.split(',') if v.strip()]
+        rr.require(all(len(v)==2 for v in pairs),'invalid App permission declaration')
+        permissions={k.strip():v.strip() for k,v in pairs}
+        rr.require(len(permissions)==len(pairs),'duplicate App permission')
+        return {'name':name,'kind':kind,'repositories':repos,'installation_id':int(installation),
+                'admin_token_env':Prompt.ask('Dedicated admin environment variable NAME only',default='DEVTOOL_RECOVERY_APP_ADMIN_TOKEN'),
+                'auto_repair':False,'required_permissions':permissions}
+    items=[]; manual=[]
+    for name in names:
+        item=declaration(name)
+        if item is None:manual.append(name)
+        else:items.append(item)
+    while Confirm.ask('Declare another inbound credential dependency?',default=False):
+        name=Prompt.ask('Credential name')
+        rr.require(SAFE_NAME.fullmatch(name) and name not in names and len(names)<100,'invalid or duplicate credential name')
+        names.append(name);item=declaration(name)
+        rr.require(item is not None,'additional inbound credential requires explicit managed kind and repository scope; no implicit manual omission')
+        items.append(item)
+    policy=_verify_policy({'schema':1,'repository':repo,'credentials':items},repo)
+    external.validate_policy(policy)
+    rr.log('Managed: '+', '.join(x['name'] for x in items)+'; manual/unclassified: '+', '.join(manual))
+    rr.require(Confirm.ask('Confirm this explicit scope, including any inbound dependencies and manual obligations?',default=False),
+               'credential declaration not approved; no mutation authorized')
+    bound=session/'credential-policy.json'
+    rr.require(not bound.exists() and not bound.is_symlink(),'credential policy already bound')
+    rr.write_json(bound,policy)
+    rr.write_json(proposal,{**report,'approved':True,'policy_sha256':rr.sha256(bound),'manual_candidates':manual})
+    return bound
 
 
 def require_declaration(session: Path, state: dict, policy_path: Path | None) -> dict:

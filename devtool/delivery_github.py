@@ -286,6 +286,15 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
         rc=-1;category='GIT_PROCESS_UNAVAILABLE'
     record_push_diagnostic(session_id,intent['intent_id'],category,rc,state_root=state_root)
     observed=remote_probe(item['repo_root'],item['head'])
+    # A successful Git transport can precede visibility of the updated ref.
+    # Only repeat reads of the unchanged preimage; an unexpected competing
+    # commit or an unavailable transport remains unresolved, never retried.
+    if rc == 0:
+        for _ in range(2):
+            if observed == item['head_sha'] or observed != current:
+                break
+            time.sleep(1)
+            observed=remote_probe(item['repo_root'],item['head'])
     if observed!=item['head_sha']:
         raise DeliverySessionError('Push outcome uncertain or mismatched: '+category+'; git_exit='+str(rc)+'; intent remains unresolved, no automatic retry')
     confirm_intent(session_id,'push',key,{'head_sha':observed},state_root=state_root)
@@ -379,6 +388,24 @@ def _remote_head(client: GitHubActionsClient, slug: str, branch: str) -> str:
     return sha.lower()
 
 
+def _pr_head_after_push(client, slug, branch, expected, confirmed):
+    """Only GETs while a successfully journaled Git push reaches API visibility."""
+    for attempt in range(3 if confirmed else 1):
+        try:
+            observed = _remote_head(client, slug, branch)
+        except GitHubActionsError as exc:
+            # This provider response proves neither absence nor authorization.
+            # Retrying the same GET is safe; no other error is reclassified.
+            if (not confirmed or attempt == 2 or
+                    str(exc) != 'GitHub repository/resource not found or not accessible'):
+                raise
+        else:
+            if observed == expected or not confirmed or attempt == 2:
+                return observed
+        time.sleep(1)
+    raise DeliverySessionError('Remote branch projection unresolved; reconcile without retry')
+
+
 def pr(session_id: str, *, yes: bool = False, title: str = '',
        body: str = '', auth: str = 'auto', state_root: Path | None = None,
        client: GitHubActionsClient | None = None, recovery_intent_id: str = '',
@@ -399,7 +426,7 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
     head_client = (make_app_client(head_repo,'repository_read',role='head')
                    if auth == 'app' and head_repo.casefold()!=base_repo.casefold()
                    else client)
-    remote = _remote_head(head_client, head_repo, head)
+    remote = _pr_head_after_push(head_client, head_repo, head, sha, item.get('remote_verified') is True)
     if remote != sha:
         raise DeliverySessionError('Remote branch is missing or has different SHA; push/reconcile first')
     base_tip = _remote_head(client, base_repo, base)
@@ -409,19 +436,55 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
         if base_repo.casefold() == head_repo.casefold():
             return pull_requests(client, base_repo, head, base)
         return pull_requests(client, base_repo, head, base, head_repository=head_repo)
-    inventory = inventory_read()
-    for entry in inventory:
-        h = entry.get('head') or {}
-        b = entry.get('base') or {}
-        if (entry.get('state') == 'open' and h.get('ref') == head and
-            (h.get('repo') or {}).get('full_name','').casefold() == head_repo.casefold() and
-            b.get('ref') != base):
-            raise DeliverySessionError('Existing open PR targets another base; manual reconciliation required')
-    found = [_pr_match(x, base_repo, head, base, sha,
-                       head_repository=head_repo, base_sha=pinned_base) for x in inventory]
-    found = [x for x in found if x is not None]
-    if len(found) > 1:
-        raise DeliverySessionError('Multiple matching PRs; refuse ambiguous reconciliation')
+    def matches(inventory):
+        for entry in inventory:
+            h = entry.get('head') or {}
+            b = entry.get('base') or {}
+            if (entry.get('state') == 'open' and h.get('ref') == head and
+                (h.get('repo') or {}).get('full_name','').casefold() == head_repo.casefold() and
+                b.get('ref') != base):
+                raise DeliverySessionError('Existing open PR targets another base; manual reconciliation required')
+        found = [_pr_match(x, base_repo, head, base, sha,
+                           head_repository=head_repo, base_sha=pinned_base) for x in inventory]
+        found = [x for x in found if x is not None]
+        if len(found) > 1:
+            raise DeliverySessionError('Multiple matching PRs; refuse ambiguous reconciliation')
+        return found
+
+    def observe_matches(*, created_number=None):
+        expected_number = created_number
+        for attempt in range(3):
+            inventory = inventory_read()
+            try:
+                found = matches(inventory)
+            except DeliverySessionError as exc:
+                if (str(exc) != 'Existing PR head differs from source session; refusing stale PR'
+                        or (created_number is None and item.get('remote_verified') is not True)
+                        or attempt == 2 or len(inventory) != 1):
+                    raise
+                number = inventory[0].get('number')
+                if type(number) is not int or number <= 0 or (expected_number is not None and expected_number != number):
+                    raise
+                expected_number = number
+            else:
+                if expected_number is None:
+                    return found
+                if len(found) == 1 and found[0]['number'] == expected_number:
+                    return found
+                if found or inventory:
+                    raise DeliverySessionError('PR projection identity changed; no retry or new PR')
+                if attempt == 2:
+                    break
+            # A previously observed PR cannot become permission to create a
+            # second PR just because its projection disappeared temporarily.
+            time.sleep(1)
+            if _remote_head(head_client, head_repo, head) != sha or (
+                    pinned_base is not None and _remote_head(client, base_repo, base) != pinned_base):
+                raise DeliverySessionError('Remote source or pinned base moved during PR reconciliation')
+        raise DeliverySessionError('PR POST accepted but independent source verification pending' if created_number is not None
+                                   else 'Existing PR head differs from source session; refusing stale PR')
+
+    found = observe_matches()
     # Fixed-size key keeps the delivery intent within its bounded journal.
     key = hashlib.sha256(f'{base_repo}:{base}:{head_repo}:{head}:{sha}'.encode()).hexdigest()
     if found:
@@ -503,10 +566,7 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
     if _remote_head(head_client, head_repo, head) != sha or (
             pinned_base is not None and _remote_head(client, base_repo, base) != pinned_base):
         raise DeliverySessionError('Remote source or pinned base moved after PR POST; reconcile without retry')
-    selected = [_pr_match(x,base_repo,head,base,sha,
-                          head_repository=head_repo, base_sha=pinned_base)
-                for x in inventory_read()]
-    verified = [x for x in selected if x and x['number'] == created['number']]
+    verified = observe_matches(created_number=created['number'])
     if len(verified) != 1:
         raise DeliverySessionError('PR POST accepted but independent source verification pending')
     confirm_intent(session_id,'pr_create',key,{'head_sha':sha,'pr_number':created['number']},state_root=state_root)

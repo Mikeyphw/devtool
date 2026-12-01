@@ -40,12 +40,12 @@ def _catalog(repo: Path) -> RunCatalog:
     return catalog
 
 
-def _inspect(repo: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _inspect(repo: Path, preallocation: dict | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     overlay = overlay_recovery_plan(repo)
     if (overlay.get('marker_issues') or overlay.get('life', {}).get('catalog') not in {'read_only', 'absent'}
             or overlay.get('read_only') is not True):
         raise RuntimeError('Untrusted native recovery inventory')
-    pending = [plan(repo, rid) for rid, row in _catalog(repo).runs.items()
+    pending = [plan(repo, rid, preallocation=preallocation if preallocation and preallocation.get("run_id") == rid else None) for rid, row in _catalog(repo).runs.items()
                if row.get('status') not in TERMINAL]
     if any(p['owner'] != 'dead' for p in pending):
         raise RuntimeError('Live or unproven RUN owner; recovery refused')
@@ -126,7 +126,7 @@ def manifest_scope(manifest: dict) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def recover(repo: Path, *, approved: bool = False, manifests: tuple[str, ...] = (), result_tree: str = '') -> dict[str, Any]:
+def recover(repo: Path, *, approved: bool = False, manifests: tuple[str, ...] = (), result_tree: str = '', preallocation: dict | None = None) -> dict[str, Any]:
     """Review or recover a single interrupted transaction, then reconcile RUNs.
 
     Mutation requires explicit approval and repeats the exact native plan while
@@ -140,7 +140,7 @@ def recover(repo: Path, *, approved: bool = False, manifests: tuple[str, ...] = 
         raise ValueError('Exact recovery postimage tree required')
     if manifests and not result_tree:
         raise ValueError('Scoped recovery requires an exact postimage tree')
-    overlay, pending = _inspect(repo)
+    overlay, pending = _inspect(repo, preallocation)
     actions = []
     if overlay['active_transactions']:
         tx, owner, path, action = _bound_active(repo, overlay, pending, manifests, result_tree)
@@ -150,7 +150,7 @@ def recover(repo: Path, *, approved: bool = False, manifests: tuple[str, ...] = 
         recovery_id = uuid.uuid4().hex
         with SingleRunLock(repo, command='native-interruption-recovery', run_id=recovery_id,
                            owned_transaction_id=tx['transaction_id']):
-            fresh = _inspect(repo)
+            fresh = _inspect(repo, preallocation)
             tx2, owner2, path2, action2 = _bound_active(repo, *fresh, manifests, result_tree)
             if (tx2, owner2, path2, action2) != (tx, owner, path, action):
                 raise RuntimeError('Native recovery plan changed under execution reservation')
@@ -168,22 +168,30 @@ def recover(repo: Path, *, approved: bool = False, manifests: tuple[str, ...] = 
                 raise RuntimeError('Native recovery failed; retained transaction requires review')
             actions.append({'action': action, 'transaction_id': tx['transaction_id'],
                             'run_id': owner['run_id'], 'native_returncode': result.returncode})
-        overlay, pending = _inspect(repo)
+        overlay, pending = _inspect(repo, preallocation)
     if overlay['active_transactions'] or load_active_session(repo) is not None or active_reservations(repo):
         raise RuntimeError('Native reservation/session remains active or uncertain')
     # Preflight the entire remaining inventory before retiring any row. The
     # canonical reconciliation rechecks the digest and reservation per write.
     if any(not p['retirement_eligible'] for p in pending):
+        from .preallocation_recovery import PreallocationRefusal
+        reasons = [p.get('refusal_code') for p in pending if p.get('refusal_code')]
+        if reasons:
+            raise PreallocationRefusal(reasons[0])
         raise RuntimeError('Native terminal effect or dispatch evidence remains unproven')
     if not approved:
         return {'ready': not pending, 'action': 'reconcile' if pending else 'none',
                 'run_ids': [p['run_id'] for p in pending], 'mutation_performed': False}
     for p in pending:
-        done = reconcile(repo, p['run_id'], expected_plan_sha256=p['plan_sha256'])
+        done = reconcile(repo, p['run_id'], expected_plan_sha256=p['plan_sha256'],
+                         preallocation=preallocation if preallocation and preallocation.get('run_id') == p['run_id'] else None)
         if done.get('reconciled') is not True:
             raise RuntimeError('Native RUN reconciliation failed')
-        actions.append({'action': 'reconcile', 'run_id': p['run_id'], 'effect': p['native_effect']})
-    overlay, pending = _inspect(repo)
+        action = {'action': 'reconcile', 'run_id': p['run_id'], 'effect': p['native_effect']}
+        if p.get('preallocation_proof'):
+            action['preallocation_proof'] = p['preallocation_proof']
+        actions.append(action)
+    overlay, pending = _inspect(repo, preallocation)
     if overlay['active_transactions'] or pending or active_reservations(repo) or load_active_session(repo) is not None:
         raise RuntimeError('Native state changed after recovery')
     return {'ready': True, 'actions': actions, 'mutation_performed': bool(actions),

@@ -22,7 +22,7 @@ from .launcher_validation_contract import inspect_delivery_plan, ValidationContr
 
 _SOURCE = re.compile(r"[0-9a-f]{40}\Z")
 _REMOTE = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:\.git)?/?\Z")
-_MAX_CHANGES = 32
+_MAX_CHANGES = 48
 # Align native scaffold with Launcher v3.2.1's bounded 5 MiB/file and
 # 6 MiB total source-bound payload budgets; preserve all other guards.
 _MAX_FILE = 5 * 1024 * 1024
@@ -152,7 +152,7 @@ def _read_plan(path: Path) -> list[dict[str, str]]:
         raise AdoptionError(str(exc)) from exc
     changes = obj["changes"]
     if not isinstance(changes, list) or not 1 <= len(changes) <= _MAX_CHANGES:
-        raise AdoptionError("Scaffold plan requires 1..32 changes")
+        raise AdoptionError(f"Scaffold plan requires 1..{_MAX_CHANGES} changes")
     seen: set[str] = set()
     normalized = []
     for obj in changes:

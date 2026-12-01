@@ -188,6 +188,7 @@ class Actions409RecoveryTests(unittest.TestCase):
                  patch.object(rr,'verify_recovery_configuration'), \
                  patch.object(rr,'collect',return_value=[]), \
                  patch.object(rr,'api',return_value={'enabled':False}), \
+                 patch.object(rr,'refresh_workflow_registry',return_value={}), \
                  patch.object(rr,'restore_actions_enabled_after_safety'):
                 rr.attest_manual_recovery(session,ack_external_recovery='x/y')
             report=rr.read_json(session/'report.json')
@@ -215,6 +216,7 @@ class Actions409RecoveryTests(unittest.TestCase):
                  patch.object(rr,'verify_recovery_configuration'), \
                  patch.object(rr,'collect',return_value=[]), \
                  patch.object(rr,'api',return_value={'enabled':False}), \
+                 patch.object(rr,'refresh_workflow_registry',return_value={}), \
                  patch.object(rr,'restore_actions_enabled_after_safety'):
                 with self.assertRaisesRegex(rr.Refused,'default-branch workflow'):
                     rr.attest_manual_recovery(session,ack_external_recovery='x/y')

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -64,6 +65,64 @@ def _repo_for_endpoint(path: str) -> str:
     return ''
 
 
+# Do not echo arbitrary endpoints, branch names, query values, validation messages,
+# request/response bodies or headers. GitHub can reflect sensitive input in errors.
+_VALIDATION_FIELDS = frozenset({'required_status_checks', 'contexts', 'checks', 'app_id',
+    'context', 'strict', 'required_pull_request_reviews', 'restrictions', 'enforce_admins',
+    'base', 'head', 'name', 'new_name', 'default_branch', 'ref', 'sha', 'enabled',
+    'allowed_actions', 'sha_pinning_required', 'required_approving_review_count',
+    'users', 'teams', 'apps', 'bypass_pull_request_allowances'})
+_VALIDATION_CODES = frozenset({'missing', 'missing_field', 'invalid', 'already_exists',
+    'unprocessable', 'custom', 'not_found', 'required', 'too_large'})
+
+
+def _resource(path: str) -> str:
+    parts = path.split('?', 1)[0].strip('/').split('/')
+    if len(parts) >= 3 and parts[0] == 'repos':
+        tail = parts[3:]
+        if tail[:1] == ['branches']:
+            return 'repository/branches/<branch>/' + (tail[2] if len(tail) == 3 and tail[2] in ('protection','rename') else 'metadata')
+        if tail[:1] == ['actions']:
+            return 'repository/actions/' + (tail[1] if len(tail)>1 and tail[1] in ('permissions','runs','workflows','artifacts','secrets','variables') else 'resource')
+        if tail[:1] == ['git']:
+            return 'repository/git/refs'
+        return 'repository/' + (tail[0] if tail and tail[0] in ('pulls','issues','rulesets','keys','environments','contents','releases') else 'metadata')
+    return parts[0] if parts[0] in _ALLOWED_ROOTS else 'resource'
+
+
+def _http_diagnostic(exc: HTTPError, method: str, path: str) -> str:
+    status = int(exc.code)
+    category = {401:'UNAUTHORIZED',403:'FORBIDDEN_OR_UNVERIFIED',404:'NOT_FOUND_OR_INACCESSIBLE'}.get(status,'HTTP_ERROR')
+    result = f'RECOVERY_GITHUB_{category}_{status} method={method} resource={_resource(path)}'
+    request_id = (exc.headers or {}).get('X-GitHub-Request-Id','')
+    if isinstance(request_id,str) and re.fullmatch(r'[0-9A-Fa-f:]{4,100}', request_id):
+        result += ' request_id=' + request_id
+    if status == 422:
+        # GitHub's message is free text and may contain secrets; only exact
+        # allowlisted schema field and code tokens are safe to retain.
+        try:
+            raw = exc.read(16385)
+            body = json.loads(raw) if len(raw) <= 16384 else None
+            errors = body.get('errors', []) if isinstance(body, dict) else []
+            details = []
+            for row in errors[:16] if isinstance(errors, list) else []:
+                if not isinstance(row, dict): continue
+                field, code = row.get('field'), row.get('code')
+                if isinstance(field,str) and field in _VALIDATION_FIELDS:
+                    details.append(field+':'+(code if isinstance(code,str) and code in _VALIDATION_CODES else 'rejected'))
+            if details: result += ' validation=' + ','.join(sorted(set(details)))
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        result += ' remediation=review-supported-fields-and-live-resource-before-retry'
+    elif status in (401,403):
+        result += ' remediation=verify-scoped-credential-and-admin-permission'
+    elif status == 429:
+        result += ' remediation=rate-limited-read-again-after-provider-window'
+    if method != 'GET' and (status >= 500 or status in (408,429) or 300 <= status < 400):
+        result += ' mutation_outcome=uncertain-reconcile-before-retry'
+    return result
+
+
 def _call(path: str, *, method: str, token: str | None, payload: Any,
           missing_ok: bool, opener: Any) -> Any:
     body=None if payload is None else json.dumps(payload, separators=(',',':')).encode('utf-8')
@@ -82,10 +141,9 @@ def _call(path: str, *, method: str, token: str | None, payload: Any,
             data=response.read(_MAX_BODY+1)
     except HTTPError as exc:
         if exc.code==404 and missing_ok and method=='GET':return None
-        code='UNAUTHORIZED' if exc.code==401 else 'FORBIDDEN_OR_UNVERIFIED' if exc.code==403 else 'NOT_FOUND_OR_INACCESSIBLE' if exc.code==404 else 'HTTP_ERROR'
-        raise RecoveryTransportError('RECOVERY_GITHUB_'+code+'_'+str(exc.code)) from None
+        raise RecoveryTransportError(_http_diagnostic(exc, method, path)) from None
     except (URLError,TimeoutError,OSError):
-        raise RecoveryTransportError('RECOVERY_GITHUB_UNAVAILABLE_OUTCOME_UNCERTAIN') from None
+        raise RecoveryTransportError('RECOVERY_GITHUB_UNAVAILABLE_OUTCOME_UNCERTAIN method='+method+' resource='+_resource(path)) from None
     if len(data)>_MAX_BODY:raise RecoveryTransportError('RECOVERY_GITHUB_BODY_OVERSIZE')
     if not data:return {}
     try:return json.loads(data)
@@ -128,5 +186,12 @@ def request_json(endpoint: str, *, method: str='GET', payload: Any=None,
                     missing_ok=False,opener=http)
         if not isinstance(proof,dict) or not isinstance(proof.get('permissions'),dict) or proof['permissions'].get('admin') is not True:
             raise RecoveryTransportError('RECOVERY_ADMIN_PERMISSION_UNVERIFIED')
-    return _call(path,method=method,token=token,payload=payload,
-                 missing_ok=missing_ok,opener=http)
+    attempts=3 if method=='GET' and re.fullmatch(r'/repos/[^/]+/[^/]+/actions/runs/\d+/attempts/\d+/jobs(?:\?.*)?',path) else 1
+    for n in range(attempts):
+        try:
+            return _call(path,method=method,token=token,payload=payload,
+                         missing_ok=missing_ok,opener=http)
+        except RecoveryTransportError as exc:
+            if n+1>=attempts or not re.match(r'RECOVERY_GITHUB_(?:UNAVAILABLE_OUTCOME_UNCERTAIN|HTTP_ERROR_50[234])\b',str(exc)):
+                raise
+            time.sleep(2**n)

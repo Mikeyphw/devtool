@@ -179,7 +179,7 @@ class InterruptedOperationTests(TestCase):
                  patch.object(rr,'expected_ref_mapping',return_value=({},None)), \
                  patch.object(rr,'live_refs',return_value={}), \
                  patch.object(rr,'verify_recovery_configuration') as verify, \
-                 patch.object(rr,'collect',return_value=[{'path':'.github/workflows/ci.yml'}]), \
+                 patch.object(rr,'refresh_workflow_registry',return_value={'.github/workflows/ci.yml':{'id':7,'path':'.github/workflows/ci.yml'}}), \
                  patch.object(rr,'api',side_effect=fake_api), \
                  patch.object(rr,'restore_actions_enabled_after_safety') as enable:
                 rr.attest_manual_recovery(root,ack_external_recovery='x/y')

@@ -178,3 +178,16 @@ def test_manifest_scope_binds_semantics_not_transport():
     assert manifest_scope(source)==manifest_scope(other)
     other['base_commit']='b'*40
     assert manifest_scope(source)!=manifest_scope(other)
+
+
+def test_markerless_killed_transaction_recovered_without_replay(interrupted):
+    repo,head,tx,child=interrupted
+    child.kill();child.wait(timeout=10)
+    root=transaction_root(repo)
+    (root/'active.json').unlink()
+    (root/'active'/(tx['id']+'.json')).unlink()
+    assert recover(repo)['action']=='rollback'
+    result=recover(repo,approved=True)
+    assert [x['action'] for x in result['actions']]==['rollback','reconcile']
+    assert git(repo,'rev-parse','HEAD')==head
+    assert recover(repo,approved=True)['actions']==[]

@@ -131,7 +131,7 @@ def api(endpoint:str, *, method='GET', payload=None, missing_ok=False):
     except RecoveryTransportError as exc:
         raise Refused(str(exc)) from None
 
-def collect(endpoint:str, *, key=None, limit_pages=1000):
+def collect(endpoint:str, *, key=None, limit_pages=1000, strict_count=False, progress=None):
     values=[]
     count=None
     for page in range(1,limit_pages+1):
@@ -139,8 +139,16 @@ def collect(endpoint:str, *, key=None, limit_pages=1000):
         data=api(endpoint+f'{join}per_page=100&page={page}')
         arr=data.get(key) if key else data
         require(isinstance(arr,list), f'paginated response not list: {endpoint}')
+        if strict_count:
+            actual=data.get('total_count') if isinstance(data,dict) else None
+            require(type(actual) is int and actual>=0 and (count is None or actual==count),
+                    f'API pagination count missing or changed: {endpoint}')
         if isinstance(data,dict) and count is None:count=data.get('total_count')
         values+=arr
+        if progress:progress(page,len(values),count)
+        if strict_count:
+            require(len(values)<=count, f'API pagination overcount: {endpoint}')
+            if len(values)==count:return values
         if len(arr)<100:
             require(count is None or len(values)>=count,
                     f'API pagination incomplete ({len(values)} of {count}) {endpoint}')
@@ -556,16 +564,47 @@ def prepare_security(session,state,*,vault_file=None,age_identity=None,
     save_state(session,state)
     require(not blockers,'pre-deletion readiness BLOCKED: '+', '.join(blockers)+'; see readiness.json')
 
+def _protection_checks(checks):
+    """Convert GET to PUT without nullable app_id or duplicate contexts.
+
+    GitHub returns app_id=null for an unbound check. PUT -1 explicitly selects
+    any app; omission may auto-select a recent publisher. Preserve positive App
+    bindings and never downgrade them to legacy context-only requirements.
+    """
+    if checks is None:
+        return None
+    require(isinstance(checks,dict),'invalid required status checks inventory')
+    contexts=checks.get('contexts',[])
+    rows=checks.get('checks',[])
+    require(isinstance(contexts,list) and isinstance(rows,list) and
+            all(isinstance(c,str) and c.strip() for c in contexts),
+            'invalid required status check contexts')
+    mapped={}
+    for row in rows:
+        require(isinstance(row,dict) and isinstance(row.get('context'),str) and row['context'].strip(),
+                'invalid required status check binding')
+        app=row.get('app_id')
+        require(app is None or (type(app) is int and (app==-1 or app>0)),
+                'invalid required status check App ID')
+        app=-1 if app is None else app
+        ctx=row['context']
+        require(ctx not in mapped or mapped[ctx]==app,'ambiguous required status check App binding')
+        mapped[ctx]=app
+    # PUT requires contexts even when the finer-grained checks are supplied.
+    # Keep the deprecated array empty: it must not auto-select a publisher or
+    # duplicate a positive App binding. GET legacy names map to explicit -1.
+    for ctx in contexts: mapped.setdefault(ctx,-1)
+    return {'strict':bool(checks.get('strict')),'contexts':[],'checks':[
+        {'context':ctx,'app_id':app} for ctx,app in sorted(mapped.items())]}
+
+
 def normalized_protection_payload(old):
     """Project GET protection document to GitHub PUT writable fields."""
     checks=old.get('required_status_checks')
     review=old.get('required_pull_request_reviews')
     restrictions=old.get('restrictions')
     payload={
-        'required_status_checks':({'strict':bool(checks.get('strict')),
-             'contexts':checks.get('contexts',[]),
-             'checks':[{'context':c['context'],'app_id':c.get('app_id')}
-                       for c in checks.get('checks',[])]} if checks else None),
+        'required_status_checks':_protection_checks(checks),
         'enforce_admins':bool((old.get('enforce_admins') or {}).get('enabled')),
         'required_pull_request_reviews':None,
         'restrictions':None}
@@ -579,6 +618,12 @@ def normalized_protection_payload(old):
             rr['dismissal_restrictions']['users']=[x['login'] for x in dismiss.get('users',[])]
             rr['dismissal_restrictions']['teams']=[x['slug'] for x in dismiss.get('teams',[])]
             rr['dismissal_restrictions']['apps']=[x['slug'] for x in dismiss.get('apps',[])]
+        bypass=review.get('bypass_pull_request_allowances')
+        if bypass:
+            rr['bypass_pull_request_allowances']={
+                'users':sorted(x['login'] for x in bypass.get('users',[])),
+                'teams':sorted(x['slug'] for x in bypass.get('teams',[])),
+                'apps':sorted(x['slug'] for x in bypass.get('apps',[]))}
         payload['required_pull_request_reviews']=rr
     if restrictions:
         payload['restrictions']={
@@ -593,10 +638,20 @@ def normalized_protection_payload(old):
             payload[name]=bool(obj.get('enabled')) if isinstance(obj,dict) else bool(obj)
     return payload
 
+def _protection_identity(old):
+    payload=normalized_protection_payload(old)
+    checks=payload.get('required_status_checks')
+    if checks is not None:
+        # A legacy unbound context and an explicit any-app check have the same
+        # enforcement meaning, but a positive App ID never equals either.
+        checks['checks']=checks.get('checks',[{'context':c,'app_id':-1} for c in checks.get('contexts',[])])
+        checks.pop('contexts',None)
+    return payload
+
+
 def verify_protection(old,actual):
-    expected=normalized_protection_payload(old)
-    observed=normalized_protection_payload(actual)
-    require(expected==observed,'restored branch protection differs')
+    require(isinstance(actual,dict) and _protection_identity(old)==_protection_identity(actual),
+            'restored branch protection differs')
 
 def restore_repository_rules_and_keys(repo,config,state,session):
     base='repos/'+repo
@@ -614,7 +669,7 @@ def restore_repository_rules_and_keys(repo,config,state,session):
         uri=base+'/branches/'+endpoint_env(name)+'/protection'
         expected=normalized_protection_payload(old)
         current=api(uri,missing_ok=True)
-        if current is None or normalized_protection_payload(current)!=expected:
+        if current is None or _protection_identity(current)!=_protection_identity(old):
             api(uri,method='PUT',payload=expected)
         verify_protection(old,api(uri))
     for old in config.get('rulesets',[]):
@@ -844,6 +899,58 @@ def backup_metadata(repo,root):
             p=meta/'pr-details'/f'{n}-{title}.json'
             if not p.exists():write_json(p,collect(f'repos/{repo}/{ep}'))
 
+def backup_action_jobs(repo,target,runs):
+    """Durable per-attempt job checkpoints; resume without replaying verified reads."""
+    require(isinstance(runs,list),'invalid Actions run inventory')
+    ids=set(); receipts={}; started=time.monotonic()
+    for pos,row in enumerate(runs,1):
+        rid=row.get('id');attempt=row.get('run_attempt',1); head=row.get('head_sha')
+        require(type(rid) is int and rid>0 and rid not in ids and type(attempt) is int and attempt>0,
+                'invalid/duplicate Actions run identity')
+        require(isinstance(head,str) and re.fullmatch(r'[0-9a-f]{40}',head),'missing run source identity')
+        ids.add(rid)
+        dst=target/'jobs'/f'{rid}.json'; receipt=target/'job-checkpoints'/f'{rid}.json'
+        binding={'schema':1,'repository':repo,'run_id':rid,'attempt':attempt,'head_sha':head,
+                 'run_record_sha256':hashlib.sha256(json_bytes(row)).hexdigest()}
+        reused=False
+        if receipt.exists() or receipt.is_symlink():
+            record=read_json(receipt)
+            require(all(record.get(k)==v for k,v in binding.items()) and dst.is_file() and not dst.is_symlink() and
+                    record.get('jobs_sha256')==sha256(dst),'Actions jobs checkpoint mismatch: '+str(rid))
+            jobs=read_json(dst);require(record.get('jobs')==len(jobs),'Actions jobs count mismatch')
+            reused=row.get('status')=='completed'
+        if not reused:
+            # Never treat a legacy unbound cache as an exact-attempt checkpoint.
+            # Read the immutable attempt again, then atomically publish its evidence.
+            log(f'Actions jobs {pos}/{len(runs)} · run {rid} attempt {attempt} · fetching')
+            jobs=collect(f'repos/{repo}/actions/runs/{rid}/attempts/{attempt}/jobs',key='jobs',strict_count=True,
+                         progress=lambda page,seen,total:log(f'  run {rid} attempt {attempt} · page {page} · {seen}/{total} jobs'))
+            _verify_action_jobs(jobs,rid,head,attempt)
+            write_json(dst,jobs)
+            record={**binding,'jobs':len(jobs),'jobs_sha256':sha256(dst)}
+            write_json(receipt,record)
+        _verify_action_jobs(jobs,rid,head,attempt)
+        receipts[str(rid)]=record
+        log(f'Actions jobs {pos}/{len(runs)} · {len(jobs)} jobs · '+
+            ('resumed' if reused else 'saved')+f' · {int(time.monotonic()-started)}s')
+    require({p.stem for p in (target/'jobs').glob('*.json')}==set(receipts),
+            'unexpected cached Actions job records')
+    require({p.stem for p in (target/'job-checkpoints').glob('*.json')}==set(receipts),
+            'unexpected Actions job checkpoints')
+    write_json(target/'job-coverage.json',{'schema':1,'repository':repo,'runs':len(runs),'receipts':receipts})
+
+
+def _verify_action_jobs(jobs,rid,head,attempt):
+    require(isinstance(jobs,list),'invalid Actions job inventory')
+    seen=set()
+    for job in jobs:
+        identity=job.get('id')
+        require(type(identity) is int and identity>0 and identity not in seen and
+                job.get('run_id')==rid and job.get('head_sha')==head and
+                job.get('run_attempt',attempt)==attempt,'Actions job identity/source/attempt mismatch')
+        seen.add(identity)
+
+
 def backup_actions(repo,root,*,skip_logs,max_bytes,allow_gaps,skip_action_artifacts=False):
     target=root/'actions';target.mkdir(exist_ok=True)
     for title,url,key in [
@@ -861,12 +968,11 @@ def backup_actions(repo,root,*,skip_logs,max_bytes,allow_gaps,skip_action_artifa
         if not selected.exists():
             write_json(selected,api(f'repos/{repo}/actions/permissions/selected-actions'))
     runs=read_json(target/'runs.json')
-    for r in runs:
-        id_=int(r['id'])
-        dst=target/'jobs'/f'{id_}.json'
-        if not dst.exists():write_json(dst,collect(f'repos/{repo}/actions/runs/{id_}/jobs',key='jobs'))
-    token=run(['gh','auth','token']).stdout.strip()
-    require(bool(token),'gh auth token empty')
+    backup_action_jobs(repo,target,runs)
+    token=None
+    if not skip_logs or (not skip_action_artifacts and read_json(target/'artifacts.json')):
+        token=run(['gh','auth','token']).stdout.strip()
+        require(bool(token),'gh auth token empty')
     gaps=[]
     skipped=[]
     for a in read_json(target/'artifacts.json'):
@@ -982,6 +1088,22 @@ def verify_snapshot(root):
     deps=read_json(root/'dependency-audit.json')
     require(deps['schema']==1 and deps['repo'].lower()==m['repo'].lower(),
             'dependency audit missing or wrong repository')
+    jobs_coverage=root/'actions'/'job-coverage.json'
+    if jobs_coverage.exists():
+        jc=read_json(jobs_coverage); runs=read_json(root/'actions'/'runs.json')
+        require(jc.get('schema')==1 and jc.get('repository')==m['repo'] and
+                jc.get('runs')==len(runs) and set(jc.get('receipts',{}))=={str(r['id']) for r in runs},
+                'Actions jobs coverage identity mismatch')
+        for row in runs:
+            rid=row['id']; record=jc['receipts'][str(rid)]
+            dst=root/'actions'/'jobs'/f'{rid}.json'
+            require(record==read_json(root/'actions'/'job-checkpoints'/f'{rid}.json') and
+                    record.get('repository')==m['repo'] and record.get('run_id')==rid and
+                    record.get('run_record_sha256')==hashlib.sha256(json_bytes(row)).hexdigest() and
+                    record.get('head_sha')==row['head_sha'] and record.get('attempt')==row.get('run_attempt',1) and
+                    record.get('jobs_sha256')==sha256(dst),'Actions job coverage hash mismatch')
+            jobs=read_json(dst);require(record.get('jobs')==len(jobs),'Actions jobs coverage count mismatch')
+            _verify_action_jobs(jobs,rid,row['head_sha'],row.get('run_attempt',1))
     artifacts=read_json(root/'actions'/'artifacts.json')
     coverage=read_json(root/'actions'/'coverage.json')
     gap_artifact_ids={int(g['id']) for g in coverage.get('gaps',[])
@@ -1205,7 +1327,8 @@ def prepare(session:Path, *, accept_archive_gaps=False, skip_logs=False,
         state['repo']=repo
         save_state(session,state)
         from . import credentials
-        credentials.require_declaration(session,state,credentials_policy)
+        if credentials_policy is not None or (session/'credential-policy.json').exists():
+            credentials.require_declaration(session,state,credentials_policy)
         require(info and info.get('permissions',{}).get('admin'),
                 'repository admin permission required for recreation')
         owner=info.get('owner') or {}
@@ -1257,6 +1380,9 @@ def prepare(session:Path, *, accept_archive_gaps=False, skip_logs=False,
              max_bytes=max_artifact_mb*1024*1024,allow_gaps=accept_archive_gaps,skip_action_artifacts=skip_action_artifacts)
         require(read_json(primary/'repo.json')['id']==info['id'],
                 'original repo changed while capturing')
+        if credentials_policy is None and not (session/'credential-policy.json').exists():
+            credentials_policy=credentials.discover_policy(session,state)
+        credentials.require_declaration(session,state,credentials_policy)
         # Protect against mutation with a second byte-verified local copy.
         secondary=session/'secondary'
         if secondary.exists():
@@ -1509,9 +1635,10 @@ def apply_registered_workflow_states(session,state):
     """
     path=f'repos/{state["repo"]}/actions/workflows'
     source=read_json(session/'primary'/'actions'/'workflows.json')
-    registered={x['path']:x for x in collect(path,key='workflows')}
+    registered=refresh_workflow_registry(session,state,enabled=True)
+    gaps=state.get('unregistered_workflows',{})
     for wf in source:
-        if wf.get('state')=='deleted' or wf['path'] not in registered:
+        if wf.get('state')=='deleted' or wf['path'] not in registered or wf['path'] in gaps:
             continue
         actual=registered[wf['path']]
         wanted=wf.get('state')=='active'
@@ -1520,7 +1647,8 @@ def apply_registered_workflow_states(session,state):
             api(f'{path}/{actual["id"]}/{verb}',method='PUT')
     final={x['path']:x for x in collect(path,key='workflows')}
     require(all((final[w['path']].get('state')=='active')==(w.get('state')=='active')
-                for w in source if w.get('state')!='deleted' and w['path'] in final),
+                for w in source if w.get('state')!='deleted' and w['path'] in registered and w['path'] not in gaps and w['path'] in final) and
+            all(p in final and final[p].get('id')==registered[p].get('id') for p in registered if p not in gaps),
             'registered workflow activation state differs from original')
 
 
@@ -1552,6 +1680,7 @@ def restore_actions_enabled_after_safety(session,state,*,unresolved):
     fields=('allowed_actions','sha_pinning_required')
     desired={'enabled':True,**{k:original[k] for k in fields if k in original}}
     try:
+        refresh_workflow_registry(session,state,enabled=bool(current.get('enabled')))
         if any(current.get(k)!=v for k,v in desired.items()):
             # Set enabled=true and its restrictive policy in ONE request. Never
             # enable with the replacement's default unrestricted Actions policy.
@@ -1564,7 +1693,9 @@ def restore_actions_enabled_after_safety(session,state,*,unresolved):
             if api(selected)!=saved:
                 api(selected,method='PUT',payload=saved)
             require(api(selected)==saved,'selected Actions allowlist mismatch')
+        refresh_workflow_registry(session,state,enabled=True)
         apply_registered_workflow_states(session,state)
+        refresh_workflow_registry(session,state,enabled=True)
     except Exception as exc:
         # Best-effort safe rollback, without pretending to undo any already
         # dispatched external work. Journal the condition even if rollback fails.
@@ -1991,6 +2122,88 @@ def restore_releases(session,state):
         state['releases'][tag]=True;save_state(session,state)
     state['stage']='releases-done';save_state(session,state)
 
+def refresh_workflow_registry(session,state,*,enabled):
+    """Audit registry against restored original default commit, not fork seed.
+
+    No dispatch, guessed workflow identity, or carry-forward of stale gaps.
+    """
+    repo=state['repo']; backup=session/'primary'
+    original=read_json(backup/'actions'/'workflows.json')
+    current=collect(f'repos/{repo}/actions/workflows',key='workflows') if original else []
+    require(isinstance(original,list) and isinstance(current,list), 'invalid workflow inventory')
+    def indexed(rows, *, live):
+        result={}; ids=set()
+        for w in rows:
+            path=w.get('path'); identity=w.get('id')
+            require(isinstance(path,str) and path.startswith('.github/workflows/') and
+                    path.endswith(('.yml','.yaml')) and '..' not in path.split('/') and
+                    '\\' not in path and path not in result, 'invalid/duplicate workflow registry path')
+            if live:
+                require(type(identity) is int and identity>0 and identity not in ids,
+                        'invalid/duplicate live workflow ID')
+                ids.add(identity)
+            result[path]=w
+        return result
+    before=indexed(original,live=False); after=indexed(current,live=True)
+    gaps={}; archived=[]; deferred={}; binding=None
+    if before:
+        saved=read_json(backup/'repo.json'); default=saved.get('default_branch')
+        refs=read_json(backup/'source-refs.json')
+        sha=refs.get('refs/heads/'+str(default))
+        require(isinstance(sha,str) and re.fullmatch(r'[0-9a-f]{40}',sha),
+                'original default HEAD unavailable for workflow registry audit')
+        live=get_new_repo(state)
+        require(live.get('default_branch')==default and
+                live_refs(repo).get('refs/heads/'+default)==sha,
+                'workflow registry audit requires restored exact original default HEAD')
+        binding={'branch':default,'sha':sha,'repository_id':live.get('id'),'actions_enabled':enabled}
+        mirror=restored_source(session)
+        for path,w in before.items():
+            if w.get('state')=='deleted':
+                archived.append(path);continue
+            lines=run(['git','--git-dir',mirror,'ls-tree',sha,'--',path]).stdout.splitlines()
+            require(len(lines)<=1,'ambiguous original workflow tree')
+            blob=None
+            if lines:
+                fields, sep, found=lines[0].partition('\t')
+                parts=fields.split()
+                require(sep and found==path and len(parts)==3 and parts[0] in ('100644','100755') and
+                        parts[1]=='blob' and re.fullmatch(r'[0-9a-f]{40}',parts[2]),'invalid workflow source blob')
+                blob=parts[2]
+            observed=api('repos/'+repo+'/contents/'+urllib.parse.quote(path,safe='/')+
+                         '?ref='+sha,missing_ok=True)
+            require(observed is None or (isinstance(observed,dict) and observed.get('type')=='file' and
+                    observed.get('path')==path and re.fullmatch(r'[0-9a-f]{40}',str(observed.get('sha','')))),
+                    'invalid live workflow content response')
+            new_blob=observed.get('sha') if observed else None
+            require(new_blob==blob,'workflow source differs from verified original default: '+path)
+            if path not in after or blob is None:
+                reason=('historical-registry-entry; absent-at-original-default-HEAD' if blob is None else
+                        'source-present-identical-but-not-registered' if enabled else
+                        'registration-deferred-actions-disabled')
+                gaps[path]={'original_state':w.get('state'),'original_git_blob':blob,
+                            'original_default_sha':sha,'original_default_source_present':blob is not None,
+                            'new_default_branch':default,'new_default_git_blob':new_blob,
+                            'source_provenance':'verified-original-default-Git-blob' if blob else 'historical-registry-metadata-only',
+                            'source_branches':[ref[len('refs/heads/'):] for ref,commit in sorted(refs.items())
+                                if ref.startswith('refs/heads/') and run(['git','--git-dir',mirror,'ls-tree',commit,'--',path],timeout=30).stdout.strip()],
+                            'reason':reason,'registry_evidence':'source-bound'}
+                continue
+            if (w.get('state')=='active')!=(after[path].get('state')=='active'):
+                deferred[path]='active' if w.get('state')=='active' else 'disabled_manually'
+        require(get_new_repo(state).get('default_branch')==default and
+                live_refs(repo).get('refs/heads/'+default)==sha,'default changed during registry audit')
+    prior=state.get('unregistered_workflows',{})
+    if prior and prior!=gaps:
+        state.setdefault('workflow_registration_history',[]).append(prior)
+    state['unregistered_workflows']=gaps
+    state['archived_only_workflows']=sorted(set(archived))
+    state['deferred_workflow_states']=deferred
+    state['workflow_registry_source']=binding
+    save_state(session,state)
+    return after
+
+
 def restore_actions_permissions(session,state):
     if state['stage'] not in ('releases-done','actions-intent'):return
     if state['stage']=='releases-done':
@@ -2005,101 +2218,7 @@ def restore_actions_permissions(session,state):
     # policy writes until post-configuration activation or manual attestation.
     state['actions_policy_deferred_until_safe_activation']=True
     save_state(session,state)
-    original_wf=read_json(session/'primary'/'actions'/'workflows.json')
-    if original_wf:
-        current_wf=collect(f'repos/{repo}/actions/workflows',key='workflows')
-        by_path={w['path']:w for w in current_wf}
-        for wf in original_wf:
-            path=wf['path']
-            if wf.get('state')=='deleted':
-                state.setdefault('archived_only_workflows',[]).append(path)
-                continue
-            if path not in by_path:
-                # Historical GitHub workflow registrations may outlive their workflow
-                # source. Verify *absence* at original default HEAD; do not invent source.
-                _rr_saved = read_json(session/'primary'/'repo.json')
-                _rr_default = _rr_saved.get('default_branch')
-                _rr_source_sha = read_json(session/'primary'/'source-refs.json').get(
-                    'refs/heads/' + str(_rr_default))
-                require(isinstance(_rr_source_sha, str) and len(_rr_source_sha) == 40,
-                        'original default HEAD unavailable: ' + path)
-                require(isinstance(path, str) and path.startswith('.github/workflows/') and
-                        path.endswith(('.yml', '.yaml')) and
-                        '..' not in path.split('/') and '\\' not in path and
-                        not path.startswith('/'),
-                        'unsafe historical workflow path: ' + str(path))
-                _rr_mirror = restored_source(session)
-                _rr_tree = run(['git', '--git-dir', _rr_mirror, 'ls-tree',
-                                _rr_source_sha, '--', path]).stdout.splitlines()
-                require(len(_rr_tree) <= 1,
-                        'ambiguous source proof for historical workflow: ' + path)
-                _rr_original_blob = None
-                if _rr_tree:
-                    require(('\t' + path) in _rr_tree[0],
-                            'unexpected original workflow tree path: ' + path)
-                    _rr_fields = _rr_tree[0].split('\t', 1)[0].split()
-                    require(len(_rr_fields) == 3 and _rr_fields[0] in ('100644', '100755') and
-                            _rr_fields[1] == 'blob' and len(_rr_fields[2]) == 40,
-                            'invalid original workflow Git blob: ' + path)
-                    _rr_original_blob = _rr_fields[2]
-                _rr_current_branch = get_new_repo(state).get('default_branch')
-                require(isinstance(_rr_current_branch, str) and _rr_current_branch,
-                        'replacement fork has no default branch')
-                import urllib.parse as _rr_urllib_parse
-                _rr_live_file = api('repos/' + repo + '/contents/' +
-                                   _rr_urllib_parse.quote(path, safe='/') + '?ref=' +
-                                   _rr_urllib_parse.quote(_rr_current_branch, safe=''),
-                                   missing_ok=True)
-                if _rr_live_file is None:
-                    _rr_new_blob = None
-                else:
-                    require(isinstance(_rr_live_file, dict) and
-                            _rr_live_file.get('type') == 'file' and
-                            _rr_live_file.get('path') == path and
-                            isinstance(_rr_live_file.get('sha'), str) and
-                            len(_rr_live_file['sha']) == 40,
-                            'unexpected new-fork workflow content response: ' + path)
-                    _rr_new_blob = _rr_live_file['sha']
-                if _rr_original_blob is None:
-                    _rr_reason = 'historical-registry-entry; absent-at-original-default-HEAD'
-                elif _rr_new_blob is None:
-                    _rr_reason = 'absent-on-new-default; original-in-verified-Git-backup'
-                elif _rr_new_blob == _rr_original_blob:
-                    _rr_reason = 'source-present-identical-but-not-registered'
-                else:
-                    _rr_reason = 'new-default-source-differs; original-in-verified-Git-backup'
-                state.setdefault('unregistered_workflows', {})[path] = {
-                    'original_state': wf.get('state'),
-                    'original_git_blob': _rr_original_blob,
-                    'original_default_sha': _rr_source_sha,
-                    'original_default_source_present': _rr_original_blob is not None,
-                    'new_default_branch': _rr_current_branch,
-                    'new_default_git_blob': _rr_new_blob,
-                    'source_provenance': ('verified-original-default-Git-blob'
-                                          if _rr_original_blob is not None else
-                                          'historical-registry-metadata-only'),
-                    'source_branches': [
-                        _ref[len('refs/heads/'):] for _ref,_sha in sorted(
-                            read_json(session/'primary'/'source-refs.json').items())
-                        if _ref.startswith('refs/heads/') and
-                        run(['git','--git-dir',_rr_mirror,'ls-tree',_sha,'--',path],
-                            timeout=30).stdout.strip()],
-                    'reason': _rr_reason,
-                    'registry_evidence': 'source-bound',
-                }
-                save_state(session, state)
-                log('ACTIONS REGISTRATION GAP (not restored): ' + path +
-                    ' [' + _rr_reason + ']', style='yellow')
-                continue
-            state.setdefault('unregistered_workflows', {}).pop(path, None)
-            old_active=wf.get('state')=='active'
-            new_active=by_path[path].get('state')=='active'
-            if old_active!=new_active:
-                state.setdefault('deferred_workflow_states',{})[path] = (
-                    'active' if old_active else 'disabled_manually')
-                save_state(session,state)
-        # Workflow activation is also deferred until Actions policy can be
-        # restored without allowing execution with unprovisioned credentials.
+    refresh_workflow_registry(session,state,enabled=False)
     # Archived artifacts and run history remain local; this reconfigures only
     # permissions, never fabricates runs or uploads historical artifacts.
     state['stage']='actions-done';save_state(session,state)
@@ -2177,7 +2296,12 @@ def final_verify(session,state):
     require(all(live.get(ref)==sha for ref,sha in expected.items()),
             'final verification Git ref mismatch')
     if state['topology']=='fork':
-        require(all(live.get(ref)==sha for ref,sha in state['fork_seed_refs'].items()),
+        seed=dict(state['fork_seed_refs'])
+        recon=state.get('default_reconciliation') or {}
+        if recon.get('phase')=='verified':
+            seed.pop(recon['original_ref'],None)
+            seed[recon['preserved_ref']]=recon['seed_sha']
+        require(all(live.get(ref)==sha for ref,sha in seed.items()),
                 'final verification upstream-seeded ref drift')
     originals=read_json(b/'metadata'/'issues.json')
     original_prs={x['number']:x for x in read_json(b/'metadata'/'pulls.json')}
@@ -2223,6 +2347,7 @@ def final_verify(session,state):
               'has_wiki':bool(original.get('has_wiki',True)),
               'has_projects':bool(original.get('has_projects',True))}
     api(f'repos/{state["repo"]}',method='PATCH',payload=settings)
+    refresh_workflow_registry(session,state,enabled=False)
     new_workflows=collect(f'repos/{state["repo"]}/actions/workflows',key='workflows')
     deps=read_json(b/'dependency-audit.json')
     migrations=safety.migration_plan(deps,state['objects'],state['original_repo_id'],r['id'],
@@ -2248,6 +2373,7 @@ def final_verify(session,state):
        'repo_settings_applied':'basic display settings only',
        'upstream_seed_refs_preserved':len(state.get('fork_seed_refs',{})),
        'conflicting_original_default_archived_at':state.get('master_archive'),
+       'default_branch_reconciliation':state.get('default_reconciliation'),
        'unrestored_release_assets':sorted(set(state.get('unrestored_release_assets',[]))),
        'archived_only_releases':state.get('archived_only_releases',{}),
        'aliased_labels_due_to_seed_conflicts':state.get('label_aliases',{}),
@@ -2291,6 +2417,9 @@ def final_verify(session,state):
     report=read_json(session/'report.json')
     report['manual_recovery_requirements']=pending_manual
     report['credential_recovery']=credential_acceptance
+    report['actions_workflows_not_registered']=state.get('unregistered_workflows',{})
+    report['actions_workflow_registration_complete']=not bool(state.get('unregistered_workflows'))
+    report['workflow_registry_source']=state.get('workflow_registry_source')
     report['actions_left_disabled_for_manual_recovery']=bool(
         state.get('actions_left_disabled_for_manual_recovery'))
     report['actions_policy_deferred_while_disabled']=state.get(
@@ -2305,7 +2434,8 @@ def final_verify(session,state):
     render_status(session,state)
 
 def resume(session,*,ack_delete=None,accept_base_drift=False,
-           secrets_vault=None,age_identity=None,adopt_created_repo_id=None):
+           secrets_vault=None,age_identity=None,adopt_created_repo_id=None,
+           ack_reconcile_default=None):
     with locked(session):
         state=load_state(session)
         if state['stage'] in (DONE,'done-with-action-required','done-manual-attested'):
@@ -2335,6 +2465,14 @@ def resume(session,*,ack_delete=None,accept_base_drift=False,
         delete_original(session,state)
         create_replacement(session,state)
         restore_refs(session,state)
+        # Reconcile source before creating imported PRs, applying security policy,
+        # or observing workflow registration. Existing interrupted sessions use
+        # the same journaled path without repeating repository creation.
+        if state.get('master_archive') and (state.get('default_reconciliation') or {}).get('phase')!='verified':
+            from .operational import reconcile_default_locked
+            require(ack_reconcile_default==state['repo'],
+                    'original default conflicts with inherited source; resume with --post-recovery --ack-reconcile-default OWNER/REPO')
+            reconcile_default_locked(session,state,ack_repo=ack_reconcile_default)
         restore_labels_and_milestones(session,state)
         restore_objects(session,state)
         restore_releases(session,state)
@@ -2367,9 +2505,10 @@ def attest_manual_recovery(session,*,ack_external_recovery):
         require(credential_proof['status']=='verified',
                 'external credential authorization is not verified; manual attestation cannot bypass it')
         old_workflows=read_json(source/'actions'/'workflows.json')
-        new_workflows={x['path']:x for x in collect('repos/'+state['repo']+'/actions/workflows',key='workflows')}
+        current_actions=api('repos/'+state['repo']+'/actions/permissions')
+        new_workflows=refresh_workflow_registry(session,state,enabled=current_actions.get('enabled') is True)
         missing=[x['path'] for x in old_workflows if x.get('state')!='deleted' and
-                 x['path'] not in new_workflows]
+                 (x['path'] not in new_workflows or x['path'] in state.get('unregistered_workflows',{}))]
         # GitHub workflow registrations may outlive the workflow's presence on
         # the original default branch. They cannot be fabricated by replaying
         # metadata. Permit explicit manual acknowledgment ONLY if the missing
@@ -2577,5 +2716,10 @@ def guided_rebuild(repo,*,root=DEFAULT_ROOT,independent_copy_dir=None,
         return
     confirmed=Prompt.ask('Type the exact OWNER/REPO to approve deletion',default='')
     require(confirmed==repo,'exact repository confirmation mismatch; no deletion')
-    resume(session,ack_delete=confirmed,secrets_vault=secrets_vault,age_identity=age_identity)
+    reconcile_ack=None
+    if load_state(session).get('topology')=='fork' and Confirm.ask(
+            'If the inherited default conflicts, preserve it and restore the exact original default before importing PRs?',default=False):
+        reconcile_ack=repo
+    resume(session,ack_delete=confirmed,secrets_vault=secrets_vault,age_identity=age_identity,
+           ack_reconcile_default=reconcile_ack)
 
