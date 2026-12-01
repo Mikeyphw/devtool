@@ -52,3 +52,12 @@ Require one authoritative native lifecycle and recovery service; one shared Laun
 ## Batch E candidate (M21–M24)
 
 PR #61 merged Batch D at `523afdb324a1c9ff13ee21694ca770588a4657b2`, tree `5716d52e687a1b3370ec4b9cd78fdcba17d4a30f`; required CI and CI24 run 46578460870 passed on its exact head. Owner-directed Batch E uses a data-only native Launcher package instead of the deprecated minimal Ordenator. See [BATCH_E.md](BATCH_E.md) for strict declarative authoring, scoped native recovery, test-placement policy and private Showcase v3. This candidate is not a receipt of its own owner-host, hosted, device or release acceptance.
+
+## Reviewed merge delivery (Batch E follow-up)
+
+The direct-child overlay author remains deliberately strict. For an independently
+reviewed upstream integration that requires two parents, use the native
+[reviewed merge delivery route](MERGE_DELIVERY.md). It preserves the original
+Git graph and existing delivery sessions, approval and CI authority; it does not
+change ordinary data packages or legacy overlay semantics. Owner delivery and
+hosted acceptance remain separate.

@@ -433,7 +433,8 @@ def _check_git_argv(argv: list[str], capability: str) -> None:
     if (len(argv) == 5 and argv[:2] == ['push', '--porcelain']
             and argv[3] == 'origin' and argv[4].count(':') == 1):
         source, destination = argv[4].split(':')
-        if (source == destination and _safe_branch_ref(source)
+        if ((source == destination or re.fullmatch(r'[0-9a-f]{40}', source))
+                and _safe_branch_ref(destination)
                 and argv[2] == f'--force-with-lease={destination}:'
                 and capability in ('branch_write', 'branch_write_workflows')):
             return
@@ -451,6 +452,16 @@ def run_git_authenticated(repo: str | Path, argv: list[str], access: Installatio
     repo = Path(repo).resolve()
     _https_origin(repo, access.repository)
     _check_git_argv(argv, access.capability)
+    exact_merge = argv[0] == 'push' and re.fullmatch(r'[0-9a-f]{40}', argv[-1].split(':', 1)[0])
+    if exact_merge:
+        from .native_repository import identity
+        from .native_runtime_preflight import _git
+        source, destination = argv[-1].split(':', 1)
+        actual = identity(repo, clean=True)
+        if (actual['source_sha'] != source or destination != 'refs/heads/'+actual['branch']
+                or len(_git(repo, 'rev-list', '--parents', '-n', '1', source).split()) != 3
+                or actual['branch'] in ('main', 'master')):
+            raise GitHubAppError('APP_GIT_REVIEWED_MERGE_SOURCE_REFUSED')
     if access.expires_at <= int(time.time()) + 120:
         raise GitHubAppError('APP_TOKEN_TOO_CLOSE_TO_EXPIRY_FOR_GIT')
     with tempfile.TemporaryDirectory(prefix='devtool-app-auth-') as temp:
@@ -472,6 +483,8 @@ def run_git_authenticated(repo: str | Path, argv: list[str], access: Installatio
                '-c', f'core.askPass={helper}',
                '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always',
                '-C', str(repo), *argv]
+        if exact_merge:
+            cmd[1:1] = ['-c', 'push.followTags=false', '-c', 'push.recurseSubmodules=no']
         try:
             return subprocess.run(cmd, env=env, pass_fds=(readfd,), capture_output=True,
                                   text=True, timeout=timeout, check=False)
