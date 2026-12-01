@@ -1,0 +1,167 @@
+"""Admit an independently reviewed two-parent Git merge to native delivery.
+
+This is not an overlay or a merge engine. It accepts only a committed, clean
+feature worktree, binds both parents and all three trees, and delegates to the
+canonical delivery journal. GitHub delivery remains in delivery session push,
+pr and ci; no package-controlled code or shell commands are evaluated here.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+import tempfile
+from uuid import uuid4
+from typing import Any
+
+from . import launcher_v4_package as p
+from .native_repository import candidate_worktree, identity
+from .native_runtime_preflight import _git, _regular_root
+from .native_source_identity import separate
+from .single_run import SingleRunLock
+from .host_capabilities import canonical_host_path
+
+SCHEMA = 'devtool.reviewed-merge.v1'
+FIELDS = {'schema', 'repository', 'branch', 'base_branch', 'base_commit',
+          'base_tree', 'upstream_commit', 'upstream_tree', 'merge_commit', 'merge_tree'}
+
+
+def normalize(value: Any) -> dict:
+    p.obj(value, FIELDS, 'reviewed merge')
+    p.require(value['schema'] == SCHEMA, 'unsupported reviewed merge schema')
+    p.token(value['repository'], p.REPO, 'repository')
+    for key in ('branch', 'base_branch'):
+        p.token(value[key], p.BRANCH, key)
+    p.require(value['branch'] != value['base_branch'] and value['branch'] not in ('main', 'master'),
+              'reviewed merge requires a feature branch')
+    for key in ('base_commit', 'base_tree', 'upstream_commit', 'upstream_tree', 'merge_commit', 'merge_tree'):
+        p.token(value[key], p.GIT, key)
+    p.require(len({value['base_commit'], value['upstream_commit'], value['merge_commit']}) == 3,
+              'reviewed merge requires distinct parents and commit')
+    return dict(value)
+
+
+def load(path: Path, digest: str) -> dict:
+    return normalize(p.strict_json(p.pinned_read(path, digest, limit=p.MAX_JSON)))
+
+
+def verify_checkout(repo: Path, binding: dict) -> dict:
+    m = normalize(binding)
+    actual = identity(repo, clean=True)
+    p.require(actual['repository'].casefold() == m['repository'].casefold()
+              and actual['branch'] == m['branch'] and actual['source_sha'] == m['merge_commit']
+              and actual['source_tree'] == m['merge_tree'], 'reviewed merge worktree identity differs')
+    verify_objects(repo, m)
+    return actual
+
+
+def verify_objects(repo: Path, binding: dict) -> None:
+    m = normalize(binding)
+    for key in ('branch', 'base_branch'):
+        _git(repo, 'check-ref-format', 'refs/heads/' + m[key])
+    p.require(_git(repo, 'rev-parse', '--is-shallow-repository') == 'false', 'shallow merge history refused')
+    # A graft can affect ancestry even when GIT_NO_REPLACE_OBJECTS is set.
+    grafts = Path(_git(repo, 'rev-parse', '--path-format=absolute', '--git-path', 'info/grafts'))
+    p.require(not grafts.exists() and not grafts.is_symlink(), 'grafted merge history refused')
+    p.require(not _git(repo, 'for-each-ref', '--format=%(refname)', 'refs/replace'), 'replacement objects refused')
+    for name in ('base', 'upstream', 'merge'):
+        commit = m[name+'_commit']
+        p.require(_git(repo, 'cat-file', '-t', commit) == 'commit'
+                  and _git(repo, 'rev-parse', commit+'^{tree}') == m[name+'_tree'],
+                  'reviewed '+name+' object/tree differs')
+    p.require(_git(repo, 'rev-list', '--parents', '-n', '1', m['merge_commit']).split()
+              == [m['merge_commit'], m['base_commit'], m['upstream_commit']],
+              'reviewed merge parent order or count differs')
+    # Confirm raw immutable commit parents independently of revision traversal.
+    raw = _git(repo, 'cat-file', '-p', m['merge_commit']).split('\n\n', 1)[0].splitlines()
+    p.require([line[7:] for line in raw if line.startswith('parent ')]
+              == [m['base_commit'], m['upstream_commit']], 'raw merge parent identity differs')
+
+
+def prepare(repo: Path, destination: Path, binding: dict, bundle: Path, digest: str) -> dict:
+    """Import an exact Git object bundle, then use native worktree preparation.
+
+    The import creates no refs; original checkout/index/branch remain untouched.
+    The native repository lock protects object import and native preparation
+    independently reconciles an already-created feature worktree after a crash.
+    """
+    m = normalize(binding)
+    root = _regular_root(repo, 'merge source repository')
+    destination = canonical_host_path(destination)
+    actual = identity(root, clean=False, branch_required=False)
+    p.require(actual['repository'].casefold() == m['repository'].casefold(), 'merge source origin differs')
+    p.require(separate(root, destination) and destination.parent.is_dir() and not any(
+        x.is_symlink() for x in (destination, *destination.parents)), 'unsafe merge worktree destination')
+    raw = p.pinned_read(bundle, digest)
+    pin = {'repository': m['repository'], 'branch': m['branch'],
+           'source_sha': m['merge_commit'], 'source_tree': m['merge_tree']}
+    with tempfile.TemporaryDirectory(prefix='devtool-reviewed-merge-') as directory:
+        snapshot = Path(directory) / 'source.bundle'
+        snapshot.write_bytes(raw)
+        expected = m['merge_commit']+' refs/heads/'+m['branch']
+        p.require(_git(root, 'bundle', 'list-heads', str(snapshot)) == expected,
+                  'bundle must advertise only the reviewed merge branch')
+        _git(root, 'bundle', 'verify', str(snapshot), timeout=90)
+        # Refuse mismatching previously created worktrees before object import.
+        if destination.exists():
+            observed = verify_checkout(destination, m)
+            result = candidate_worktree(root, destination, pin, approved=False)
+            p.require(result['disposition'] == 'MATCHING', 'existing merge worktree is not registered')
+            return {'disposition': 'MATCHING', 'imported': False, 'current': observed,
+                    'bundle_sha256': digest, 'reviewed_merge': m}
+        with SingleRunLock(root, command='native-reviewed-merge-import', run_id=uuid4().hex):
+            p.require(identity(root, clean=False, branch_required=False) == actual, 'merge source changed before import')
+            # Reject unsafe graph features before importing even when a parent
+            # object is absent from this repository. No remote transport occurs.
+            p.require(_git(root, 'rev-parse', '--is-shallow-repository') == 'false', 'shallow merge source refused')
+            grafts = Path(_git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'info/grafts'))
+            p.require(not grafts.exists() and not grafts.is_symlink(), 'grafted merge source refused')
+            p.require(not _git(root, 'for-each-ref', '--format=%(refname)', 'refs/replace'), 'replacement objects refused')
+            _git(root, 'bundle', 'verify', str(snapshot), timeout=90)
+            # unbundle writes objects only, no FETCH_HEAD, branch or tag update.
+            p.require(_git(root, 'bundle', 'unbundle', str(snapshot), timeout=180) == expected,
+                      'imported bundle head differs')
+            verify_objects(root, m)
+    result = candidate_worktree(root, destination, pin, approved=True)
+    p.require(result['disposition'] == 'MATCHING', 'merge candidate preparation did not finish')
+    observed = verify_checkout(destination, m)
+    return {'disposition': 'MATCHING', 'imported': True, 'current': observed,
+            'bundle_sha256': digest, 'reviewed_merge': m}
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('operation', choices=('plan', 'prepare', 'start'))
+    parser.add_argument('--repo', type=Path, required=True)
+    parser.add_argument('--manifest', type=Path, required=True)
+    parser.add_argument('--sha256', required=True)
+    parser.add_argument('--approve-session', action='store_true')
+    parser.add_argument('--approve-prepare', action='store_true')
+    parser.add_argument('--bundle', type=Path)
+    parser.add_argument('--bundle-sha256')
+    parser.add_argument('--worktree', type=Path)
+    args = parser.parse_args(argv)
+    try:
+        p.require(args.approve_session == (args.operation == 'start'), 'session creation requires explicit approval')
+        manifest = load(args.manifest, args.sha256)
+        preparation = args.operation == 'prepare'
+        p.require(args.approve_prepare == preparation and all(bool(x) == preparation for x in
+                  (args.bundle, args.bundle_sha256, args.worktree)), 'preparation requires explicit approval, worktree and bundle pins')
+        if preparation:
+            result = prepare(args.repo, args.worktree, manifest, args.bundle, args.bundle_sha256)
+            print(json.dumps(result, sort_keys=True))
+            return 0
+        from .delivery_session import plan, start
+        options = {'base': manifest['base_branch'], 'head': manifest['branch'],
+                   'base_sha': manifest['base_commit'], 'reviewed_merge': manifest}
+        result = (plan if args.operation == 'plan' else start)(args.repo, **options)
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    except (ValueError, RuntimeError, OSError) as exc:
+        print('REVIEWED_MERGE_REFUSED: '+str(exc), file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

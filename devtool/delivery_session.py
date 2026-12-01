@@ -237,7 +237,8 @@ def _identity(repo: Path, *, head: str | None, base: str,
 
 def plan(repo: Path, *, base: str = "main", head: str | None = None,
          overlay: Path | None = None, base_repository: str | None = None,
-         head_repository: str | None = None, base_sha: str | None = None) -> dict[str, Any]:
+         head_repository: str | None = None, base_sha: str | None = None,
+         reviewed_merge: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Read-only source inspection. Does not create a journal or mutate Git."""
     result = _identity(Path(repo), head=head, base=base,
                        base_repository=base_repository, head_repository=head_repository,
@@ -258,6 +259,17 @@ def plan(repo: Path, *, base: str = "main", head: str | None = None,
     if ga02_guard is not None:
         result["ga02_relationship_guard"] = ga02_guard
 
+    if reviewed_merge is not None:
+        from .native_merge_delivery import normalize, verify_checkout
+        binding = normalize(reviewed_merge)
+        if (overlay is not None or result['base_sha'] != binding['base_commit']
+                or result['base'] != binding['base_branch'] or result['head'] != binding['branch']
+                or result['base_repository'].casefold() != binding['repository'].casefold()
+                or result['head_repository'].casefold() != binding['repository'].casefold()
+                or result['head_sha'] != binding['merge_commit']):
+            raise DeliverySessionError('Reviewed merge session binding differs')
+        verify_checkout(Path(result['repo_root']), binding)
+        result['reviewed_merge'] = binding
     if overlay is not None:
         supplied = Path(overlay).expanduser()
         if supplied.is_symlink():
@@ -279,13 +291,21 @@ def plan(repo: Path, *, base: str = "main", head: str | None = None,
 def start(repo: Path, *, base: str = "main", head: str | None = None,
           overlay: Path | None = None, state_root: Path | None = None,
           base_repository: str | None = None, head_repository: str | None = None,
-          base_sha: str | None = None) -> dict[str, Any]:
+          base_sha: str | None = None,
+          reviewed_merge: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Create a PLANNED session only. No overlay or remote operation executes."""
     inspected = plan(repo, base=base, head=head, overlay=overlay,
                      base_repository=base_repository, head_repository=head_repository,
-                     base_sha=base_sha)
+                     base_sha=base_sha, reviewed_merge=reviewed_merge)
     folder = _state_root(state_root)
     with _locked(folder):
+        if reviewed_merge is not None:
+            from .native_merge_delivery import verify_checkout
+            verify_checkout(Path(inspected['repo_root']), inspected['reviewed_merge'])
+        if reviewed_merge is not None or len(_git(Path(inspected['repo_root']), 'rev-list', '--parents', '-n', '1', inspected['head_sha']).split()) > 2:
+            existing = _reviewed_merge_session(folder, inspected, state_root=state_root)
+            if existing is not None:
+                return _public(existing)
         identity = uuid.uuid4().hex
         path = _path(folder, identity)
         if path.exists() or path.is_symlink():
@@ -301,8 +321,47 @@ def start(repo: Path, *, base: str = "main", head: str | None = None,
                   "head_sha": inspected["head_sha"], "overlay": inspected["overlay"],
                   "intents": [], "events": [{"kind": "session_started", "at": now, "stage": "PLANNED"}],
                   "remote_verified": False, "release_qualified": False}
+        if reviewed_merge is not None:
+            record['reviewed_merge'] = inspected['reviewed_merge']
         _write(path, record)
     return _public(record)
+
+
+def _reviewed_merge_session(folder: Path, inspected: Mapping[str, Any], *, state_root: Path | None):
+    """Under the canonical session lock, reuse exact merge identity or refuse.
+
+    Ordinary historical sessions retain their behavior unless they collide with
+    an explicitly reviewed merge. Never create a second mutation journal for it.
+    """
+    from .xdg import state_roots
+    roots = (folder,) if state_root is not None else tuple(dict.fromkeys(
+        root / 'delivery' / 'sessions' for root in state_roots()))
+    matches = []
+    scanned = 0
+    for root in roots:
+        if not root.exists() and not root.is_symlink():
+            continue
+        _directory(root, create=False)
+        for path in sorted(root.glob('*.json')):
+            scanned += 1
+            if scanned > 1024:
+                raise DeliverySessionError('Reviewed merge session inventory exceeds bound')
+            # Preserve existing ordinary session behavior; only examine all
+            # journal identities when merge admission is requested or present.
+            record = _read(path)
+            if (record['repository'].casefold() != inspected['repository'].casefold()
+                    or record['head'] != inspected['head']):
+                continue
+            if 'reviewed_merge' in record or 'reviewed_merge' in inspected:
+                matches.append(record)
+    if not matches:
+        return None
+    if (len(matches) != 1 or 'reviewed_merge' not in inspected
+            or matches[0].get('reviewed_merge') != inspected['reviewed_merge']
+            or any(matches[0].get(k) != inspected.get(k) for k in
+                   ('repo_root', 'git_dir', 'head_sha', 'base', 'base_sha', 'head_repository', 'base_repository'))):
+        raise DeliverySessionError('Existing merge delivery session requires reconciliation; no new journal')
+    return matches[0]
 
 
 def _public(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -314,7 +373,7 @@ def _public(record: Mapping[str, Any]) -> dict[str, Any]:
         "base_repository": record.get("base_repository", record["repository"]),
         "base_sha": record.get("base_sha"),
     } | {
-        key: record[key] for key in ("pr", "ci", "native_apply", "check_publications") if key in record
+        key: record[key] for key in ("pr", "ci", "native_apply", "check_publications", "reviewed_merge") if key in record
     }
 
 
@@ -455,7 +514,13 @@ def _status_record(record: dict[str, Any], *, inspect_git: bool = True) -> dict[
             result["source_binding"] = "matching" if (latest["head_sha"] == record["head_sha"]
                 and latest["git_dir"] == record["git_dir"]
                 and latest["repository"] == record["repository"]) else "drifted"
-        except (DeliverySessionError, OSError):
+            if 'reviewed_merge' in record:
+                from .native_merge_delivery import verify_checkout
+                verify_checkout(Path(record['repo_root']), record['reviewed_merge'])
+                if (record['base_sha'] != record['reviewed_merge']['base_commit']
+                        or record['base'] != record['reviewed_merge']['base_branch']):
+                    raise DeliverySessionError('Reviewed merge base binding drifted')
+        except (RuntimeError, ValueError, OSError):
             result["source_binding"] = "unavailable"
         result["resumable"] = bool(result["resumable"] and result["source_binding"] == "matching")
     from .delivery_receipt import build_stream
@@ -593,6 +658,11 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
             current["git_dir"] != record["git_dir"] or
             current["repository"] != record["repository"]):
             raise DeliverySessionError("Source drift: refusing to create a mutation intent")
+        if 'reviewed_merge' in record:
+            from .native_merge_delivery import verify_checkout
+            verify_checkout(Path(record['repo_root']), record['reviewed_merge'])
+            if record['base_sha'] != record['reviewed_merge']['base_commit']:
+                raise DeliverySessionError('Reviewed merge base binding drifted')
         if any(c.get("phase") != "confirmed" for c in record.get("check_publications", [])):
             raise DeliverySessionError("Unresolved GA03 check publication requires reconciliation")
         for item in record["intents"]:

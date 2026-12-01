@@ -146,12 +146,14 @@ def _git_error_code(stderr: str, stdout: str, rc: int) -> str:
     return 'GIT_EXIT_NONZERO'
 
 
-def _push_argv(branch: str, *, create_only: bool = False) -> list[str]:
+def _push_argv(branch: str, *, create_only: bool = False, reviewed_source: str | None = None) -> list[str]:
     ref = f'refs/heads/{branch}'
+    if reviewed_source is not None and (not create_only or not _SHA.fullmatch(reviewed_source)):
+        raise DeliverySessionError('Reviewed merge requires exact create-only source')
     # Empty expected value means atomic create-only. It cannot update an
     # existing ref, even an ancestor. No general force/lease override.
     return ['push', '--porcelain', *([f'--force-with-lease={ref}:'] if create_only else []),
-            'origin', f'{ref}:{ref}']
+            'origin', f'{reviewed_source or ref}:{ref}']
 
 
 def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
@@ -172,6 +174,11 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
             return _ls_remote(root,branch,runner=lambda r,argv,timeout:
                 run_git_authenticated(r,argv,read_credential,timeout=timeout))
         old = read_probe(bound['repo_root'],bound['head'])
+        if bound.get('reviewed_merge') is not None and old != bound['head_sha']:
+            if read_probe(bound['repo_root'],bound['base']) != bound['base_sha']:
+                raise DeliverySessionError('Reviewed merge base moved; re-review required')
+            if old not in (None, bound['head_sha']):
+                raise DeliverySessionError('Reviewed merge branch already exists at a different commit')
         if old == bound['head_sha']:
             key=f"{bound['repository']}:refs/heads/{bound['head']}:{bound['head_sha']}"
             confirm_intent(session_id,'push',key,{'head_sha':old},state_root=state_root,optional=True)
@@ -192,7 +199,8 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
         # No new journal intent is recorded if the credential cannot be used
         # by the real native Git transport. Historic DT19 failed this ordering.
         from .github_app import _check_git_argv
-        push_args = _push_argv(bound['head'], create_only=old is None and recovery_intent_id is not None)
+        push_args = _push_argv(bound['head'], create_only=old is None and (recovery_intent_id is not None or bound.get("reviewed_merge") is not None),
+                               reviewed_source=bound["head_sha"] if bound.get("reviewed_merge") is not None else None)
         _check_git_argv(push_args, credential.capability)
         if old is None and recovery_intent_id is not None and prior_branch_absent:
             # Probe actual receive-pack/auth with a nonmutating Git dry run
@@ -228,6 +236,11 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
     item=_checked(session_id,state_root=state_root)
     key=f"{item['repository']}:refs/heads/{item['head']}:{item['head_sha']}"
     current=remote_probe(item['repo_root'],item['head'])
+    if item.get('reviewed_merge') is not None and current != item['head_sha']:
+        if remote_probe(item['repo_root'],item['base']) != item['base_sha']:
+            raise DeliverySessionError('Reviewed merge base moved; re-review required')
+        if current not in (None, item['head_sha']):
+            raise DeliverySessionError('Reviewed merge branch already exists at a different commit')
     if current == item['head_sha']:
         confirm_intent(session_id,'push',key,{'head_sha':current},state_root=state_root,optional=True)
         return {'state':'PUSH_VERIFIED','pushed_now':False,'head_sha':current,
@@ -268,8 +281,18 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
             raise DeliverySessionError('Previous push intent cannot be replayed; reconcile remote branch')
     if git_push is None:
         def git_push(root: str, branch: str):
-            return subprocess.run(['git','-C',root,*_push_argv(branch,create_only=current is None and recovery_intent_id is not None)],capture_output=True,
-                text=True,timeout=150,env={**os.environ,'GIT_TERMINAL_PROMPT':'0'})
+            reviewed = item.get('reviewed_merge') is not None
+            args = _push_argv(branch, create_only=current is None and (recovery_intent_id is not None or reviewed),
+                              reviewed_source=item['head_sha'] if reviewed else None)
+            if reviewed:
+                from .native_runtime_preflight import _git_env, _trusted_git_binary
+                command = [_trusted_git_binary(), '-c', 'core.hooksPath=/dev/null',
+                           '-c', 'push.followTags=false', '-c', 'push.recurseSubmodules=no', '-C', root, *args]
+                env = _git_env()
+            else:
+                command = ['git', '-C', root, *args]
+                env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0'}
+            return subprocess.run(command,capture_output=True,text=True,timeout=150,env=env)
     try:
         result=git_push(item['repo_root'],item['head'])
         if isinstance(result,int):
@@ -433,6 +456,11 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
     if pinned_base is not None and base_tip != pinned_base:
         raise DeliverySessionError('Base branch drift: pinned upstream commit differs')
     def inventory_read() -> list[dict[str, Any]]:
+        if item.get('reviewed_merge') is not None:
+            rows = pull_requests(client, base_repo, head, base, head_repository=head_repo, inventory_state='all')
+            if any(row.get('state') != 'open' for row in rows):
+                raise DeliverySessionError('Reviewed merge branch has historical PR disposition; no new PR')
+            return rows
         if base_repo.casefold() == head_repo.casefold():
             return pull_requests(client, base_repo, head, base)
         return pull_requests(client, base_repo, head, base, head_repository=head_repo)
