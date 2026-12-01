@@ -1,0 +1,141 @@
+"""Trusted, deterministic authoring of data-only Launcher project packages.
+
+The input describes an exact committed delta. No package-supplied code is run,
+no target worktree is edited, and no delivery or installation is authorized.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+from . import launcher_v4_package as p
+from . import launcher_contract_v3 as v3
+from .launcher_v4_native import prove_post_tree, verify_profile_source
+from .native_repository import identity
+from .native_runtime_preflight import attest_runtime, _git, _git_env, _trusted_git_binary
+from .native_source_identity import separate
+
+AUTHOR_SCHEMA = 'devtool.launcher-author.v1'
+
+
+def _git_bytes(repo: Path, *args: str, limit: int) -> bytes:
+    """Read a bounded Git object/list using the native trusted Git identity."""
+    proc = subprocess.run([_trusted_git_binary(), '-C', str(repo), '--literal-pathspecs', *args],
+                          env=_git_env(), capture_output=True, timeout=40, check=True)
+    p.require(len(proc.stdout) <= limit, 'authoring Git output exceeds bound')
+    return proc.stdout
+
+
+def _tree_entry(repo: Path, commit: str, path: str) -> tuple[str, str] | None:
+    raw = _git_bytes(repo, 'ls-tree', '-z', commit, '--', path, limit=2048)
+    if not raw:
+        return None
+    p.require(raw.count(b'\0') == 1, 'ambiguous authoring tree entry')
+    metadata, name = raw.rstrip(b'\0').split(b'\t', 1)
+    mode, kind, blob = metadata.decode('ascii').split()
+    p.require(name.decode('ascii') == path and kind == 'blob' and mode in ('100644','100755'),
+              'unsupported authoring path or object mode')
+    return mode, p.token(blob,p.GIT,'Git blob')
+
+
+def committed_delta(repo: Path, base: str, post: str) -> tuple[list[dict], dict[str,bytes]]:
+    p.token(base,p.GIT,'base commit'); p.token(post,p.GIT,'post commit')
+    p.require(_git(repo,'rev-list','--parents','-n','1',post)==post+' '+base,
+              'authoring requires one exact direct-child source commit')
+    names = _git_bytes(repo,'diff-tree','--no-commit-id','--no-renames','--name-only','-r','-z',base,post,limit=32*1024)
+    paths = sorted(p.safe_name(x.decode('ascii')) for x in names.split(b'\0') if x)
+    p.require(0<len(paths)<=p.MAX_NATIVE_FILES and len(set(paths))==len(paths),'invalid native change count')
+    inventory=[]; payload={}; total=0
+    for path in paths:
+        before=_tree_entry(repo,base,path); after=_tree_entry(repo,post,path)
+        p.require(after is not None and (after[0]=='100644' if before is None else before[0]==after[0]),
+                  'native authoring cannot represent deletion or mode transition')
+        size=_git(repo,'cat-file','-s',after[1]); p.require(size.isdigit() and int(size)<=5*1024*1024,'payload size limit')
+        raw=_git_bytes(repo,'cat-file','blob',after[1],limit=5*1024*1024)
+        p.require(len(raw)==int(size),'Git object size mismatch');total+=len(raw)
+        p.require(total<=6*1024*1024,'native payload limit')
+        inventory.append({'path':path,'action':'modify' if before else 'add',
+                          'source_blob_sha':before[1] if before else '', 'payload_sha256':p.sha(raw)})
+        payload[path]=raw
+    return inventory,payload
+
+
+def author(repo: Path, runtime: Path, config: dict, *, predecessor: p.Package | None = None) -> bytes:
+    p.obj(config, {'schema','project','repository','branch','base_branch','base_commit','base_tree',
+                   'post_commit','post_tree','runtime_commit','runtime_tree','entry','milestone','roadmap',
+                   'name','commit_message','pr_title','pr_body','validation'},'authoring config')
+    p.require(config['schema']==AUTHOR_SCHEMA,'unsupported authoring schema')
+    p.require(separate(repo,runtime),'authoring runtime overlaps project')
+    target=identity(repo,clean=True); repository=p.token(config['repository'],p.REPO,'repository')
+    p.require(target['repository'].casefold()==repository.casefold() and target['branch']==config['branch']
+              and target['source_sha']==p.token(config['post_commit'],p.GIT,'post commit')
+              and target['source_tree']==p.token(config['post_tree'],p.GIT,'post tree'), 'reviewed authoring checkout differs')
+    base=p.token(config['base_commit'],p.GIT,'base commit')
+    p.require(_git(repo,'rev-parse',base+'^{tree}')==config['base_tree'],'reviewed base tree differs')
+    rt=attest_runtime(runtime,{'major':3,'minimum':'3.2.1'})
+    p.require(rt.commit==config['runtime_commit'] and rt.tree==config['runtime_tree'],'reviewed runtime differs')
+    inventory,payload=committed_delta(repo,base,target['source_sha'])
+    source={'repository':repository,'branch':target['branch'],'source_sha':base,'source_tree':config['base_tree']}
+    runtime_pin={'repository':'Mikeyphw/devtool','source_sha':rt.commit,'source_tree':rt.tree,
+                 'module_blob':_git(runtime,'rev-parse',rt.commit+':devtool/launcher_contract_v3.py'),
+                 'launcher_version':rt.version}
+    manifest=v3.make_manifest(config['name'],source,runtime_pin,inventory,config['commit_message'],
+                              config['pr_title'],config['pr_body'],config['base_branch'],
+                              _git(runtime,'rev-parse',rt.commit+':devtool/core_cli_schema.json'))
+    manifest['plan']=p.validation_profile(config['validation'],repository,manifest['plan']['changes'])
+    manifest['artifact_metadata']=[]
+    p.native_manifest(manifest,payload,repository);v3.verify_manifest(manifest)
+    verify_profile_source(repo,manifest,payload,config['validation'],dependencies=False)
+    prove_post_tree(repo,manifest,payload,config['post_tree'])
+    entry=p.token(config['entry'],p.ID,'entry'); project=p.label(config['project'],80)
+    previous=None; entries=[]; members={}
+    if predecessor is not None:
+        p.require(predecessor.protocol==p.PROJECT_SCHEMA and predecessor.repository==repository and predecessor.project==project,
+                  'predecessor incompatible; legacy migration is a separate operation')
+        entries=list(predecessor.entries); previous=predecessor.digest
+        members={k:v for k,v in predecessor.members.items() if k.startswith('payloads/')}
+    entries.append({'id':entry,'predecessor':entries[-1]['id'] if entries else None,
+                    'milestone':config['milestone'],'post_tree':config['post_tree']})
+    prefix='payloads/'+entry+'/'
+    p.require(prefix+'manifest.json' not in members,'historical entry cannot be overwritten')
+    members.update({'launcher.json':p.canonical({'project':project,'repository':repository}),
+                    'roadmap.json':p.canonical(config['roadmap']),
+                    'registry.json':p.canonical({'current':entry,'entries':entries}),
+                    prefix+'manifest.json':p.canonical(manifest),prefix+'profile.json':p.canonical(config['validation'])})
+    members.update({prefix+'files/'+k:v for k,v in payload.items()})
+    raw=p.build_data(members,predecessor=previous,protocol=p.PROJECT_SCHEMA)
+    built=p.load_bytes(raw,p.sha(raw))
+    if predecessor is not None:
+        p.verify_transition(predecessor,built)
+        from .launcher_v4_native import prove_history
+        prove_history(repo,built)
+    return raw
+
+
+def main(argv=None) -> int:
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--repo',type=Path,required=True);parser.add_argument('--runtime',type=Path,required=True)
+    parser.add_argument('--config',type=Path,required=True);parser.add_argument('--config-sha256',required=True)
+    parser.add_argument('--predecessor',type=Path);parser.add_argument('--predecessor-sha256')
+    parser.add_argument('--output',type=Path,required=True)
+    a=parser.parse_args(argv)
+    try:
+        p.require(bool(a.predecessor)==bool(a.predecessor_sha256),'independent predecessor digest required')
+        config=p.strict_json(p.pinned_read(a.config,a.config_sha256,limit=p.MAX_JSON))
+        old=p.load(a.predecessor,a.predecessor_sha256) if a.predecessor else None
+        raw=author(a.repo,a.runtime,config,predecessor=old)
+        p.require(separate(a.output.resolve(),a.repo.resolve()) and separate(a.output.resolve(),a.runtime.resolve()),'output overlaps source')
+        v3.exclusive_write(a.output,raw)
+        p.load(a.output,p.sha(raw))
+        print(json.dumps({'schema':'devtool.launcher-author-result.v1','sha256':p.sha(raw),'bytes':len(raw),
+                          'qualified':False,'published':False},sort_keys=True))
+        return 0
+    except (ValueError,RuntimeError,OSError,KeyError,TypeError,subprocess.SubprocessError) as exc:
+        print('Authoring refused: '+type(exc).__name__,file=sys.stderr);return 2
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

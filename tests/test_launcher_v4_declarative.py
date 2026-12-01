@@ -1,0 +1,273 @@
+"""Batch E data-only authoring, test placement and scoped native recovery."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import select
+import shutil
+import subprocess
+import sys
+import zipfile
+
+import pytest
+
+from devtool import launcher_v4_package as p, launcher_v4 as ui, launcher_v4_native as native
+from devtool import launcher_v4_author as author, launcher_v4_recovery as recovery
+from devtool.launcher_v4_install import build
+from devtool.native_interruption import recover
+from devtool.run_recovery import plan
+from devtool.run_store import RunCatalog
+from devtool.core_runtime import private_run_root
+from devtool.delivery_adoption import scaffold_overlay
+
+ROOT=Path(__file__).resolve().parents[1]
+RID='9'*32
+
+
+def git(repo,*args):
+    return subprocess.check_output(['git','-C',str(repo),*args],text=True).strip()
+
+
+def init(repo,remote='https://github.com/example/showcase-private.git'):
+    repo.mkdir();git(repo,'init','-b','main');git(repo,'config','user.name','Disposable fixture')
+    git(repo,'config','user.email','fixture@example.invalid');git(repo,'remote','add','origin',remote)
+
+
+def profile(local=None,hosted=None,provider='none'):
+    return {'schema':p.PROFILE_SCHEMA,'dependencies':['pytest'],
+            'local_pytest':local or ['tests/test_value.py'],
+            'hosted_pytest':hosted or [],'hosted_provider':provider}
+
+
+def manifest(source='a'*40,tree='b'*40,repository='example/showcase-private',config=None):
+    conf=config or profile();changes=[{'path':'value.txt','action':'modify'}]
+    return {'schema':'devtool.launcher-contract.v3','name':'showcase-v3-private',
+            'source':{'repository':repository,'branch':'feature/reference','source_sha':source,'source_tree':tree},
+            'devtool':{'repository':'Mikeyphw/devtool','source_sha':'d'*40,'source_tree':'e'*40,
+                       'schema_blob':'f'*40,'module_blob':'1'*40,'runtime_compatibility':{'major':3,'minimum':'3.2.1'},
+                       'bootstrap_profile':'native-terminal-v1'},'plan':p.validation_profile(conf,repository,changes),
+            'inventory':[{'path':'value.txt','action':'modify','source_blob_sha':'c'*40,'payload_sha256':p.sha(b'new\n')}],
+            'delivery':{'base':'main','commit_message':'feat: private reference','pr_title':'Private reference','pr_body':''},
+            'limitations':dict.fromkeys(('release_qualified','device_qualified','auto_merge_permitted','local_gradle_permitted'),False),
+            'artifact_metadata':[]}
+
+
+def members(m=None,config=None,post='2'*40):
+    m=m or manifest(config=config);conf=config or profile()
+    return {'launcher.json':p.canonical({'project':'Private Showcase reference','repository':m['source']['repository']}),
+            'roadmap.json':p.canonical({'id':'showcase-private','revision':'1','milestones':[{'id':'M1','title':'Reference'}]}),
+            'registry.json':p.canonical({'current':'one','entries':[{'id':'one','predecessor':None,'milestone':'M1','post_tree':post}]}),
+            'payloads/one/manifest.json':p.canonical(m),'payloads/one/profile.json':p.canonical(conf),
+            'payloads/one/files/value.txt':b'new\n'}
+
+
+def test_typed_plan_and_deterministic_package():
+    data=members();raw=p.build_data(data,protocol=p.PROJECT_SCHEMA)
+    assert p.build_data(data,protocol=p.PROJECT_SCHEMA)==raw
+    package=p.load_bytes(raw,p.sha(raw));assert package.protocol==p.PROJECT_SCHEMA
+    assert package.profile()==profile() and package.summary()['hosted_acceptance']=='NOT_APPLICABLE'
+    assert package.native()[0]['plan']['validation']['tests'][0]['command']==['python3','-B','-m','pytest','-x','-q','tests/test_value.py']
+    assert '__main__.py' not in package.members and not any(x.startswith('devtool/') for x in package.members)
+    old=members();old.pop('payloads/one/profile.json');legacy=p.build_data(old)
+    assert p.load_bytes(legacy,p.sha(legacy)).protocol==p.SCHEMA
+    with pytest.raises(ValueError):p.build_data(data)  # v1 cannot silently accept v2 profile data
+
+
+@pytest.mark.parametrize('change',[
+    {'command':['sh','-c','true']},{'env':{'PYTHONPATH':'evil'}},{'approve_remote':True},
+    {'dependencies':['pytest','http://evil.invalid']},{'dependencies':[]},{'local_pytest':[]},
+    {'local_pytest':['-k','anything']},{'local_pytest':['tests/test_value.py::test_ok[--skip]']},
+    {'local_pytest':['../tests/test_value.py']},{'local_pytest':['tests/test_value.py','tests/test_value.py::test_x']},
+    {'hosted_provider':'unknown'},{'hosted_provider':p.CI24_PROVIDER,'hosted_pytest':['tests/test_value.py']},
+    {'hosted_pytest':['tests/test_value.py']},
+])
+def test_profile_refuses_orchestration_or_downgrade(change):
+    conf=profile();conf.update(change)
+    with pytest.raises(ValueError):p.validation_profile(conf,'example/showcase-private',[])
+
+
+def test_profile_refuses_native_plan_tampering():
+    m=manifest();m['plan']['validation']['tests'][0]['command']=['python3','-c','pass']
+    with pytest.raises(ValueError):p.build_data(members(m),protocol=p.PROJECT_SCHEMA)
+    m=manifest();m['plan']['validation']['rollback_on_failure']=False
+    with pytest.raises(ValueError):p.build_data(members(m),protocol=p.PROJECT_SCHEMA)
+    with pytest.raises(ValueError):p.validation_profile(profile(['tests/test_value.py::test_ok']),
+               'example/showcase-private',[{'path':'tests/test_value.py','action':'modify'}])
+
+
+def test_hosted_placement_exact_provider(monkeypatch,tmp_path):
+    conf=profile(['tests/test_value.py::test_ok'],['tests/test_value.py','tests/test_heavy.py'],p.CI24_PROVIDER)
+    m=manifest(repository='Mikeyphw/devtool',config=conf)
+    payload={'value.txt':b'new\n','tests/test_value.py':b'def test_ok(): pass\n','tests/test_heavy.py':b'def test_heavy(): pass\n'}
+    def exact(repo,*args):return p.CI24_BLOBS[args[-1].split(':',1)[1]]
+    monkeypatch.setattr(native,'_git',exact)
+    assert native.verify_profile_source(tmp_path,m,payload,conf,dependencies=False)['hosted_modules']==2
+    monkeypatch.setattr(native,'_git',lambda *a:'0'*40)
+    with pytest.raises(ValueError,match='provider'):native.verify_profile_source(tmp_path,m,payload,conf,dependencies=False)
+    with pytest.raises(ValueError,match='provider changes'):p.validation_profile(conf,'Mikeyphw/devtool',[{'path':next(iter(p.CI24_BLOBS)),'action':'modify'}])
+
+
+@pytest.fixture(scope='module')
+def runtime(tmp_path_factory):
+    rt=tmp_path_factory.mktemp('runtime-parent')/'runtime';init(rt,'https://github.com/Mikeyphw/devtool.git')
+    names=set(git(ROOT,'ls-files','devtool').splitlines())|{'devtool/'+name+'.py' for name in ('launcher_v4_author','launcher_v4_recovery')}
+    for name in sorted(names):
+        path=rt/name;path.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,path)
+    git(rt,'add','.');git(rt,'commit','-m','Reviewed disposable runtime fixture');return rt
+
+
+@pytest.fixture
+def reference(tmp_path,runtime):
+    repo=tmp_path/'author';init(repo)
+    (repo/'tests').mkdir();(repo/'tests/test_value.py').write_text("from pathlib import Path\ndef test_value():\n    assert Path('value.txt').read_text() == 'new\\n'\n")
+    (repo/'value.txt').write_text('old\n');git(repo,'add','.');git(repo,'commit','-m','base');git(repo,'switch','-c','feature/reference')
+    base=git(repo,'rev-parse','HEAD');tree=git(repo,'rev-parse','HEAD^{tree}')
+    (repo/'value.txt').write_text('new\n');git(repo,'add','.');git(repo,'commit','-m','reference')
+    config={'schema':author.AUTHOR_SCHEMA,'project':'Private Showcase reference','repository':'example/showcase-private',
+            'branch':'feature/reference','base_branch':'main','base_commit':base,'base_tree':tree,
+            'post_commit':git(repo,'rev-parse','HEAD'),'post_tree':git(repo,'rev-parse','HEAD^{tree}'),
+            'runtime_commit':git(runtime,'rev-parse','HEAD'),'runtime_tree':git(runtime,'rev-parse','HEAD^{tree}'),
+            'entry':'one','milestone':'M1','roadmap':{'id':'showcase-private','revision':'1','milestones':[{'id':'M1','title':'Reference'}]},
+            'name':'showcase-v3-private','commit_message':'feat: private reference','pr_title':'Private reference','pr_body':'',
+            'validation':profile()}
+    return repo,config
+
+
+def test_author_exact_copy_and_cumulative(reference,runtime,tmp_path):
+    repo,config=reference;raw=author.author(repo,runtime,config)
+    assert raw==author.author(repo,runtime,config)
+    old=p.load_bytes(raw,p.sha(raw));assert not git(repo,'status','--porcelain')
+    before=copy.deepcopy(config);before['post_tree']='0'*40
+    with pytest.raises(ValueError):author.author(repo,runtime,before)
+    config['base_commit']=config['post_commit'];config['base_tree']=config['post_tree']
+    (repo/'value.txt').write_text('newer\n');git(repo,'add','.');git(repo,'commit','-m','next')
+    config.update(post_commit=git(repo,'rev-parse','HEAD'),post_tree=git(repo,'rev-parse','HEAD^{tree}'),entry='two')
+    config['roadmap']['milestones'].append({'id':'M2','title':'Successor'});config['milestone']='M2'
+    next_raw=author.author(repo,runtime,config,predecessor=old);new=p.load_bytes(next_raw,p.sha(next_raw));p.verify_transition(old,new)
+    assert new.members['payloads/one/profile.json']==old.members['payloads/one/profile.json']
+    bad=copy.deepcopy(config);bad['roadmap']['milestones'][0]['title']='Changed history'
+    with pytest.raises(ValueError):author.author(repo,runtime,bad,predecessor=old)
+    assert not git(repo,'status','--porcelain')
+
+
+def test_author_refuses_unsupported_delta(reference,runtime):
+    repo,config=reference;git(repo,'rm','value.txt');git(repo,'commit','-m','deletion')
+    config.update(base_commit=config['post_commit'],base_tree=config['post_tree'],post_commit=git(repo,'rev-parse','HEAD'),post_tree=git(repo,'rev-parse','HEAD^{tree}'))
+    with pytest.raises(ValueError,match='deletion'):author.author(repo,runtime,config)
+
+
+def test_author_cli_requires_exact_config(reference,runtime,tmp_path):
+    repo,config=reference;source=tmp_path/'author.json';source.write_bytes(p.canonical(config));out=tmp_path/'reference.zip'
+    args=['--repo',str(repo),'--runtime',str(runtime),'--config',str(source),'--output',str(out),'--config-sha256']
+    assert author.main([*args,'0'*64])==2 and not out.exists()
+    assert author.main([*args,p.sha(source.read_bytes())])==0
+    assert out.read_bytes()==author.author(repo,runtime,config)
+    assert author.main([*args,p.sha(source.read_bytes())])==2
+
+
+def target_for(tmp_path,repo,config):
+    target=tmp_path/'target';subprocess.run(['git','clone','--no-checkout',str(repo),str(target)],check=True,capture_output=True)
+    git(target,'remote','set-url','origin','https://github.com/example/showcase-private.git')
+    git(target,'config','user.name','Fixture');git(target,'config','user.email','fixture@example.invalid')
+    git(target,'switch','-C',config['branch'],config['base_commit']);return target
+
+
+@pytest.fixture
+def interrupted(tmp_path,reference,runtime,monkeypatch):
+    repo,config=reference;raw=author.author(repo,runtime,config);package=p.load_bytes(raw,p.sha(raw));m,payload=package.native()
+    target=target_for(tmp_path,repo,config)
+    monkeypatch.setenv('DEVTOOL_XDG_DIR',str(tmp_path/'native-state'));monkeypatch.setenv('XDG_STATE_HOME',str(tmp_path/'state'));monkeypatch.setenv('XDG_DATA_HOME',str(tmp_path/'data'))
+    store=tmp_path/'state/devtool/launchers';store.mkdir(parents=True,mode=0o700)
+    archive=store/(m['name']+'-'+config['base_commit'][:12]+'-12345678.zip');folder=tmp_path/'payload';folder.mkdir()
+    for name,value in payload.items(): (folder/name).write_bytes(value)
+    spec=tmp_path/'plan.json';spec.write_bytes(p.canonical(m['plan']));scaffold_overlay(target,folder,spec,archive,expected_head=config['base_commit'])
+    code='''import argparse,os,sys,time
+from pathlib import Path
+from devtool.cli import _register_cli_run_instance,_mark_cli_run_dispatched
+from devtool.cleanup_lifecycle import GeneratedOutputDescriptor,CleanupScope,build_cleanup_ownership_view,compile_cleanup_plan,apply_cleanup_plan,persist_cleanup_receipt
+repo,archive,root=map(Path,sys.argv[1:4]);rid=sys.argv[4];a=argparse.Namespace(repo=str(repo),command='apply')
+argv=['--host','--repo',str(repo),'--no-clipboard','apply','overlay',str(archive),'--yes','--commit','feat: private reference','--commit-mode','new','--keep-artifact']
+_register_cli_run_instance(a,argv,rid);_mark_cli_run_dispatched(a,rid);os.environ['DEVTOOL_RUN_ID']=rid
+path=root/'disposable-cache';path.mkdir();(path/'data').write_text('cache')
+d=GeneratedOutputDescriptor.create(path,owner='fixture',provider='python',category='cache',producer_id='fixture',lifecycle='disposable',rebuild_cost='low',scope=CleanupScope.USER_GLOBAL)
+v=build_cleanup_ownership_view(repo,[d],policy_generation='fixture');q=compile_cleanup_plan(v,scope=CleanupScope.USER_GLOBAL,include_user_global=True);r=apply_cleanup_plan(q,ownership=v,confirm=True);assert r.status=='applied';persist_cleanup_receipt(repo,r,run_id=rid)
+print('ready',flush=True);time.sleep(120)
+'''
+    child=subprocess.Popen([sys.executable,'-B','-u','-c',code,str(target),str(archive),str(tmp_path),RID],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    try:
+        assert select.select([child.stdout],[],[],45)[0], 'RUN fixture readiness timeout'
+        assert child.stdout.readline().strip()=='ready'
+        yield target,package,m,payload,archive,child
+    finally:
+        if child.poll() is None:child.kill()
+        child.communicate(timeout=10)
+
+
+def test_native_discovered_preallocation_recovery(interrupted):
+    target,package,m,payload,archive,child=interrupted;post=package.entry()['post_tree']
+    with pytest.raises(RuntimeError,match='owner'):recovery.recover_package(target,m,payload,post,approved=True)
+    child.kill();child.wait(timeout=10)
+    catalog=RunCatalog.open(private_run_root(target),create=False);original=copy.deepcopy(catalog.runs[RID])
+    attachments={a.attachment_id:Path(a.path).read_bytes() for a in catalog.attachments.values() if a.run_id==RID}
+    assert attachments
+    preview=recovery.recover_package(target,m,payload,post);assert not preview['mutation_performed'] and preview['run_id']==RID
+    assert RunCatalog.open(private_run_root(target),create=False).runs[RID]==original
+    result=recovery.recover_package(target,m,payload,post,approved=True);assert result['ready'] and result['next_action']=='apply' and not result['replay_authorized']
+    row=RunCatalog.open(private_run_root(target),create=False).runs[RID];assert row['native_recovery']['original_run']==original and 'exit_code' not in row
+    assert recovery.recover_package(target,m,payload,post,approved=True)['mutation_performed'] is False
+    assert {a.attachment_id:Path(a.path).read_bytes() for a in RunCatalog.open(private_run_root(target),create=False).attachments.values() if a.run_id==RID}==attachments
+    assert git(target,'rev-parse','HEAD')==m['source']['source_sha'] and not git(target,'status','--porcelain')
+
+
+@pytest.mark.parametrize('fault',['receipt','scaffold','foreign-package','dirty'])
+def test_native_discovery_refuses_inconsistent_evidence(interrupted,fault):
+    target,package,m,payload,archive,child=interrupted;child.kill();child.wait(timeout=10)
+    catalog=RunCatalog.open(private_run_root(target),create=False);original=copy.deepcopy(catalog.runs[RID])
+    if fault=='receipt':Path(next(a.path for a in catalog.attachments.values() if a.run_id==RID)).write_text('{}')
+    elif fault=='scaffold':archive.rename(archive.with_suffix('.moved'))
+    elif fault=='foreign-package':m['name']='foreign-package'
+    elif fault=='dirty':(target/'value.txt').write_text('unrelated edit')
+    with pytest.raises((ValueError,RuntimeError)):recovery.recover_package(target,m,payload,package.entry()['post_tree'],approved=True)
+    assert RunCatalog.open(private_run_root(target),create=False).runs[RID]==original
+
+
+def test_scoped_recovery_rejects_different_plan(interrupted):
+    target,_,_,_,_,child=interrupted;child.kill();child.wait(timeout=10)
+    with pytest.raises(RuntimeError,match='plan changed'):recover(target,approved=True,expected_run_id=RID,expected_plan_sha256='0'*64)
+    assert plan(target,RID)['classification']=='review_required'
+
+
+def test_real_private_showcase_native_lifecycle(reference,runtime,tmp_path):
+    """Hosted/agent integration only: actual exact data package and shared executable."""
+    repo,config=reference;raw=author.author(repo,runtime,config);archive=tmp_path/'private-showcase-v3.zip';archive.write_bytes(raw)
+    executable=tmp_path/'launcher.pyz';executable.write_bytes(build(ROOT));target=target_for(tmp_path,repo,config)
+    env=dict(os.environ,DEVTOOL_XDG_DIR=str(tmp_path/'native-state'),XDG_STATE_HOME=str(tmp_path/'state'),XDG_DATA_HOME=str(tmp_path/'data'),PATH=str(Path(sys.executable).parent)+os.pathsep+os.environ['PATH'])
+    common=['--package',str(archive),'--sha256',p.sha(raw),'--repo',str(target),'--runtime',str(runtime),'--runtime-commit',config['runtime_commit'],'--runtime-tree',config['runtime_tree'],'--json']
+    def run(action,*args,expected=0):
+        proc=subprocess.run([sys.executable,'-I','-B',str(executable),action,*common,*args],env=env,capture_output=True,text=True,timeout=240)
+        assert proc.returncode==expected,(proc.stdout,proc.stderr)
+        result=json.loads(proc.stdout);assert result['native_result_verified'];return result['native']['data']
+    assert run('check')['test_placement']['local_required']==1
+    assert run('recovery-plan')['ready']
+    result=run('apply','--approve-apply');session=result['session'];head=git(target,'rev-parse','HEAD')
+    assert head==session['head_sha'] and git(target,'rev-parse','HEAD^{tree}')==config['post_tree']
+    assert session['remote_verified'] is False
+    assert run('recover','--approve-recovery')['ready']
+    adopted=run('adopt','--approve-recovery');assert adopted['session']['id']==session['id'] and not adopted['adopted']
+    assert run('status','--session-id',session['id'])['head_sha']==head
+    assert run('resume','--session-id',session['id'])['operation_replayed'] is False
+    run('apply','--approve-apply',expected=2);assert git(target,'rev-parse','HEAD')==head
+
+
+def test_profile_missing_local_dependency_and_module(monkeypatch,tmp_path):
+    conf=profile();m=manifest(config=conf)
+    monkeypatch.setattr(native,'_git',lambda *args:'')
+    with pytest.raises(ValueError,match='missing from reviewed postimage'):
+        native.verify_profile_source(tmp_path,m,{},conf,dependencies=False)
+    import importlib.util
+    monkeypatch.setattr(importlib.util,'find_spec',lambda name:None)
+    with pytest.raises(ValueError,match='required local validation dependency missing'):
+        native.verify_profile_source(tmp_path,m,{'tests/test_value.py':b'def test_ok(): pass\n'},conf)

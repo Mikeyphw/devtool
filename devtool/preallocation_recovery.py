@@ -97,30 +97,38 @@ def _shape(proof: dict) -> None:
         seen.add(pin['attachment_id'])
 
 
-def _archive(repo: Path, proof: dict) -> dict:
-    from .native_interruption import manifest_scope
-    from .artifacts import validate_artifact
+def original_scaffold(repo: Path, *, launcher_name: str, source_sha: str, commit_message: str,
+                      validation_mode: str, operation_id: str) -> Path:
+    """Find the exact native retained scaffold by the original operation identity."""
     # Use the same scaffold store and literal argv as the historical launcher.
     root = Path(os.environ.get('XDG_STATE_HOME') or str(Path.home()/'.local/state')).expanduser().absolute()/'devtool'/'launchers'
     from .host_capabilities import canonical_host_path
     canonical = canonical_host_path(root)
     _need(root.is_dir() and not root.is_symlink() and canonical.resolve() == canonical
           and root.stat().st_mode & 0o077 == 0, 'PREALLOCATION_SCAFFOLD_STORE_UNSAFE')
-    prefix = proof['launcher_name'] + '-' + proof['source_sha'][:12] + '-'
+    prefix = launcher_name + '-' + source_sha[:12] + '-'
     matches = []
     for count, candidate in enumerate(root.iterdir(), 1):
         _need(count <= 4096, 'PREALLOCATION_SCAFFOLD_INVENTORY_LIMIT')
         if not re.fullmatch(re.escape(prefix) + r'[0-9a-f]{8}\.zip', candidate.name):
             continue
-        flags = [] if proof['validation_mode'] == 'full' else ['--static-validate']
+        flags = [] if validation_mode == 'full' else ['--static-validate']
         argv = ['--host', '--repo', str(repo), '--no-clipboard', 'apply', 'overlay', str(candidate),
-                '--yes', '--commit', proof['commit_message'], '--commit-mode', 'new', *flags, '--keep-artifact']
+                '--yes', '--commit', commit_message, '--commit-mode', 'new', *flags, '--keep-artifact']
         operation = _sha(json.dumps({'command': 'apply', 'argv': argv}, sort_keys=True,
                                     separators=(',', ':')).encode())[:32]
-        if operation == proof['operation_id']:
+        if operation == operation_id:
             matches.append(candidate)
     _need(len(matches) == 1, 'PREALLOCATION_ORIGINAL_SCAFFOLD_UNPROVEN')
-    candidate = matches[0]
+    return matches[0]
+
+
+def _archive(repo: Path, proof: dict) -> dict:
+    from .native_interruption import manifest_scope
+    from .artifacts import validate_artifact
+    candidate=original_scaffold(repo, launcher_name=proof['launcher_name'], source_sha=proof['source_sha'],
+                                commit_message=proof['commit_message'], validation_mode=proof['validation_mode'],
+                                operation_id=proof['operation_id'])
     raw = _read(candidate, 16*1024*1024)
     with ZipFile(io.BytesIO(raw)) as archive:
         info = archive.infolist()

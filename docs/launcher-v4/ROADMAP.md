@@ -48,3 +48,7 @@ B and C are prerequisites to removal of operator-side safeguards; D may develop 
 ## Completion
 
 Require one authoritative native lifecycle and recovery service; one shared Launcher implementation; zero project-package orchestration engines; no reduction of necessary safeguards; preserved historical payloads and evidence; actual measured total-system complexity reduction. Record explicit permission decisions and independent acceptance evidence. The proposed Launcher version is v4.0.0, not a release declaration. All milestones B–G are pending here. Batch A artifacts are locally auditable; actual owner native apply, PR, CI, CI24 and release remain separate.
+
+## Batch E candidate (M21–M24)
+
+PR #61 merged Batch D at `523afdb324a1c9ff13ee21694ca770588a4657b2`, tree `5716d52e687a1b3370ec4b9cd78fdcba17d4a30f`; required CI and CI24 run 46578460870 passed on its exact head. Owner-directed Batch E uses a data-only native Launcher package instead of the deprecated minimal Ordenator. See [BATCH_E.md](BATCH_E.md) for strict declarative authoring, scoped native recovery, test-placement policy and private Showcase v3. This candidate is not a receipt of its own owner-host, hosted, device or release acceptance.

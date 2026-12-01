@@ -160,7 +160,9 @@ def _authorize(args, p: package.Package) -> tuple[dict, bytes|None]:
     package.require(action!='apply' or args.approve_apply,'explicit --approve-apply required')
     package.require(action!='deliver' or args.approve_remote,'explicit --approve-remote required')
     package.require((action in ('recover','adopt'))==args.approve_recovery,'explicit --approve-recovery required only for native recovery/adoption')
-    package.require((action in ('recover','adopt'))==bool(args.recovery_artifact and args.recovery_sha256),'original native artifact and independent digest required')
+    explicit_artifact=bool(args.recovery_artifact and args.recovery_sha256)
+    package.require(bool(args.recovery_artifact)==bool(args.recovery_sha256) and (not explicit_artifact or action in ('recover','adopt')),'invalid original artifact binding')
+    package.require(action not in ('recover','adopt') or explicit_artifact or p.protocol==package.PROJECT_SCHEMA,'original native artifact and independent digest required')
     package.require(bool(args.preallocation_proof)==bool(args.preallocation_sha256) and (args.preallocation_proof is None or action=='recover'),'invalid preallocation proof route')
     if args.recovery_artifact: package.pinned_read(args.recovery_artifact,args.recovery_sha256,limit=10*1024*1024)
     if args.preallocation_proof: package.pinned_read(args.preallocation_proof,args.preallocation_sha256,limit=1024*1024)
@@ -310,6 +312,8 @@ def run_native(args, p: package.Package, raw: bytes) -> dict:
     package.require(attested.commit==args.runtime_commit and attested.tree==args.runtime_tree,'authorized runtime commit/tree mismatch')
     blobs=runtime_inventory(runtime,attested.commit,mutation=args.action in EXECUTION)
     package.require('devtool/launcher_v4_native.py' in blobs and 'devtool/launcher_v4_package.py' in blobs,'native v4 interface unavailable; no fallback/repin')
+    if p.protocol==package.PROJECT_SCHEMA:
+        package.require('devtool/launcher_v4_recovery.py' in blobs and 'devtool/launcher_v4_author.py' in blobs,'native declarative package interface unavailable; no fallback')
     tty=not args.json and sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty()
     if not args.json: _startup(p.summary(args.entry),args.action)
     transcript=None

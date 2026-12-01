@@ -126,7 +126,8 @@ def manifest_scope(manifest: dict) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def recover(repo: Path, *, approved: bool = False, manifests: tuple[str, ...] = (), result_tree: str = '', preallocation: dict | None = None) -> dict[str, Any]:
+def recover(repo: Path, *, approved: bool = False, manifests: tuple[str, ...] = (), result_tree: str = '', preallocation: dict | None = None,
+            expected_run_id: str | None = None, expected_plan_sha256: str | None = None) -> dict[str, Any]:
     """Review or recover a single interrupted transaction, then reconcile RUNs.
 
     Mutation requires explicit approval and repeats the exact native plan while
@@ -140,7 +141,15 @@ def recover(repo: Path, *, approved: bool = False, manifests: tuple[str, ...] = 
         raise ValueError('Exact recovery postimage tree required')
     if manifests and not result_tree:
         raise ValueError('Scoped recovery requires an exact postimage tree')
+    if expected_run_id is not None:
+        if not re.fullmatch(r'[0-9a-f]{32}',expected_run_id) or not isinstance(expected_plan_sha256,str) or not re.fullmatch(r'[0-9a-f]{64}',expected_plan_sha256):
+            raise ValueError('Exact scoped RUN and plan digest required')
+    elif expected_plan_sha256 is not None:
+        raise ValueError('RUN scope required for plan digest')
     overlay, pending = _inspect(repo, preallocation)
+    if expected_run_id is not None and (len(pending)!=1 or pending[0]['run_id']!=expected_run_id
+                                        or pending[0]['plan_sha256']!=expected_plan_sha256):
+        raise RuntimeError('Scoped native RUN plan changed before recovery')
     actions = []
     if overlay['active_transactions']:
         tx, owner, path, action = _bound_active(repo, overlay, pending, manifests, result_tree)
@@ -169,6 +178,8 @@ def recover(repo: Path, *, approved: bool = False, manifests: tuple[str, ...] = 
             actions.append({'action': action, 'transaction_id': tx['transaction_id'],
                             'run_id': owner['run_id'], 'native_returncode': result.returncode})
         overlay, pending = _inspect(repo, preallocation)
+    if expected_run_id is not None and any(p['run_id']!=expected_run_id for p in pending):
+        raise RuntimeError('Unreviewed RUN appeared during scoped recovery')
     if overlay['active_transactions'] or load_active_session(repo) is not None or active_reservations(repo):
         raise RuntimeError('Native reservation/session remains active or uncertain')
     # Preflight the entire remaining inventory before retiring any row. The
