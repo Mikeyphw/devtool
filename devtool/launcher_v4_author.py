@@ -13,7 +13,7 @@ import sys
 
 from . import launcher_v4_package as p
 from . import launcher_contract_v3 as v3
-from .launcher_v4_native import prove_post_tree, verify_profile_source
+from .launcher_v4_native import derive_post_tree, prove_post_tree, verify_profile_source
 from .native_repository import identity
 from .native_runtime_preflight import attest_runtime, _git, _git_env, _trusted_git_binary
 from .native_source_identity import separate
@@ -63,24 +63,26 @@ def committed_delta(repo: Path, base: str, post: str) -> tuple[list[dict], dict[
     return inventory,payload
 
 
-def author(repo: Path, runtime: Path, config: dict, *, predecessor: p.Package | None = None) -> bytes:
+def _validate_config(config: dict) -> None:
     p.obj(config, {'schema','project','repository','branch','base_branch','base_commit','base_tree',
                    'post_commit','post_tree','runtime_commit','runtime_tree','entry','milestone','roadmap',
                    'name','commit_message','pr_title','pr_body','validation'},'authoring config')
     p.require(config['schema']==AUTHOR_SCHEMA,'unsupported authoring schema')
+
+
+def _author_inventory(repo: Path, runtime: Path, config: dict, inventory: list[dict],
+                      payload: dict[str,bytes], *, predecessor: p.Package | None = None,
+                      derive=False) -> bytes:
+    """One package authoring authority for committed changes and reviewed restorations."""
     p.require(separate(repo,runtime),'authoring runtime overlaps project')
-    target=identity(repo,clean=True); repository=p.token(config['repository'],p.REPO,'repository')
-    p.require(target['repository'].casefold()==repository.casefold() and target['branch']==config['branch']
-              and target['source_sha']==p.token(config['post_commit'],p.GIT,'post commit')
-              and target['source_tree']==p.token(config['post_tree'],p.GIT,'post tree'), 'reviewed authoring checkout differs')
+    repository=p.token(config['repository'],p.REPO,'repository')
     base=p.token(config['base_commit'],p.GIT,'base commit')
     p.require(_git(repo,'rev-parse',base+'^{tree}')==config['base_tree'],'reviewed base tree differs')
     rt=attest_runtime(runtime,{'major':3,'minimum':'3.2.1'})
     p.require(rt.commit==config['runtime_commit'] and rt.tree==config['runtime_tree'],'reviewed runtime differs')
     if config['validation'].get('schema')==p.FORWARD_SCHEMA:
         p.require_forward_runtime(_git(runtime,'show',rt.commit+':devtool/launcher_v4_package.py'))
-    inventory,payload=committed_delta(repo,base,target['source_sha'])
-    source={'repository':repository,'branch':target['branch'],'source_sha':base,'source_tree':config['base_tree']}
+    source={'repository':repository,'branch':config['branch'],'source_sha':base,'source_tree':config['base_tree']}
     runtime_pin={'repository':'Mikeyphw/devtool','source_sha':rt.commit,'source_tree':rt.tree,
                  'module_blob':_git(runtime,'rev-parse',rt.commit+':devtool/launcher_contract_v3.py'),
                  'launcher_version':rt.version}
@@ -91,7 +93,8 @@ def author(repo: Path, runtime: Path, config: dict, *, predecessor: p.Package | 
     manifest['artifact_metadata']=[]
     p.native_manifest(manifest,payload,repository);v3.verify_manifest(manifest)
     verify_profile_source(repo,manifest,payload,config['validation'],dependencies=False)
-    prove_post_tree(repo,manifest,payload,config['post_tree'])
+    post_tree=derive_post_tree(repo,manifest,payload) if derive else config['post_tree']
+    if not derive: prove_post_tree(repo,manifest,payload,post_tree)
     entry=p.token(config['entry'],p.ID,'entry'); project=p.label(config['project'],80)
     previous=None; entries=[]; members={}
     if predecessor is not None:
@@ -100,7 +103,7 @@ def author(repo: Path, runtime: Path, config: dict, *, predecessor: p.Package | 
         entries=list(predecessor.entries); previous=predecessor.digest
         members={k:v for k,v in predecessor.members.items() if k.startswith('payloads/')}
     entries.append({'id':entry,'predecessor':entries[-1]['id'] if entries else None,
-                    'milestone':config['milestone'],'post_tree':config['post_tree']})
+                    'milestone':config['milestone'],'post_tree':post_tree})
     prefix='payloads/'+entry+'/'
     p.require(prefix+'manifest.json' not in members,'historical entry cannot be overwritten')
     members.update({'launcher.json':p.canonical({'project':project,'repository':repository}),
@@ -115,6 +118,36 @@ def author(repo: Path, runtime: Path, config: dict, *, predecessor: p.Package | 
         from .launcher_v4_native import prove_history
         prove_history(repo,built)
     return raw
+
+
+def author(repo: Path, runtime: Path, config: dict, *, predecessor: p.Package | None = None) -> bytes:
+    _validate_config(config)
+    target=identity(repo,clean=True); repository=p.token(config['repository'],p.REPO,'repository')
+    p.require(target['repository'].casefold()==repository.casefold() and target['branch']==config['branch']
+              and target['source_sha']==p.token(config['post_commit'],p.GIT,'post commit')
+              and target['source_tree']==p.token(config['post_tree'],p.GIT,'post tree'), 'reviewed authoring checkout differs')
+    inventory,payload=committed_delta(repo,config['base_commit'],target['source_sha'])
+    result=_author_inventory(repo,runtime,config,inventory,payload,predecessor=predecessor)
+    p.require(identity(repo,clean=True)==target,'authoring source changed during package construction')
+    return result
+
+
+def author_workflow_recovery(repo: Path, runtime: Path, config: dict, review: dict) -> tuple[bytes | None, dict]:
+    """Author an add-only native overlay for exact reviewed missing workflow bytes.
+
+    No checkout/index edits, GitHub writes, arbitrary template selection or
+    replacement of existing files. Native lifecycle remains the sole executor.
+    """
+    from .workflow_recreation import plan
+    _validate_config(config)
+    p.require(config['post_commit'] is None and config['post_tree'] is None,
+              'workflow recovery postimage must be derived, not predeclared')
+    inventory,payload,report=plan(repo,config,review)
+    if not inventory: return None,report
+    raw=_author_inventory(repo,runtime,config,inventory,payload,derive=True)
+    again=plan(repo,config,review)
+    p.require((inventory,payload,report)==again,'workflow recovery source changed during authoring')
+    return raw,report
 
 
 def authoring_metrics(raw: bytes) -> dict:
@@ -144,17 +177,30 @@ def main(argv=None) -> int:
     parser.add_argument('--config',type=Path,required=True);parser.add_argument('--config-sha256',required=True)
     parser.add_argument('--predecessor',type=Path);parser.add_argument('--predecessor-sha256')
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--workflow-recovery',type=Path,help='Reviewed add-only workflow recovery source pins')
+    parser.add_argument('--workflow-recovery-sha256')
     a=parser.parse_args(argv)
     try:
         p.require(bool(a.predecessor)==bool(a.predecessor_sha256),'independent predecessor digest required')
         config=p.strict_json(p.pinned_read(a.config,a.config_sha256,limit=p.MAX_JSON))
         old=p.load(a.predecessor,a.predecessor_sha256) if a.predecessor else None
-        raw=author(a.repo,a.runtime,config,predecessor=old)
+        p.require(bool(a.workflow_recovery)==bool(a.workflow_recovery_sha256),'independent workflow recovery digest required')
+        report=None
+        if a.workflow_recovery:
+            p.require(old is None,'workflow recovery cannot rewrite a historical package')
+            review=p.strict_json(p.pinned_read(a.workflow_recovery,a.workflow_recovery_sha256,limit=p.MAX_JSON))
+            raw,report=author_workflow_recovery(a.repo,a.runtime,config,review)
+            if raw is None:
+                print(json.dumps({'schema':'devtool.launcher-workflow-recovery.v1','status':'ALREADY_PRESENT','report':report,'qualified':False,'published':False},sort_keys=True))
+                return 0
+        else:
+            raw=author(a.repo,a.runtime,config,predecessor=old)
         p.require(separate(a.output.resolve(),a.repo.resolve()) and separate(a.output.resolve(),a.runtime.resolve()),'output overlaps source')
         v3.exclusive_write(a.output,raw)
         p.load(a.output,p.sha(raw))
         print(json.dumps({'schema':'devtool.launcher-author-result.v1','sha256':p.sha(raw),'bytes':len(raw),
-                          'qualified':False,'published':False,'authoring':authoring_metrics(raw)},sort_keys=True))
+                          'qualified':False,'published':False,'authoring':authoring_metrics(raw),
+                          **({'workflow_recovery':report} if report is not None else {})},sort_keys=True))
         return 0
     except (ValueError,RuntimeError,OSError,KeyError,TypeError,subprocess.SubprocessError) as exc:
         print('Authoring refused: '+type(exc).__name__,file=sys.stderr);return 2

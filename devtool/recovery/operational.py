@@ -429,6 +429,8 @@ def activate_actions(session: Path, *, ack_repo: str | None = None):
             'actions_workflows_not_registered':state['unregistered_workflows'],
             'actions_workflow_registration_complete':not bool(missing),
             'workflow_registry_source':state.get('workflow_registry_source'),
+            'workflow_id_mapping':state.get('workflow_id_mapping',{}),
+            'workflow_registration_observation':state.get('workflow_registration_observation'),
             'actions_activation_at':rr.now(),
             'fully_operationally_verified':False,
             'recovery_classification':'RESTORED_ACTIONS_ENABLED_CI_NOT_QUALIFIED',

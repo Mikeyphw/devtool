@@ -1,0 +1,203 @@
+{
+  "schema": "devtool.tlo.roadmap-progress.v1",
+  "scope": "M30\u2013M50; previous A\u2013G historical statuses unchanged",
+  "roadmap_sha256": "cba005f082514b1d291d32f826a5a7d5b85bfc29a9fdc288119e2ea0ecd0971b",
+  "source_implemented": 3,
+  "independently_accepted": 0,
+  "next": "Batch H consolidated qualification and package automatically authorized after M32; M33 only on subsequent instruction and verified baseline",
+  "milestones": [
+    {
+      "id": "M30",
+      "batch": "H",
+      "name": "Baseline, recovery and parity inventory",
+      "dependencies": "Reconcile actual current owner/source state",
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M31",
+      "batch": "H",
+      "name": "POSIX input and navigation defect repair",
+      "dependencies": "M30",
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M31_INPUT.md; m31-final-regression.log; m31-evidence-summary.json",
+      "pending": "Physical Termux input trace; shared viewport/frame convergence and final package qualification remain separate"
+    },
+    {
+      "id": "M32",
+      "batch": "H",
+      "name": "Canonical lifecycle/presentation interface contract",
+      "dependencies": "M30",
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M32_INTERFACE.md; M32_ROUTES.json; tests/test_tlo_m32_contract.py",
+      "pending": "Future M33\u2013M50 runtime realization, independent owner/hosted/physical acceptance"
+    },
+    {
+      "id": "M33",
+      "batch": "I",
+      "name": "Native lifecycle plan and execution graph",
+      "dependencies": "M32",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M34",
+      "batch": "I",
+      "name": "EXO node, event and process convergence",
+      "dependencies": "M33",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M35",
+      "batch": "I",
+      "name": "Native dependency, recovery and external observation integration",
+      "dependencies": "M33, M34",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M36",
+      "batch": "J",
+      "name": "Shared Rich Live controller and terminal ownership",
+      "dependencies": "M31, M34, M35",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M37",
+      "batch": "J",
+      "name": "Restore native execution telemetry and inspection",
+      "dependencies": "M34, M36",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M38",
+      "batch": "J",
+      "name": "Vertical pages, navigation, refresh and viewport",
+      "dependencies": "M31, M36, M37",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M39",
+      "batch": "K",
+      "name": "Complete overlay lifecycle presentation",
+      "dependencies": "M35, M36, M38",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M40",
+      "batch": "K",
+      "name": "Prompts, output, cancellation and recovery presentation",
+      "dependencies": "M36, M37, M39",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M41",
+      "batch": "K",
+      "name": "Continuous native overlay-to-delivery transition",
+      "dependencies": "M39, M40",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M42",
+      "batch": "L",
+      "name": "Workflow details inside existing M6 frame",
+      "dependencies": "M38, M41",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M43",
+      "batch": "L",
+      "name": "Bounded automatic detail refresh and stable context",
+      "dependencies": "M42, M35",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M44",
+      "batch": "L",
+      "name": "CI24, credential and evidence convergence",
+      "dependencies": "M35, M41, M43",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M45",
+      "batch": "M",
+      "name": "Deterministic self-contained Launcher PYZ",
+      "dependencies": "M32, M44; explicit format policy approval/admission",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M46",
+      "batch": "M",
+      "name": "One guarded invocation, terminal fidelity and summary",
+      "dependencies": "M45, M40",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M47",
+      "batch": "M",
+      "name": "Compatibility, authoring, installation and consumer integration",
+      "dependencies": "M45, M46",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M48",
+      "batch": "N",
+      "name": "Exact final source/package and fault qualification",
+      "dependencies": "M31\u2013M47",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M49",
+      "batch": "N",
+      "name": "Hosted, native-host and physical Termux acceptance",
+      "dependencies": "M48; separate permissions and actual external access",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    },
+    {
+      "id": "M50",
+      "batch": "N",
+      "name": "Controlled successor promotion and governance reconciliation",
+      "dependencies": "M48; M49 evidence as required for the specific promotion/release scope; explicit owner approval",
+      "implementation": "PLANNED",
+      "acceptance": "PENDING",
+      "delivery": "NOT_DELIVERED"
+    }
+  ]
+}

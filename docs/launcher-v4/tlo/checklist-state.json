@@ -1,0 +1,462 @@
+{
+  "schema": "devtool.tlo.checklist-state.v1",
+  "plan_sha256": "cba005f082514b1d291d32f826a5a7d5b85bfc29a9fdc288119e2ea0ecd0971b",
+  "items": [
+    {
+      "id": "C01",
+      "requirement": "Current canonical contract, companion pins, applicable validators/reference identities, exact roadmap and ledgers reconciled; no stale authority selected by version alone.",
+      "overall_accepted": false,
+      "m30_observation": "LOCAL_VERIFIED",
+      "evidence": "authority.json",
+      "m31_observation": "LOCAL_VERIFIED",
+      "m31_evidence": "Current Library listing matches canonical IDs; exact active pins and snapshot members verified"
+    },
+    {
+      "id": "C02",
+      "requirement": "Latest authenticated read-only source/PR/head and pending owner native transactions reconciled; supplied archive vs current source difference identified; dedicated persistent worktree created safely only when authorized.",
+      "overall_accepted": false,
+      "m30_observation": "PARTIAL_PENDING_OWNER",
+      "evidence": "Owner HF01 refusal; authenticated main and PR64 verified; isolated worktree",
+      "m31_observation": "PARTIAL_PENDING_OWNER",
+      "m31_evidence": "Authenticated main/PR64 still exact; M30 WIP recovered; HF01 owner effects not attested"
+    },
+    {
+      "id": "C03",
+      "requirement": "HF01 and all applicable open native recovery/CI24 obligations dispositioned by evidence; no speculative apply/replay or hidden blocker.",
+      "overall_accepted": false,
+      "m30_observation": "PARTIAL_PENDING_OWNER",
+      "evidence": "HF01 retained exact bytes; no replay; owner native effects unknown"
+    },
+    {
+      "id": "C04",
+      "requirement": "Verify interpreter, CLI/help/version, actual runtime source/inventory, dependencies, package layout, executable modes, environment, write permissions, platform and test discovery before costly tests.",
+      "overall_accepted": false,
+      "m30_observation": "PARTIAL",
+      "evidence": "CLI, Python, Rich, pytest, local dependencies checked; no Zsh/gh/Ruff/Textual",
+      "m31_observation": "PARTIAL",
+      "m31_evidence": "Python 3.13.5, pytest 9.0.2, Rich, PTY, exact source and py_compile checked; Textual/Zsh/Ruff unavailable"
+    },
+    {
+      "id": "C05",
+      "requirement": "Exact historical v3.2.1/Showcase and M6 route inventory mapped to preserved behavior, changed behavior and negative cases; historical artifact bytes preserved.",
+      "overall_accepted": false,
+      "m30_observation": "PARTIAL",
+      "evidence": "Source and Showcase verified; historical v3.2.1 executable not freshly located"
+    },
+    {
+      "id": "C06",
+      "requirement": "Actual source path/flag/protocol evidence for every proposed production route; new unsupported features never treated as existing.",
+      "overall_accepted": false,
+      "m30_observation": "LOCAL_VERIFIED",
+      "evidence": "M30_BASELINE.md and source-inventory.json",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C07",
+      "requirement": "All real native boundaries mapped to graph and exact event/receipt identity; no graph-only fictional progress.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C08",
+      "requirement": "Graph dependencies validated before mutation; cycle/missing-node and unsupported profile refuse safely.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C09",
+      "requirement": "Configured local validation uses existing scheduler/resource/affinity/write-scope gates; target-local job resolution and all required tests preserved.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C10",
+      "requirement": "Mutation, locking, rollback, adoption and recovery remain native; conditional branches and distinct attempts, no duplicate operation or session.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C11",
+      "requirement": "Local-only, diagnose, preparation, apply, resume/adopt, approved delivery and refusal routes independently exercised.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C12",
+      "requirement": "Missing/failed/skipped/blocked/cancelled/unknown node statuses truthful; native rc/signal and evidence not inferred by UI.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C13",
+      "requirement": "Replay, duplicate/out-of-order events, concurrent operation, dirty tree, stale process identity, interrupted registration/transaction/commit/receipt and uncertain push tested.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C14",
+      "requirement": "Hosted observation is external, not locally scheduled; required CI and CI24 distinct; no hidden dispatch/merge/release authority.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C15",
+      "requirement": "One M6 frame and single terminal/input owner; standalone workspace and explicit Textual routes unchanged in scope.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m31_observation": "PARTIAL",
+      "m31_evidence": "Shared input lease preserved; nested lease refusal; separate M6 frame convergence pending M36/M42",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C16",
+      "requirement": "Normal and modified arrows, CSI/SS3, fragmented input, bare/unknown Escape, rapid repeat, backspace variants, Tab/Shift-Tab, Enter, EOF, paste and signal controls tested through actual dispatcher.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m31_observation": "LOCAL_VERIFIED",
+      "m31_evidence": "tests/test_tlo_m31_input.py and existing PTY/signal suites; bracketed paste markers consumed, unbracketed paste not distinguishable",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C17",
+      "requirement": "Up/down never auto-open/switch page; left/back and right/enter only perform documented action; pages 0\u20135 consistent across depths.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m31_observation": "LOCAL_VERIFIED",
+      "m31_evidence": "Real M6 key transitions; vertical arrows no implicit page/detail; explicit horizontal navigation; existing top-level log-selection invalidation preserved; full state persistence M38/M43"
+    },
+    {
+      "id": "C18",
+      "requirement": "Physical Termux arrow symptom reproduced or exact unresolved limitation recorded, with input trace; no simulated result presented as device proof.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m31_observation": "PENDING_DEVICE",
+      "m31_evidence": "Actual Linux PTY evidence only; physical Termux inaccessible; exact input trace pending"
+    },
+    {
+      "id": "C19",
+      "requirement": "PTY at 40/52/60/80/120 columns, small heights, actual zoom/resize and long labels/wide characters; vertical stack, readable critical status/keys; no horizontal split.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m31_observation": "PARTIAL",
+      "m31_evidence": "Existing geometry and resize regression suite passes; final integrated viewport not built"
+    },
+    {
+      "id": "C20",
+      "requirement": "Native prompt and interactive child input exclusive; no stolen keystrokes, forced background, hidden stdout/stderr or duplicate Live; restore cursor/termios/handlers after normal/fail/signal.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m31_observation": "PARTIAL",
+      "m31_evidence": "POSIX nested lease and signal/termios restoration passed; full overlay/native prompt ownership remains M36/M40"
+    },
+    {
+      "id": "C21",
+      "requirement": "Direct inherited terminal and managed capture behavior tested separately with real fixture colors, prompt, live lines, exit/signal and resize; merged streams labeled honestly.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C22",
+      "requirement": "NO_COLOR/ascii/unicode/nerd/CI/dumb/non-TTY/plain/JSON and missing Rich fallback preserve primary result; no stray ANSI on machine stdout.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C23",
+      "requirement": "Overlay stable stage identity; terminal row updates existing active row; multiple attempts distinct; no duplicated visible state.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C24",
+      "requirement": "Active-stage follow default; manual inspection stays selected; later stages accessible at constrained heights.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C25",
+      "requirement": "Real periodic refresh and elapsed/geometry updates during quiet execution; no fake completion/counters/percent or excessive polling.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C26",
+      "requirement": "Known per-phase and overall counts distinct; Python/pytest, npm, .NET, generic and hosted Gradle telemetry positive/negative/indeterminate; report authority and native exit preserved; no local Gradle.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C27",
+      "requirement": "Full apply/preflight/hooks/extract/validation/commit/session/recovery/rollback and native delivery transition covered by actual events; failed or refused stages shown correctly.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C28",
+      "requirement": "Output appears before long-running process exits, or is explicitly accessible live in Output; bounded rendering, durable sanitized full native diagnostics, accurate last output.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C29",
+      "requirement": "Follow-tail, manual scroll anchor, page switching, g/G, log paging, compact/verbose and contextual help work without resetting position.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C30",
+      "requirement": "Detach vs confirmed cancel clearly separated; local apply not silently detached/cancelled; signal propagation and recovery evidence preserved.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C31",
+      "requirement": "Rendering exception and backend unavailability do not corrupt canonical execution, hide primary error or grant qualification.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C32",
+      "requirement": "Run \u2192 Jobs \u2192 Steps \u2192 Detail/Logs/Identity uses identical M6 chrome; standalone workspace renderer not substituted as entire detail frame.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C33",
+      "requirement": "Automatic refresh follows actual native observation; manual r uses same path and preserves page/depth, selected run/job/step, cursor, scroll and follow state.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C34",
+      "requirement": "Slow/failed/rate-limited provider detail, repeated r, back/detach, run attempt drift and late responses; one bounded single-flight read path, no delayed observer or stale result promotion.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C35",
+      "requirement": "Exact repository/session/head/workflow/event/run/attempt/job and step provenance validated before detail/log read; no cross-attempt evidence reuse; read-only navigation makes no mutation requests.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C36",
+      "requirement": "CI24 integrated parent and reviewed standalone profile, unsupported/N/A, historical merged PR, explicit approval and ambiguous dispatch/recovery cases; no duplicate dispatch or false verification.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C37",
+      "requirement": "Profile-specific required jobs/shards/artifact/summary/dependency digests verified by existing native verifier; green parent/skipped job is not independent PASS.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C38",
+      "requirement": "Credentials only public diagnostic fields with actual freshness; live/saved receipts agree; missing read/write grant distinct from identity/authentication; no token/private key/secret leakage or paint-triggered token minting.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C39",
+      "requirement": "Required CI/CI24 timeout, failure, pending, detached and qualified states remain separately represented; native receipt final state matches UI.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C40",
+      "requirement": "Explicitly approved forward envelope protocol and native/validator compatibility; no silent violation of v1.129, no self-qualification/bootstrap circle.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C41",
+      "requirement": "One reviewed shared source build, deterministic outer PYZ and inner strict data ZIP, all bytes/pins/size/manifest identities checked independently; no project-specific orchestration.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C42",
+      "requirement": "Rebuild exact byte-for-byte, validate actual executable/interpreter-invoked mode and ZIP safety, tamper/duplicate/path traversal/oversize/symlink/extra member/wrong version and runtime rejection.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C43",
+      "requirement": "Exact inline SHA-discovery guard validated as Zsh/Python; Android renamed collisions, duplicate identical copies, missing/wrong/unsafe files and scan limits; verified immutable bytes actually executed, safe argv/no TOCTOU.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C44",
+      "requirement": "One download and one command, no extra ZIP/TXT/mandatory install; optional shared install and rollback, old native ZIP/PYZ/legacy data/receipts preserved.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C45",
+      "requirement": "Normal interactive path retains actual terminal, not forced JSON or pipe capture; explicit JSON strict single stdout document; accurate native result, error reason, exit/signal and safe final summary.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C46",
+      "requirement": "Private exact receipt, sanitized logs, requested-output clipboard result/fallback, truthful notification; no secrets/unsolicited sensitive export and no changed primary exit.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C47",
+      "requirement": "Representative real source-bound consumer packages and required test rosters, exact CI24 applicability, same-session continuation; no retroactive migration or historical repin.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C48",
+      "requirement": "Performance/size comparison measured with exact artifacts, actual host and warm/cold conditions; no invented reduction claims.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C49",
+      "requirement": "Cheap targeted checks first, all applicable language-native and pinned validators, per-promise positive/negative tests, exact final archive behavioral tests and independent rebuild; actual failure recovery, no suppressed gates.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C50",
+      "requirement": "Exact native source and package evidence, full applicable affected regressions; hosted-only tests assigned to actual CI; no local Gradle; no blanket full-suite repetition without policy/evidence need.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C51",
+      "requirement": "Four permission decisions recorded separately: local implementation/qualification; remote write/delivery; merge; device/release/promotion (explicit applicable subdivisions retained). No connector mutations, use only authorized native route.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C52",
+      "requirement": "Actual owner native installation/application/session and hosted required CI/CI24 readback tied to exact head/run/attempt, no inferred acceptance from PR merge or dispatch.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C53",
+      "requirement": "Physical Termux, tmux/SSH, PTY geometry, real key/prompt/clipboard/toast/network evidence separately recorded; device pending not PASS.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C54",
+      "requirement": "Exact `delivery_decision` and `termination_review` validated with pinned validators and independent evidence; no WIP or failed artifact labeled qualified.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C55",
+      "requirement": "Source, exact package/operator, native, hosted CI, CI24, device, release qualification statuses separate. Pending external gate does not veto otherwise locally qualified delivery when permitted; it cannot authorize promotion/acceptance beyond evidence.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C56",
+      "requirement": "Canonical governance format/UI scope revised only with explicit owner-authorized promotion; exact parent and companion readback; preserve immutable Showcase/historical artifacts.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone",
+      "m32_observation": "DESIGN_REVIEWED",
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+    },
+    {
+      "id": "C57",
+      "requirement": "Update existing roadmap/bug/operator/governance/delivery/recovery ledgers, verify readback, preserve pending transactions, rollback and evidence; maintain at least four recent distinct qualified overlays per repo and fifth-delivery recovery review; no automatic destructive cleanup or needless handoff archive.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    },
+    {
+      "id": "C58",
+      "requirement": "Final owner delivery has one verified artifact, exact hashes/results/pending gates and one guarded invocation when applicable; no ambiguous completion or fake release PASS.",
+      "overall_accepted": false,
+      "m30_observation": "NOT_IN_M30",
+      "evidence": "Later milestone"
+    }
+  ]
+}

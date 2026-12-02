@@ -7,40 +7,146 @@ import signal
 import sys
 import threading
 import time
-from typing import Callable
+import re
 
 _INPUT_OWNER = threading.Lock()
 
 
-def read_key(fd: int, timeout: float = .15) -> str | None:
-    """None is timeout, empty string EOF; arrows tolerate fragmented reads.
+# A lone Escape needs a small ambiguity window. Once a control prefix has
+# arrived, never reinterpret its tail as ordinary application shortcuts.
+_ESCAPE_GRACE = .15
+_MAX_SEQUENCE = 32
+_MAX_READ = 256
+_IGNORED = '\x00'
 
-    Consume at most a bounded CSI sequence. Unknown escapes never dispatch
-    application keys.
+
+class KeyDecoder:
+    """Bounded streaming decoder, owned by one terminal lease.
+
+    Partial control sequences survive polling boundaries. Unknown/overlong
+    controls are discarded through their terminator without storing their
+    contents. Bracketed paste is ignored rather than executing pasted keys.
+    An unbracketed paste is indistinguishable from intentional keystrokes.
     """
-    ready, _, _ = select.select([fd], [], [], timeout)
-    if not ready:
+    def __init__(self):
+        self.state = 'ground'
+        self.sequence = bytearray()
+        self.overflow = False
+        self.paste_tail = b''
+        self.string_escape = False
+
+    def _reset(self, state='ground'):
+        self.state = state
+        self.sequence.clear()
+        self.overflow = False
+        self.string_escape = False
+
+    def feed(self, byte: int) -> str | None:
+        if self.state == 'paste':
+            self.paste_tail = (self.paste_tail + bytes([byte]))[-6:]
+            if self.paste_tail == b'\x1b[201~':
+                self.paste_tail = b''
+                self._reset()
+                return _IGNORED
+            return None
+        if self.state == 'string':
+            if byte in (7, 0x18, 0x1a) or (self.string_escape and byte == 92):
+                self._reset()
+                return _IGNORED
+            self.string_escape = byte == 27
+            return None
+        if self.state == 'ground':
+            if byte == 27:
+                self._reset('escape')
+                return None
+            return chr(byte) if byte < 128 else _IGNORED
+        if self.state == 'escape':
+            if byte == 27:
+                return None
+            if byte in (91, 79):  # CSI / SS3
+                self._reset('csi' if byte == 91 else 'ss3')
+                return None
+            if byte in (93, 80, 88, 94, 95):  # OSC/DCS/SOS/PM/APC
+                self._reset('string')
+                return None
+            if 0x20 <= byte <= 0x2f:
+                self._reset('escape-intermediate')
+                return None
+            self._reset()
+            return _IGNORED  # Alt/unknown escape, not a bare Escape
+        if byte == 27:
+            self._reset('escape')  # explicit new escape resynchronizes
+            return None
+        if self.state == 'csi' and not self.sequence and byte == 91:
+            # Linux-console F1–F5 use CSI [ A..E. Do not release the tail.
+            self._reset('legacy-function')
+            return None
+        if self.state == 'legacy-function':
+            self._reset()
+            return _IGNORED
+        if self.state == 'escape-intermediate':
+            if 0x30 <= byte <= 0x7e or byte in (0x18, 0x1a):
+                self._reset()
+                return _IGNORED
+            return None
+        if byte in (0x18, 0x1a):  # explicit CAN / SUB cancels a control
+            self._reset()
+            return _IGNORED
+        if byte < 0x20 or byte == 0x7f:
+            # A malformed control may contain CR/LF or other command bytes.
+            # Quarantine until the final byte, rather than leaking its tail.
+            self.overflow = True
+            return None
+        if len(self.sequence) < _MAX_SEQUENCE:
+            self.sequence.append(byte)
+        else:
+            self.overflow = True
+        if not 0x40 <= byte <= 0x7e:
+            return None
+        seq = bytes(self.sequence)
+        state, overflow = self.state, self.overflow
+        self._reset()
+        if overflow:
+            return _IGNORED
+        if state == 'csi' and seq == b'200~':
+            self.state = 'paste'
+            self.paste_tail = b''
+            return None
+        if state == 'csi' and seq == b'Z':
+            return 'shift-tab'
+        # Normal CSI/SS3 arrows and xterm's explicit modifier parameter.
+        match = re.fullmatch(rb'(?:1;(?:[2-9]|1[0-6]))?([ABCD])', seq)
+        if match:
+            return {b'A':'up', b'B':'down', b'C':'right', b'D':'left'}[match[1]]
+        return _IGNORED
+
+    def read(self, fd: int, timeout: float = .15) -> str | None:
+        deadline = time.monotonic() + max(0., timeout)
+        for index in range(_MAX_READ):
+            remaining = max(0., deadline - time.monotonic())
+            if not select.select([fd], [], [], remaining)[0]:
+                if self.state == 'escape':
+                    self._reset()
+                    return '\x1b'
+                return None
+            raw = os.read(fd, 1)
+            if not raw:
+                self._reset()
+                return ''
+            previous = self.state
+            value = self.feed(raw[0])
+            if value is not None:
+                return value
+            if previous == 'ground' and self.state == 'escape':
+                deadline = time.monotonic() + _ESCAPE_GRACE
+            if time.monotonic() >= deadline and self.state != 'escape':
+                return None
         return None
-    raw = os.read(fd, 1)
-    if not raw:
-        return ''
-    if raw != b'\x1b':
-        return raw.decode('ascii', 'ignore') or '\x00'
-    deadline = time.monotonic() + .08
-    seq = b''
-    while len(seq) < 12:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
-            break
-        piece = os.read(fd, 1)
-        if not piece:
-            break
-        seq += piece
-        if len(seq) == 1 and piece not in (b'[', b'O'):
-            return '\x1b'
-        if len(seq) >= 2 and 0x40 <= piece[0] <= 0x7e:
-            break
-    return {'[A':'up', '[B':'down', 'OA':'up', 'OB':'down'}.get(seq.decode('ascii','ignore'), '\x1b')
+
+
+def read_key(fd: int, timeout: float = .15) -> str | None:
+    """Read one key; persistent consumers use the lease-owned decoder."""
+    return KeyDecoder().read(fd, timeout)
 
 
 class PosixInput:
@@ -50,6 +156,7 @@ class PosixInput:
         self.saved = None
         self.handlers = {}
         self.owned = False
+        self.decoder = KeyDecoder()
 
     def start(self):
         if self.owned:
@@ -59,6 +166,7 @@ class PosixInput:
         if not _INPUT_OWNER.acquire(blocking=False):
             raise RuntimeError('Another POSIX input owner is active')
         self.owned = True
+        self.decoder = KeyDecoder()
         try:
             import termios, tty
             self.saved = termios.tcgetattr(self.fd)
@@ -99,7 +207,7 @@ class PosixInput:
     def read(self, timeout: float = .15):
         if not self.owned:
             raise RuntimeError('Input lease not active')
-        return read_key(self.fd, timeout)
+        return self.decoder.read(self.fd, timeout)
 
     def __enter__(self):
         return self.start()
@@ -121,10 +229,13 @@ class KeyboardWorker:
         self.thread = None
         self.lease = None
         self.fd = None
+        self.decoder = KeyDecoder()
+        self._read_lock = threading.Lock()
 
     def start(self):
-        if os.name != 'posix':
+        if os.name != 'posix' or (self.thread is not None and self.thread.is_alive()):
             return
+        self.stop_requested = False
         try:
             if not sys.stdin.isatty():
                 return
@@ -138,10 +249,14 @@ class KeyboardWorker:
     def _run(self):
         while not self.stop_requested:
             try:
-                value = read_key(self.fd)
-                if value == '':
+                with self._read_lock:
+                    if self.stop_requested:
+                        return
+                    value = (self.lease.read() if self.lease is not None
+                             else self.decoder.read(self.fd))
+                if self.stop_requested or value == '':
                     return
-                if value is None:
+                if value is None or value == _IGNORED:
                     continue
                 try:
                     self.monitor.key(value)
@@ -156,6 +271,9 @@ class KeyboardWorker:
             if self.thread is not None and self.thread.is_alive():
                 self.thread.join(timeout=.5)
         finally:
-            if self.lease is not None:
-                lease, self.lease = self.lease, None
-                lease.close()
+            # A callback may outlive the bounded join, but it must never
+            # consume another byte after the terminal lease is released.
+            with self._read_lock:
+                if self.lease is not None:
+                    lease, self.lease = self.lease, None
+                    lease.close()

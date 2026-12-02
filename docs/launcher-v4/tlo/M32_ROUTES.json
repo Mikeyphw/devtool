@@ -1,0 +1,740 @@
+{
+  "schema": "devtool.tlo.interface-route-review.v1",
+  "reviewed_source": "90729eb6cd13fd8e3b0927b07b9b22327c1b24f5",
+  "status": "DESIGN_ONLY",
+  "routes": [
+    {
+      "id": "launcher",
+      "path": "devtool/launcher_v4.py",
+      "symbols": [
+        "main",
+        "run_native",
+        "NativeSignals",
+        "Transcript"
+      ],
+      "reviewed_sha256": "17d557febab120d4dd33bd98a96ad65dc07cdb595931986894ae53a20e26c53d",
+      "role": "Package verification, actual native delegation, TTY/JSON choice",
+      "success_evidence": "Verified package, native result/exit, private transcript",
+      "failure_boundary": "Reject unsupported input, bad digest, bad runtime; forward signal; never override native rc",
+      "milestone": "M46"
+    },
+    {
+      "id": "install",
+      "path": "devtool/launcher_v4_install.py",
+      "symbols": [
+        "build",
+        "install",
+        "inspect",
+        "installed_main"
+      ],
+      "reviewed_sha256": "629d9d588bc6a1d9e46168c26b3c5474e6aa541cb4be9f72433ba44dc0d0b85d",
+      "role": "Shared installer, verified version history",
+      "success_evidence": "Active exact digest, journal/stable readback",
+      "failure_boundary": "Uncertain install requires native recovery; no silent replacement",
+      "milestone": "M45/M47"
+    },
+    {
+      "id": "author",
+      "path": "devtool/launcher_v4_author.py",
+      "symbols": [
+        "author",
+        "committed_delta"
+      ],
+      "reviewed_sha256": "4c7eb66bb934a9fc036f80f5b969c5aa4b45e93a851b08558aeab30a73d5b870",
+      "role": "Exact direct-child source, deterministic data author",
+      "success_evidence": "Inventory, exact source/post, runtime and deterministic bytes",
+      "failure_boundary": "Foreign or unsupported mode/delta refusal; no package orchestration",
+      "milestone": "M45/M47"
+    },
+    {
+      "id": "runtime",
+      "path": "devtool/native_runtime_preflight.py",
+      "symbols": [
+        "attest_runtime"
+      ],
+      "reviewed_sha256": "eb8014f3c152e73ce6b65e202afa36be1c55363a476af6faa881fb3ae3d8399b",
+      "role": "Runtime attestation",
+      "success_evidence": "Exact commit/tree, trusted dependencies and identity",
+      "failure_boundary": "Dirty/untrusted runtime refusal",
+      "milestone": "M33"
+    },
+    {
+      "id": "lifecycle",
+      "path": "devtool/launcher_v4_lifecycle.py",
+      "symbols": [
+        "operate",
+        "_child"
+      ],
+      "reviewed_sha256": "24885ecbfdbcf19b0d82f2f4464033a7ad617826710ed045443d8a72ac878aa5",
+      "role": "Sequence native plan, prepare, apply/adopt/continue, deliver",
+      "success_evidence": "Native preparation/recovery and session binding",
+      "failure_boundary": "Refusal before mutation, missing proof no replay",
+      "milestone": "M33/M35"
+    },
+    {
+      "id": "native",
+      "path": "devtool/launcher_v4_native.py",
+      "symbols": [
+        "execute",
+        "session_for",
+        "prove_post_tree",
+        "verify_profile_source",
+        "_watch",
+        "_ci24"
+      ],
+      "reviewed_sha256": "3ecc3ed23bfa3f2fd0866733521dd857a4d74bf9548bca1bd811008312988e6f",
+      "role": "Native interface delegation and result binding",
+      "success_evidence": "Exact source/post and session proof, independent observer rc",
+      "failure_boundary": "Fail closed on mismatch, missing approval, unsupported provider",
+      "milestone": "M33/M41/M44"
+    },
+    {
+      "id": "prepare",
+      "path": "devtool/native_repository.py",
+      "symbols": [
+        "identity",
+        "prepare_plan",
+        "candidate_worktree",
+        "detached_worktree"
+      ],
+      "reviewed_sha256": "8f41d884feee050464d46567765b9e2f9a211bd767a36b0124b3fbd37211e780",
+      "role": "Native worktree/readiness authority",
+      "success_evidence": "Exact repository/branch/commit/tree and clean worktree",
+      "failure_boundary": "Overlap, dirty or unavailable base refuses",
+      "milestone": "M33/M35"
+    },
+    {
+      "id": "recover",
+      "path": "devtool/launcher_v4_recovery.py",
+      "symbols": [
+        "recover_package",
+        "committed_artifact"
+      ],
+      "reviewed_sha256": "1e1f7c72d2dd1cfc83f00038d85512469fd64bcf6afdbbb272cff66f829b688f",
+      "role": "Native package-bound recovery/adoption",
+      "success_evidence": "Verified effect and original transaction/session",
+      "failure_boundary": "Uncertain/live/conflicting RUN refuses; no replay",
+      "milestone": "M35"
+    },
+    {
+      "id": "interruption",
+      "path": "devtool/native_interruption.py",
+      "symbols": [
+        "recover",
+        "manifest_scope"
+      ],
+      "reviewed_sha256": "7bc2d0d090ed3c460c0a05d8c144799d84346c95a5ed6ac6c0315ec4906303b4",
+      "role": "Native interrupted RUN recovery",
+      "success_evidence": "Proof-bound terminal or recovery result",
+      "failure_boundary": "Preserve unknown/active effects; no fabricated terminal receipt",
+      "milestone": "M35"
+    },
+    {
+      "id": "artifact",
+      "path": "devtool/artifact_lifecycle.py",
+      "symbols": [
+        "ArtifactEnvelopeResolver",
+        "ResolvedArtifactPlan",
+        "ArtifactQualificationReceipt"
+      ],
+      "reviewed_sha256": "8c504b8a78eb4ce8839c02a85182d79983e51e90d780f6a1e60535d3849a84d5",
+      "role": "Artifact qualification/plan and trust",
+      "success_evidence": "Resolved verified writes, validation contract",
+      "failure_boundary": "Malformed or unauthorized artifact fails before mutation",
+      "milestone": "M33/M39"
+    },
+    {
+      "id": "transaction",
+      "path": "devtool/transactions.py",
+      "symbols": [
+        "create_apply_transaction",
+        "register_transaction_paths",
+        "record_transaction_git_commit",
+        "mark_transaction_completed",
+        "rollback_transaction",
+        "resume_transaction_result_publication"
+      ],
+      "reviewed_sha256": "5bbe8b761c54323792b671521f81482ddead6217176a493866f749a3a5ad057b",
+      "role": "Native mutation, rollback, validation and publication",
+      "success_evidence": "Actual transaction ID, postimage and result publication",
+      "failure_boundary": "Preserve rollback refusal, resumable publication, interruption; no duplicate writer",
+      "milestone": "M33/M39/M40"
+    },
+    {
+      "id": "apply",
+      "path": "devtool/cli.py",
+      "symbols": [
+        "_run_apply",
+        "_artifact_lifecycle_progress",
+        "_run_deferred_apply",
+        "_run_resumable_apply",
+        "_maybe_commit_after_apply",
+        "_complete_apply_transaction"
+      ],
+      "reviewed_sha256": "29f2731704826cc8a9a2e2c7f158424657cacc9b3a81fcb6b649f6ac3c8ba763",
+      "role": "Native application and full lifecycle boundaries",
+      "success_evidence": "Actual hook/validation/extraction/commit results",
+      "failure_boundary": "Propagate stage failure, rollback or deferred validation as native directs",
+      "milestone": "M39/M41"
+    },
+    {
+      "id": "runners",
+      "path": "devtool/runners.py",
+      "symbols": [
+        "apply_overlay",
+        "apply_overlay_bundle",
+        "apply_snapshot",
+        "run_specs",
+        "_run_process_live"
+      ],
+      "reviewed_sha256": "888dbec6a85700070e38c4a5d3c53d3d17e56ac62ecca2b107d669372590f507",
+      "role": "Native execution and progress, existing process telemetry",
+      "success_evidence": "OperationResult and actual test/process outcomes",
+      "failure_boundary": "Nonzero exit, cancellation, failed hooks preserve native results",
+      "milestone": "M34/M37/M39"
+    },
+    {
+      "id": "hooks",
+      "path": "devtool/hooks/execution.py",
+      "symbols": [
+        "HookExecutionAdapter"
+      ],
+      "reviewed_sha256": "3a30edecb99ebfc8a55a418fc8c80065cf3008052ad81a5d6fde54c9e17d0cc9",
+      "role": "Existing hook EXO publication",
+      "success_evidence": "Canonical node/process events",
+      "failure_boundary": "Hook failure blocks downstream as native policy requires; no fake workflow job",
+      "milestone": "M34"
+    },
+    {
+      "id": "validation",
+      "path": "devtool/artifact_tests.py",
+      "symbols": [
+        "run_artifact_tests",
+        "_run_validation_ref",
+        "_run_specs"
+      ],
+      "reviewed_sha256": "54adad867a3c2159c575c70a39b7f085236f59f7a504588cec8e92dfe8bb8325",
+      "role": "Declared validation and configured workflow delegation",
+      "success_evidence": "Exact required roster and native results",
+      "failure_boundary": "Fail/blocked validation remains native; no skipped required checks",
+      "milestone": "M35/M39"
+    },
+    {
+      "id": "graph",
+      "path": "devtool/workflow_graph.py",
+      "symbols": [
+        "ExecutionGraph"
+      ],
+      "reviewed_sha256": "d3484dd9aa1c8da37820de58ff2b353f976485dc322cefb033ebadb1c81bfffa",
+      "role": "Existing configured dependency graph",
+      "success_evidence": "Validated graph",
+      "failure_boundary": "Invalid/cyclic dependencies refuse",
+      "milestone": "M33/M35"
+    },
+    {
+      "id": "workflow",
+      "path": "devtool/workflow_runtime.py",
+      "symbols": [
+        "plan_selected_workflow",
+        "plan_workspace_targets",
+        "build_workflow_specs",
+        "build_direct_job_specs"
+      ],
+      "reviewed_sha256": "ec2a5b370dfd744ad19e82acf6357031b66eec5b6bb7ca5ed0aac289693caf39",
+      "role": "Existing target-local spec compiler",
+      "success_evidence": "Native graph and job specs",
+      "failure_boundary": "Unknown target/job, invalid configuration refuses",
+      "milestone": "M35"
+    },
+    {
+      "id": "scheduler",
+      "path": "devtool/workflow_scheduler.py",
+      "symbols": [
+        "build_execution_plan_from_specs",
+        "build_safe_schedule_waves",
+        "run_workflow_specs"
+      ],
+      "reviewed_sha256": "c565bdf4154391b6ebb6020e483154f580692298c3dba26bf534bb4f121789e1",
+      "role": "Existing local DAG scheduler/resource gates",
+      "success_evidence": "Native job result, exact dependency and scope",
+      "failure_boundary": "Dependency failure blocks dependent work; incompatible resources serialized",
+      "milestone": "M35"
+    },
+    {
+      "id": "identity",
+      "path": "devtool/core/execution_contract.py",
+      "symbols": [
+        "RunId",
+        "NodeId",
+        "EventId",
+        "ProcessId",
+        "ExecutionStatus"
+      ],
+      "reviewed_sha256": "c4c7b167baa55416f903cba4afaaf71437aa10c7217a84d6c080a238eec9f2eb",
+      "role": "Typed identities/status",
+      "success_evidence": "Canonical run/node/process/event keys",
+      "failure_boundary": "Reject incompatible identity/status; do not invent unknown EXO state",
+      "milestone": "M34"
+    },
+    {
+      "id": "events",
+      "path": "devtool/core/events/events.py",
+      "symbols": [
+        "DevtoolEvent",
+        "RunStarted",
+        "RunFinished",
+        "GraphSealed",
+        "NodeDiscovered",
+        "NodeStarted",
+        "NodeProgressChanged",
+        "NodeFinished",
+        "NodeBlocked",
+        "ProcessStarted",
+        "ProcessOutputReceived",
+        "ProcessExited"
+      ],
+      "reviewed_sha256": "e92731aa6fcd7a291c2c65b48f34a090c72b8b488b08b17ce4adf4c6cdfe27f3",
+      "role": "Typed EXO event producers",
+      "success_evidence": "Exact envelope, sequence, outcome and dependency",
+      "failure_boundary": "Unknown/contradictory transition cannot be success",
+      "milestone": "M34"
+    },
+    {
+      "id": "event-bus",
+      "path": "devtool/core/events/bus.py",
+      "symbols": [
+        "EventBus",
+        "publish",
+        "ingest_preserved",
+        "replay_event"
+      ],
+      "reviewed_sha256": "7fe5277a7ac0064596d2ce822e20d82ffa161aff72fc29c390ef88d1338af686",
+      "role": "Canonical reduction and subscriber dispatch",
+      "success_evidence": "Store updated before listener, preserved sequence/identity",
+      "failure_boundary": "Conflicting event or invalid replay refused, listener fault contained",
+      "milestone": "M34"
+    },
+    {
+      "id": "store",
+      "path": "devtool/core/execution_store.py",
+      "symbols": [
+        "ExecutionStore",
+        "ExecutionReducer",
+        "plan_graph",
+        "snapshot",
+        "apply"
+      ],
+      "reviewed_sha256": "5b255a7ef8ff65f19d22f250380c9ede04e87eb5390674c407b9fd51dff13772",
+      "role": "Canonical graph and reducer",
+      "success_evidence": "Stable snapshot and transition validation",
+      "failure_boundary": "Sequence/transition errors preserved; UI cannot write",
+      "milestone": "M34"
+    },
+    {
+      "id": "snapshot",
+      "path": "devtool/core/execution_state.py",
+      "symbols": [
+        "ExecutionSnapshot",
+        "ExecutionAccountingSnapshot",
+        "ExecutionNodeSnapshot",
+        "ExecutionProcessSnapshot"
+      ],
+      "reviewed_sha256": "ce02b736bed3416fd335ad22db34423776509fdbca0254ec11cfdbd7b6c1284d",
+      "role": "Existing snapshot/accounting and typed progress",
+      "success_evidence": "Measured, resolution and coverage separate",
+      "failure_boundary": "Unknown total stays unknown, not synthetic percentage",
+      "milestone": "M34/M37"
+    },
+    {
+      "id": "projection",
+      "path": "devtool/core/execution_subscribers.py",
+      "symbols": [
+        "ExecutionProjectionSubscriber",
+        "canonical_execution_document",
+        "compact_event_document",
+        "legacy_execution_projection"
+      ],
+      "reviewed_sha256": "7e0d0533e32967064a00734a07313a16773eb2ee484ac1f1aa37596cbd85e109",
+      "role": "Durable canonical snapshot/journal and IPC projection",
+      "success_evidence": "Exact sequence, checkpoint and terminal history",
+      "failure_boundary": "Missing/invalid snapshot stale; bounded redaction",
+      "milestone": "M34/M36"
+    },
+    {
+      "id": "finalize",
+      "path": "devtool/core/execution_lifecycle.py",
+      "symbols": [
+        "finalize_execution_run",
+        "audit_execution_lifecycle"
+      ],
+      "reviewed_sha256": "409f417f1b9d66fb4080b3ae725be05c7a4ebc8fc9b5fbb2f26551599c126dea",
+      "role": "Native execution lifecycle audit",
+      "success_evidence": "Actual terminal disposition and accounting",
+      "failure_boundary": "Incomplete nodes reconciled by native lifecycle, not renderer",
+      "milestone": "M34"
+    },
+    {
+      "id": "session",
+      "path": "devtool/delivery_session.py",
+      "symbols": [
+        "plan",
+        "start",
+        "status",
+        "inventory",
+        "resume"
+      ],
+      "reviewed_sha256": "180d89d3c9883a79c2a440d63671cdee2334fec342cecaf72e5ba292069e356d",
+      "role": "Canonical delivery session",
+      "success_evidence": "Bound session/source/intent and stage",
+      "failure_boundary": "Foreign/ambiguous session or incomplete effects refuses",
+      "milestone": "M41"
+    },
+    {
+      "id": "delivery",
+      "path": "devtool/delivery_github.py",
+      "symbols": [
+        "push",
+        "pr",
+        "observe_ci"
+      ],
+      "reviewed_sha256": "dcafa3d759a8861e028ef2cbe102e32e8d7e4a7ccad05ef045a8d5598c55ca73",
+      "role": "Native remote delivery and required checks",
+      "success_evidence": "Authenticated exact head/PR/required observations",
+      "failure_boundary": "Unapproved mutation, failed checks, ambiguity, timeout remain separate",
+      "milestone": "M41/M44"
+    },
+    {
+      "id": "ci-observe",
+      "path": "devtool/native_ci_observation.py",
+      "symbols": [
+        "assert_same_run",
+        "validate_jobs"
+      ],
+      "reviewed_sha256": "60621ad39aafa26b3f15adef63a1c433b5756ec58d0aad1193b3eb269796e4ac",
+      "role": "Native external identity validation",
+      "success_evidence": "Verified attempt/job correlation",
+      "failure_boundary": "Wrong attempt/job refused",
+      "milestone": "M44"
+    },
+    {
+      "id": "ci24",
+      "path": "devtool/qualification_workflows.py",
+      "symbols": [
+        "ci24_start",
+        "ci24_adopt_pr",
+        "ci24_resume",
+        "ci24_track",
+        "_ci24_evaluate"
+      ],
+      "reviewed_sha256": "6db56627d96448cd6cc1d575d4d9f437c160f55c792f94c4cf1a9dba3ae52801",
+      "role": "Native CI24 provider verification and receipts",
+      "success_evidence": "Actual exact run/attempt and archive validation",
+      "failure_boundary": "No dispatch without approval, no fabricated historical PR proof",
+      "milestone": "M44"
+    },
+    {
+      "id": "receipt",
+      "path": "devtool/delivery_receipt.py",
+      "symbols": [
+        "build_stream",
+        "build_receipt",
+        "render_human",
+        "render_rich"
+      ],
+      "reviewed_sha256": "816088ea1a21c8c0468e3a5b7a506ce74d1f2715d8c4175c2f46bd27828b0567",
+      "role": "Native stream and summary projection",
+      "success_evidence": "Actual receipts and terminal summary",
+      "failure_boundary": "No receipt => unverified; independent acceptance gates",
+      "milestone": "M41/M44"
+    },
+    {
+      "id": "ci-cli",
+      "path": "devtool/delivery_cli.py",
+      "symbols": [
+        "run_delivery_command",
+        "run_adoption_command"
+      ],
+      "reviewed_sha256": "fcbf57f60e0ee1def6b268da4e3760e3191c353aa925ba61c8692258ced2e7da",
+      "role": "Native CLI route and existing observation integration",
+      "success_evidence": "Native result and monitor callbacks",
+      "failure_boundary": "Machine/TTY mode and exit preserved",
+      "milestone": "M41/M44"
+    },
+    {
+      "id": "surface",
+      "path": "devtool/presentation_surfaces.py",
+      "symbols": [
+        "PresentationProjection",
+        "CanonicalReference",
+        "assert_projection_is_reference_only"
+      ],
+      "reviewed_sha256": "2fa940453a9095b674eea361dcaa9c44c337b3f94a8df90bf3ddd58957ddab22",
+      "role": "Existing reference-only surface model",
+      "success_evidence": "Canonical reference not derived authority",
+      "failure_boundary": "Redact and fail safe when unsupported",
+      "milestone": "M36"
+    },
+    {
+      "id": "execution-ui",
+      "path": "devtool/execution_presentation.py",
+      "symbols": [
+        "ExecutionPresentationController",
+        "select_execution_presentation"
+      ],
+      "reviewed_sha256": "0d0666afc6dab92561e220fb619cdafc6e4cca5dd517b38b7b8c51b4706b1a16",
+      "role": "Existing presentation selection",
+      "success_evidence": "One actual backend, native process output",
+      "failure_boundary": "Textual/plain/external fallback; no duplicate renderer",
+      "milestone": "M36/M37"
+    },
+    {
+      "id": "inline",
+      "path": "devtool/inline_live.py",
+      "symbols": [
+        "InlineLive",
+        "terminal_geometry"
+      ],
+      "reviewed_sha256": "d78059467c97cac27e42575c1fa971a1b2da455c9e45ba4088537aa9c1aad29d",
+      "role": "Shared terminal owner",
+      "success_evidence": "Single Live, bounded resize and cleanup",
+      "failure_boundary": "Release on exceptions; native prompt handoff",
+      "milestone": "M36/M40"
+    },
+    {
+      "id": "keys",
+      "path": "devtool/posix_input.py",
+      "symbols": [
+        "KeyDecoder",
+        "PosixInput",
+        "KeyboardWorker"
+      ],
+      "reviewed_sha256": "453b1e900092df4fa2c093c7519837010fb947334302bd20e6518c86d9e676e9",
+      "role": "M31 shared decoder/input lease",
+      "success_evidence": "Explicit arrow/navigation; termios restore",
+      "failure_boundary": "Discard unknown control sequences, suspend input for prompt",
+      "milestone": "M36/M40"
+    },
+    {
+      "id": "m6",
+      "path": "devtool/m6_live.py",
+      "symbols": [
+        "build_live_view",
+        "BoundedLiveFrame",
+        "OverlayLiveProjection"
+      ],
+      "reviewed_sha256": "ef57a62d2d2ced13a18190ca8a40e09cd43475688eeeb203d77f355def213a3c",
+      "role": "Existing vertical renderer and overlay callback projection",
+      "success_evidence": "Native six-page view",
+      "failure_boundary": "Future refresh and stable stage identity; currently gaps retained",
+      "milestone": "M36/M38/M39"
+    },
+    {
+      "id": "monitor",
+      "path": "devtool/delivery_rich.py",
+      "symbols": [
+        "NativeRichMonitor"
+      ],
+      "reviewed_sha256": "39f25031bab547f33b3593c4adb11a504032c2a1e6da24515594860d4d926c48",
+      "role": "Existing native CI monitor and drilldown",
+      "success_evidence": "Exact observation and native request binding",
+      "failure_boundary": "Late result/selection drift discard; existing q detach",
+      "milestone": "M42/M43"
+    },
+    {
+      "id": "detail",
+      "path": "devtool/workspace_actions.py",
+      "symbols": [
+        "workflow_runs",
+        "run_jobs",
+        "job_logs"
+      ],
+      "reviewed_sha256": "10e607f7cdc93ded248d6ef1c113beca6e38457b2f150fddb254f6190aa1a846",
+      "role": "Verified read-only GitHub detail adapters",
+      "success_evidence": "Exact workflow/run/attempt/job data",
+      "failure_boundary": "Reject foreign IDs, duplicate/malformed data, no mutation",
+      "milestone": "M42/M43"
+    },
+    {
+      "id": "remote-logs",
+      "path": "devtool/delivery_remote_logs.py",
+      "symbols": [
+        "verified_remote_run",
+        "sanitized_archive_lines",
+        "fetch_selected_run_logs",
+        "fetch_selected_job_logs"
+      ],
+      "reviewed_sha256": "875a58de88244dd1cdb38143ae0614307a5f824a0725952481548abc7f78ec7a",
+      "role": "Existing bound log read/redaction",
+      "success_evidence": "Verified archive and safe bounded content",
+      "failure_boundary": "Refuse mismatch/tamper, no implicit log permission",
+      "milestone": "M43"
+    },
+    {
+      "id": "saved",
+      "path": "devtool/m6_operation_view.py",
+      "symbols": [
+        "read_bound_transaction",
+        "read_bound_history",
+        "session_pages",
+        "credential_rows"
+      ],
+      "reviewed_sha256": "f580b6b273b096e67f8209cef20f0fb0dde9ed6afa3619925efff25d6910f4a6",
+      "role": "Read-only native history/credential inspector",
+      "success_evidence": "Verified transaction and evidence rows",
+      "failure_boundary": "Unverified/missing history remains not inspected",
+      "milestone": "M44"
+    },
+    {
+      "id": "credentials",
+      "path": "devtool/m7_credentials.py",
+      "symbols": [
+        "inspect_app"
+      ],
+      "reviewed_sha256": "811f7bc2dfc36d13f2c8d2fc809b0759c9fb47451609cb5da0b0b74a692e39a9",
+      "role": "Provider-owned health projection",
+      "success_evidence": "Actual identity and scope diagnostics",
+      "failure_boundary": "Never infer write permission or mint tokens from UI",
+      "milestone": "M44"
+    },
+    {
+      "id": "auth",
+      "path": "devtool/github_app.py",
+      "symbols": [
+        "AppInstallationProvider",
+        "InstallationAccess"
+      ],
+      "reviewed_sha256": "d18770e46f0cf538bd0107a725fdb93bf0dcc748e6388d539fb6f5e7d2455510",
+      "role": "Provider credential renewal and scope",
+      "success_evidence": "Verified installation and native access",
+      "failure_boundary": "Authorization error remains distinct from test/CI result",
+      "milestone": "M44"
+    },
+    {
+      "id": "historical-progress",
+      "path": "devtool/rich_progress.py",
+      "symbols": [
+        "ThreeLineProgressBody",
+        "TuiInspectionController"
+      ],
+      "reviewed_sha256": "af951d5d87b0bde62c0409351718e2a3742d0355416a129df3d69855b4b8fdc9",
+      "role": "Reusable historical progress/inspection behavior",
+      "success_evidence": "Actual tracker counters and scroll state",
+      "failure_boundary": "Indeterminate unknown total; no competing Live",
+      "milestone": "M37/M38"
+    },
+    {
+      "id": "workspace",
+      "path": "devtool/operator_workspace.py",
+      "symbols": [
+        "Workspace"
+      ],
+      "reviewed_sha256": "44cf1cf105d6069a44ec2b3d254dcfe3e63e0f6b31964860b714efb1e41618b1",
+      "role": "Standalone Rich workspace",
+      "success_evidence": "Explicit standalone read-only surface",
+      "failure_boundary": "Preserve independently selected renderer; no implicit M6 replacement",
+      "milestone": "M42"
+    },
+    {
+      "id": "workspace-entry",
+      "path": "devtool/rich_workspace_entrypoint.py",
+      "symbols": [
+        "run_rich_workspace"
+      ],
+      "reviewed_sha256": "ec6a8b1245ae4008643929fd1138f05b6d7cd8977aea949fa38b386a6ccfc57f",
+      "role": "Explicit standalone Rich entry",
+      "success_evidence": "Actual workspace run",
+      "failure_boundary": "Respect existing mode and cleanup",
+      "milestone": "M42"
+    },
+    {
+      "id": "workspace-render",
+      "path": "devtool/workspace_viewport.py",
+      "symbols": [
+        "render_workspace"
+      ],
+      "reviewed_sha256": "e1a736400f24715c16304b6db914d2bed45d275ffaabc90733422ce5f27c6573",
+      "role": "Standalone viewport (current M6 detail reuse)",
+      "success_evidence": "Existing workspace layout",
+      "failure_boundary": "Remove M6 alternate frame later, keep standalone",
+      "milestone": "M42"
+    },
+    {
+      "id": "textual",
+      "path": "devtool/textual_execution_host.py",
+      "symbols": [
+        "ExecutionTextualHostSource"
+      ],
+      "reviewed_sha256": "0c382c1868bb8b8a6a387535e1bfe896eadf7cd2ceb0a82e35531bc81d71de8b",
+      "role": "Existing explicit/external Textual host",
+      "success_evidence": "Current canonical execution input",
+      "failure_boundary": "Unavailable optional dependency => appropriate fallback",
+      "milestone": "M36"
+    },
+    {
+      "id": "tasker",
+      "path": "devtool/tasker.py",
+      "symbols": [
+        "TaskerProgressSink",
+        "build_tasker_sink"
+      ],
+      "reviewed_sha256": "f51155f5551b1bf325cea2a132bdece1b3fe5c884a7e9d938a5284d85815d916",
+      "role": "Tasker/external status projection",
+      "success_evidence": "Current snapshot and completion event",
+      "failure_boundary": "No new verdict or credential exposure",
+      "milestone": "M34/M36"
+    },
+    {
+      "id": "ipc",
+      "path": "devtool/ipc.py",
+      "symbols": [
+        "IpcBroker",
+        "IpcPublisher",
+        "request_run_cancel",
+        "request_run_action"
+      ],
+      "reviewed_sha256": "ff4fff77fcb607471323f944b8eb8b4df402dd90971d4c11fa6aadb5480598f1",
+      "role": "Existing IPC snapshot/actions and run identity",
+      "success_evidence": "Authorized bound action and state",
+      "failure_boundary": "Wrong identity or unavailable broker refuses/falls back",
+      "milestone": "M34/M36"
+    },
+    {
+      "id": "hud",
+      "path": "devtool/hud.py",
+      "symbols": [
+        "parse_hud_state",
+        "HudState"
+      ],
+      "reviewed_sha256": "5ffc3c0ac99cf5e4b5c8c7514a630a08efa03e32f28d3f5faa3c4adf809eef0d",
+      "role": "Desktop/Android compatible snapshot consumption",
+      "success_evidence": "Read-only measured projection",
+      "failure_boundary": "Stale/unrecognized state must not become success",
+      "milestone": "M36"
+    },
+    {
+      "id": "android",
+      "path": "devtool/android_live_hud.py",
+      "symbols": [
+        "AndroidLiveHudBridge",
+        "send"
+      ],
+      "reviewed_sha256": "4a0f5c0f36feedb61c420b9c936fa31f49efa3d000b103d9a9bd57b649473dc0",
+      "role": "Android bridge authorized transport",
+      "success_evidence": "Existing compatible safe payload",
+      "failure_boundary": "Unavailable endpoint no fabricated acceptance",
+      "milestone": "M36/M49"
+    },
+    {
+      "id": "summary",
+      "path": "devtool/summary.py",
+      "symbols": [
+        "render_summary"
+      ],
+      "reviewed_sha256": "b3321866fd8110f36b2f9033de2a81c845d9411f04014e2dd5715033cdf2d924",
+      "role": "Existing native completion summaries",
+      "success_evidence": "Actual operation results",
+      "failure_boundary": "Failed/unknown remain visible, not transformed by Launcher",
+      "milestone": "M41/M46"
+    }
+  ]
+}

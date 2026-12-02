@@ -414,7 +414,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
              if kind!='overlay' else 'Native lifecycle events only · original logs preserved')
 
     if kind=='ci' and source.get('m6_drilldown_available') is True:
-        hints='j/k select · Enter open run · l run logs · b back · r refresh · q detach'
+        hints='↑↓ select · →/Enter open run · l run logs · b back · r refresh · q detach'
     output_block = _segment('OUTPUT','logs',mode,output)
     blocks = [title,
               _segment('IDENTITY','repo',mode,
@@ -424,7 +424,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
               _segment('EVENTS','events',mode,events),
               output_block,
               _segment('EVIDENCE','evidence',mode,proof[:5 if width<60 else len(proof)]),
-              _segment(hints,'keys',mode,[]) if verbose or width>=60 else _row('j/k · Enter open run · l · r · q' if kind=='ci' and source.get('m6_drilldown_available') is True else 'j/k · Enter · l · v · r · q')]
+              _segment(hints,'keys',mode,[]) if verbose or width>=60 else _row('↑↓ · →/Enter open run · l · r · q' if kind=='ci' and source.get('m6_drilldown_available') is True else 'j/k · Enter · l · v · r · q')]
     feedback_messages = {
         'REFRESH_REQUESTED': 'Refresh requested · native bounded interval only',
         'REFRESH_CONSUMED': 'Refresh shortcut consumed · awaiting native observation',
@@ -513,7 +513,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         if verbose and kind in ('ci','run') and focus in ('stages','evidence'):
             content.append(_segment('VERBOSE DETAILS · VERBOSE ON','evidence',mode,extra))
         navigation=('0 overview · 1 identity · 2 stages · 3 events · 4 output · 5 evidence')
-        shortcuts=('j/k select · Enter details · [ prev  ] next · l verified logs · r refresh · q detach'
+        shortcuts=('↑↓ select · →/Enter details · [ prev  ] next · l verified logs · r refresh · q detach'
                    if kind!='overlay' else 'Native apply runs unmodified · prompts remain native')
         blocks=[title,_row('PAGE',page_labels[focus],style='bold cyan'),page_info,
                 _segment(page_labels[focus],

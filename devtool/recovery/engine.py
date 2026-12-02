@@ -2122,6 +2122,9 @@ def restore_releases(session,state):
         state['releases'][tag]=True;save_state(session,state)
     state['stage']='releases-done';save_state(session,state)
 
+_WORKFLOW_REGISTRATION_DELAYS = (0.25, 0.5, 1.0)
+
+
 def refresh_workflow_registry(session,state,*,enabled):
     """Audit registry against restored original default commit, not fork seed.
 
@@ -2145,7 +2148,8 @@ def refresh_workflow_registry(session,state,*,enabled):
             result[path]=w
         return result
     before=indexed(original,live=False); after=indexed(current,live=True)
-    gaps={}; archived=[]; deferred={}; binding=None
+    gaps={}; archived=[]; deferred={}; binding=None; mapping={}; source_blobs={}
+    attempts=1 if original else 0
     if before:
         saved=read_json(backup/'repo.json'); default=saved.get('default_branch')
         refs=read_json(backup/'source-refs.json')
@@ -2177,6 +2181,7 @@ def refresh_workflow_registry(session,state,*,enabled):
                     'invalid live workflow content response')
             new_blob=observed.get('sha') if observed else None
             require(new_blob==blob,'workflow source differs from verified original default: '+path)
+            if blob is not None: source_blobs[path]=blob
             if path not in after or blob is None:
                 reason=('historical-registry-entry; absent-at-original-default-HEAD' if blob is None else
                         'source-present-identical-but-not-registered' if enabled else
@@ -2191,8 +2196,45 @@ def refresh_workflow_registry(session,state,*,enabled):
                 continue
             if (w.get('state')=='active')!=(after[path].get('state')=='active'):
                 deferred[path]='active' if w.get('state')=='active' else 'disabled_manually'
-        require(get_new_repo(state).get('default_branch')==default and
-                live_refs(repo).get('refs/heads/'+default)==sha,'default changed during registry audit')
+        def verify_binding():
+            observed_repo=get_new_repo(state)
+            require(observed_repo.get('id')==binding['repository_id'] and
+                    observed_repo.get('default_branch')==default and
+                    live_refs(repo).get('refs/heads/'+default)==sha,
+                    'repository/default changed during registry audit')
+        verify_binding()
+        # The exact source exists, but Actions can register it asynchronously.
+        # Rediscover only these source-proven paths, never dispatch/retrigger or
+        # manufacture a registry row. Keep every previously observed identity.
+        if enabled:
+            for delay in _WORKFLOW_REGISTRATION_DELAYS:
+                pending=set(source_blobs)-set(after)
+                if not pending: break
+                time.sleep(delay);verify_binding()
+                later=indexed(collect(f'repos/{repo}/actions/workflows',key='workflows'),live=True)
+                attempts+=1
+                require(all(path in later and later[path].get('id')==row.get('id') and
+                            later[path].get('name')==row.get('name') for path,row in after.items()),
+                        'workflow registry identity changed during rediscovery')
+                after=later;verify_binding()
+                for path in pending & set(after):
+                    gaps.pop(path,None)
+        # Recompute from the final registry observation, including workflows
+        # whose state changed while an unrelated registration was pending.
+        deferred={path: ('active' if before[path].get('state')=='active' else 'disabled_manually')
+                  for path in set(source_blobs)&set(after)
+                  if (before[path].get('state')=='active')!=(after[path].get('state')=='active')}
+        # Bind recreated numeric IDs to their original immutable source paths.
+        # This is migration evidence, NOT an automatic committed policy rewrite
+        # or permission to adopt historical runs with another workflow ID.
+        for path in sorted(set(source_blobs)&set(after)):
+            old=before[path];new=after[path]
+            if type(old.get('id')) is int and old['id']>0:
+                require(old.get('name')==new.get('name'), 'registered workflow name differs from reviewed source metadata')
+                mapping[path]={'original_id':old['id'],'registered_id':new['id'],
+                               'source_blob':source_blobs[path],'name':new.get('name'),
+                               'source_sha':sha,'repository_id':binding['repository_id']}
+        verify_binding()
     prior=state.get('unregistered_workflows',{})
     if prior and prior!=gaps:
         state.setdefault('workflow_registration_history',[]).append(prior)
@@ -2200,6 +2242,11 @@ def refresh_workflow_registry(session,state,*,enabled):
     state['archived_only_workflows']=sorted(set(archived))
     state['deferred_workflow_states']=deferred
     state['workflow_registry_source']=binding
+    previous_mapping=state.get('workflow_id_mapping',{})
+    if previous_mapping and previous_mapping!=mapping:
+        state.setdefault('workflow_id_mapping_history',[]).append(previous_mapping)
+    state['workflow_id_mapping']=mapping
+    state['workflow_registration_observation']={'attempts':attempts,'read_only':True,'ci_qualified':False}
     save_state(session,state)
     return after
 
@@ -2420,6 +2467,8 @@ def final_verify(session,state):
     report['actions_workflows_not_registered']=state.get('unregistered_workflows',{})
     report['actions_workflow_registration_complete']=not bool(state.get('unregistered_workflows'))
     report['workflow_registry_source']=state.get('workflow_registry_source')
+    report['workflow_id_mapping']=state.get('workflow_id_mapping',{})
+    report['workflow_registration_observation']=state.get('workflow_registration_observation')
     report['actions_left_disabled_for_manual_recovery']=bool(
         state.get('actions_left_disabled_for_manual_recovery'))
     report['actions_policy_deferred_while_disabled']=state.get(
