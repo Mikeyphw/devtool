@@ -11,6 +11,7 @@ import fcntl
 import os
 from pathlib import Path
 import stat
+import sys
 import tempfile
 from typing import Any
 
@@ -225,3 +226,19 @@ def install(root: Path, *, artifact: Path|None=None, digest: str|None=None,
         _write_state(root,pending)
         _atomic(root/'current.pyz',raw)
         return _recover(root,pending)
+
+
+def installed_main() -> int:
+    """Enter the immutable installed executable, not this wheel's bundled code."""
+    from .launcher_v4 import state_root
+    try:
+        root=_directory(state_root()/'installation',create=False)
+        stub=root/'launch.py'
+        _regular(stub)
+        require(stub.read_bytes()==STABLE_BOOT,'installed bootstrap drift')
+        # The stable bootstrap obtains the existing shared install lock and
+        # verifies the active executable and retained immutable copy itself.
+        os.execv(sys.executable,[sys.executable,'-I','-B',str(stub),*sys.argv[1:]])
+    except (OSError,ValueError,RuntimeError):
+        print('Installed Launcher unavailable or unverified; use a separately trusted installer.',file=sys.stderr)
+        return 2

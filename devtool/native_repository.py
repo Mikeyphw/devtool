@@ -13,6 +13,7 @@ from . import native_runtime_preflight as preflight
 from .native_source_identity import separate
 from .host_capabilities import canonical_host_path
 from .single_run import SingleRunLock
+from .transaction_worktree import preserve_private_checkout_executables
 
 
 class PreparationError(RuntimeError):
@@ -140,6 +141,7 @@ def detached_worktree(root: Path, destination: Path, commit: str, tree: str, *,
         if actual_tree != tree:
             raise PreparationError('RUNTIME_PINNED_TREE_MISMATCH')
         _git(root, 'worktree', 'add', '--detach', str(destination), commit, timeout=90)
+        preserve_private_checkout_executables(destination)
         if (_git(destination, 'rev-parse', 'HEAD') != commit or
             _git(destination, 'rev-parse', 'HEAD^{tree}') != tree or
             _git(destination, 'branch', '--show-current')):
@@ -190,6 +192,7 @@ def candidate_worktree(root: Path, destination: Path, pinned: dict[str,str], *, 
         args=['worktree','add']
         args+=([str(destination),branch] if plan['disposition']=='CREATE_EXISTING_BRANCH' else ['-b',branch,str(destination),commit])
         _git(root,*args,timeout=90)
+        preserve_private_checkout_executables(destination)
         result=prepare_plan(destination,pinned)
         if result['disposition']!='MATCHING':
             raise PreparationError('CANDIDATE_RESULT_UNVERIFIED')

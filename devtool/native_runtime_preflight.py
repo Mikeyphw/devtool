@@ -80,7 +80,8 @@ def _git(root: Path, *argv: str, timeout: int = 15) -> str:
         command = [_trusted_git_binary(), "-c", "core.fsmonitor=false",
                    "-c", "core.hooksPath=/dev/null", "-C", str(root), *argv]
         done = subprocess.run(command, env=_git_env(), capture_output=True,
-                              text=True, timeout=timeout, check=False)
+                              text=True, timeout=timeout, check=False,
+                              **({"umask": 0o077} if os.name == "posix" and argv[:2] == ("worktree", "add") else {}))
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise NativePreflightError("NATIVE_M2_REFUSED Git identity check failed") from exc
     if done.returncode:

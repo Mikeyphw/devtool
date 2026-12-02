@@ -211,6 +211,7 @@ def scaffold_overlay(repo: Path, payload: Path, plan: Path, output: Path, *,
         raise AdoptionError("Output must be a new regular path outside repo/payload")
     inventory = []
     data: dict[str, bytes] = {}
+    committed_modes: dict[str, int] = {}
     total = 0
     for item in changes:
         name, action = item["path"], item["action"]
@@ -228,7 +229,16 @@ def scaffold_overlay(repo: Path, payload: Path, plan: Path, output: Path, *,
         if action == "modify":
             if not tracked or not original.is_file() or original.is_symlink():
                 raise AdoptionError("Modified path must be a tracked regular source")
-            # Check the committed blob matches the source bytes, including mode.
+            # The byte-only scaffold plan has no authority to change a Git
+            # mode. Use the exact committed tree mode, never the payload's
+            # umask-dependent filesystem mode. Historical archives stay intact.
+            raw = _git(root, "--literal-pathspecs", "ls-tree", "-z", expected_head, "--", name)
+            header, separator, tracked_name = raw.rstrip("\0").partition("\t")
+            fields = header.split()
+            if (not separator or tracked_name != name or len(fields) != 3
+                    or fields[1] != "blob" or fields[0] not in ("100644", "100755")):
+                raise AdoptionError("Modified path has unsupported or ambiguous committed mode")
+            committed_modes[name] = int(fields[0], 8)
             before = original.read_bytes()
             if hashlib.sha256(before).hexdigest() != hashlib.sha256(
                     subprocess.run(["git", "-C", str(root), "show", f"HEAD:{name}"],
@@ -280,7 +290,8 @@ def scaffold_overlay(repo: Path, payload: Path, plan: Path, output: Path, *,
                 for name in sorted(data):
                     info = zipfile.ZipInfo(name, (2026, 11, 14, 0, 0, 0))
                     info.compress_type = zipfile.ZIP_DEFLATED
-                    info.external_attr = 0o100644 << 16
+                    info.create_system = 3
+                    info.external_attr = committed_modes.get(name, 0o100644) << 16
                     z.writestr(info, data[name])
             f.flush()
             os.fsync(f.fileno())

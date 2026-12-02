@@ -175,9 +175,11 @@ def test_real_native_package_apply_resume_and_replay(tmp_path,executables):
     import os,shutil
     from devtool.launcher_contract_v3 import LAUNCHER_CONTRACT_VERSION
     # Copy tracked Python runtime bytes into an independent reviewed fixture.
-    # Works during native precommit tests too: staged new files are in ls-files.
+    # Native precommit validation may precede indexing reviewed additions.
     runtime=tmp_path/'runtime';runtime.mkdir();git(runtime,'init','-b','main');git(runtime,'config','user.email','test@example.invalid');git(runtime,'config','user.name','Fixture');git(runtime,'remote','add','origin','https://github.com/Mikeyphw/devtool.git')
-    names=set(git(ROOT,'ls-files','devtool').splitlines())|{'devtool/'+n+'.py' for n in ('launcher_v4','launcher_v4_package','launcher_v4_install','launcher_v4_native')}
+    names=set(git(ROOT,'ls-files','devtool').splitlines())|{'devtool/'+n+'.py' for n in ('launcher_v4','launcher_v4_package','launcher_v4_install','launcher_v4_native',
+                    'launcher_v4_author','launcher_v4_recovery','launcher_v4_migrate','launcher_v4_lifecycle',
+                    'launcher_v4_plan','ci24_profiles','ci24_hooklab')}
     for name in sorted(names):
         path=runtime/name;path.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,path)
     git(runtime,'add','.');git(runtime,'commit','-m','Disposable runtime fixture')

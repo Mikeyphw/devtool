@@ -24,6 +24,7 @@ from .actions_dispatch import _durable_record, dispatch_workflow, GitHubDispatch
 from .actions_pipeline import _source, _git
 from .actions_runs import _normalize_run
 from . import ci_tree_evidence as tree_evidence
+from . import ci24_profiles as ci24_profiles
 from .actions_artifacts import artifact_list, download_artifact, verify_download
 from .g3r_evidence_gate import evaluate as verify_native
 from .final_seal import final_seal_report, FINAL_SEAL_SCHEMA_VERSION
@@ -31,7 +32,7 @@ from .g3r_evidence_generate import generate as generate_native
 from .github_actions import GitHubActionsClient, GitHubActionsError, GitHubGatewayReadUnavailable, resolve_repository, resolve_token
 from .remed_r04b_fixed_point import G3R_REAL_SUBSTRATE_CARRY
 
-WORKFLOW = 'devtool-full-repository-pytest.yml'
+WORKFLOW = ci24_profiles.DEVTOOL.workflow  # historical Devtool compatibility alias
 G3R_REMOTE_WORKFLOW = 'devtool-g3r-current-evidence.yml'
 G3R_REMOTE_JOB = 'android-g1-hosted'
 G3R_REMOTE_ARTIFACT = 'g3r-android-g1-hosted'
@@ -150,9 +151,15 @@ def _client(root: Path) -> tuple[GitHubActionsClient, str]:
 def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
                slug: str | None = None) -> dict[str, Any]:
     head, branch = _identity(root)
+    if client is None or slug is None:
+        client, slug = _client(root)
+    provider = ci24_profiles.profile_for(slug)
+    workflow = provider.workflow
     # The new PR lane must be adopted even while its registration is pending.
     # Historical source and explicit main qualification retain manual dispatch.
-    workflow_path = root / '.github/workflows' / WORKFLOW
+    if branch != 'main' and provider.pr_workflow:
+        raise GitHubActionsError('CI24 reusable PR source; use ci24-track --pr-number, no manual dispatch')
+    workflow_path = root / '.github/workflows' / workflow
     if branch != 'main' and workflow_path.is_file():
         from .host_capabilities import canonical_host_path
         if workflow_path.is_symlink() or canonical_host_path(workflow_path).resolve() != canonical_host_path(workflow_path):
@@ -176,12 +183,13 @@ def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
                                       'source_sha': head})
         if client is None or slug is None:
             client, slug = _client(root)
+        ci24_profiles.bind(root,head,provider)
         # Read-only GitHub and workflow validation first: errors here cannot
         # have dispatched anything. Avoid poisoning a source with a fake receipt.
-        plan = dispatch_workflow(client, slug, WORKFLOW, branch, {}, execute=False,
+        plan = dispatch_workflow(client, slug, workflow, branch, {}, execute=False,
                                  expected_source_sha=head)
         if (plan.get('pre_dispatch_sha') != head
-            or plan.get('workflow_path') != f'.github/workflows/{WORKFLOW}'
+            or plan.get('workflow_path') != f'.github/workflows/{workflow}'
             or type(plan.get('workflow_id')) is not int):
             raise GitHubActionsError('CI24 read-only preflight identity mismatch; no dispatch attempted')
         # Only main may reuse independently verified prior tree evidence. PR
@@ -197,16 +205,16 @@ def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
             raise GitHubActionsError('Existing exact-source CI24 run without a correlated native receipt; inspect, never redispatch')
         record = {'schema': 1, 'kind': 'ci24', 'repo_root': str(root.resolve()),
                   'source_sha': head, 'branch': branch, 'repository': slug,
-                  'workflow': WORKFLOW, 'workflow_id': plan['workflow_id'],
+                  'workflow': workflow, 'provider':provider.id, 'workflow_id': plan['workflow_id'],
                   'state': 'DISPATCH_OUTCOME_UNKNOWN', 'preflight_failures': previous_failures,
                   'qualified_release': False, 'run_id': None, 'request_id': None}
         _save(root, head, 'ci24', record)  # Durable before the POST path.
         try:
-            result = dispatch_workflow(client, slug, WORKFLOW, branch, {}, execute=True,
+            result = dispatch_workflow(client, slug, workflow, branch, {}, execute=True,
                                        expected_source_sha=head)
             if result.get('pre_dispatch_sha') != head:
                 raise GitHubActionsError('Dispatch result differs from expected source; cannot correlate')
-            if (result.get('workflow_path') != f'.github/workflows/{WORKFLOW}'
+            if (result.get('workflow_path') != f'.github/workflows/{workflow}'
                 or result.get('workflow_id') != plan['workflow_id']):
                 raise GitHubActionsError('Dispatch result workflow identity mismatch')
             record.update(request_id=result.get('request_id'),
@@ -245,7 +253,7 @@ def _ci24_pr_run(raw, record):
     if (raw.get('run_attempt') != 1 or raw.get('event') != 'pull_request' or raw.get('head_sha') != record['source_sha']
             or raw.get('head_branch') != record['branch']
             or raw.get('workflow_id') != record['workflow_id']
-            or raw.get('path') != f'.github/workflows/{WORKFLOW}'
+            or raw.get('path') != f".github/workflows/{record['workflow']}"
             or (raw.get('repository') or {}).get('full_name', '').casefold() != record['repository'].casefold()
             or not isinstance(prs, list) or len(prs) != 1
             or not isinstance(prs[0], dict) or prs[0].get('number') != record['pr_number']
@@ -260,6 +268,8 @@ def ci24_adopt_pr(root: Path, *, pr_number: int, client=None, slug=None):
     head, branch = _identity(root)
     if client is None or slug is None:
         client, slug = _client(root)
+    provider=ci24_profiles.profile_for(slug)
+    workflow_name=provider.workflow_for('pull_request')
     with _lock(root, head, 'ci24'):
         path = _state_path(root, head, 'ci24')
         if path.exists() or path.is_symlink():
@@ -269,14 +279,15 @@ def ci24_adopt_pr(root: Path, *, pr_number: int, client=None, slug=None):
                 raise GitHubActionsError('Existing CI24 receipt contradicts requested PR; no rebind')
             return _public_ci(record)
         _ci24_pr_binding(client, slug, pr_number, head, branch)
-        workflow = client.workflow(slug, WORKFLOW)
+        ci24_profiles.bind(root,head,provider)
+        workflow = client.workflow(slug, workflow_name)
         wid = workflow.get('id')
         if (type(wid) is not int or wid <= 0 or workflow.get('state') != 'active'
-                or workflow.get('path') != f'.github/workflows/{WORKFLOW}'):
+                or workflow.get('path') != f'.github/workflows/{workflow_name}'):
             raise GitHubActionsError('CI24 PR workflow identity mismatch')
         record = {'schema': 1, 'kind': 'ci24', 'repo_root': str(root.resolve()),
                   'source_sha': head, 'branch': branch, 'repository': slug,
-                  'workflow': WORKFLOW, 'workflow_id': wid, 'event': 'pull_request',
+                  'workflow': workflow_name, 'provider':provider.id, 'workflow_id': wid, 'event': 'pull_request',
                   'pr_number': pr_number, 'state': 'WAITING_PR_RUN',
                   'qualified_release': False, 'run_id': None, 'request_id': None,
                   'run_correlated': False}
@@ -483,6 +494,12 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
                    identity: int) -> dict[str, Any]:
     if type(identity) is not int or identity <= 0:
         raise GitHubActionsError('An explicit positive GitHub run ID is required')
+    provider=ci24_profiles.profile_for(slug)
+    event=record.get('event','workflow_dispatch')
+    expected_workflow=provider.workflow_for(event)
+    if record.get('workflow',expected_workflow)!=expected_workflow or record.get('provider',provider.id)!=provider.id:
+        raise GitHubActionsError('CI24 receipt provider differs')
+    ci24_profiles.bind(root,record['source_sha'],provider)
     phase_started = monotonic()
     def checkpoint(name: str) -> None:
         nonlocal phase_started
@@ -515,28 +532,31 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
     jobs = validate_jobs(scoped_client.run_attempt_jobs(slug, identity, 1), identity, 1,
                          require_ids=True)
     checkpoint('jobs-fetch')
-    shards: set[int] = set()
-    summary = 0
+    job_names=[]
+    expected_jobs=provider.jobs(event)
+    skipped_jobs=provider.skipped_jobs(event)
     for job in jobs:
-        if job.get('run_attempt') not in (None, 1) or job.get('conclusion') != 'success' or job.get('status') != 'completed':
+        name=str(job.get('name') or '')
+        if name not in expected_jobs:
+            if event=='pull_request' and provider.pr_prefix and not name.startswith(provider.pr_prefix):
+                continue  # unrelated parent-workflow jobs are not CI24 proof
+            raise GitHubActionsError('Unexpected CI matrix job: '+name)
+        expected_conclusion='skipped' if name in skipped_jobs else 'success'
+        if job.get('run_attempt') not in (None, 1) or job.get('conclusion') != expected_conclusion or job.get('status') != 'completed':
             raise GitHubActionsError('Non-success, wrong-attempt or incomplete CI job')
-        match = EXPECTED_JOB.fullmatch(str(job.get('name') or ''))
-        if match:
-            shard = int(match.group(1))
-            if shard in shards:
-                raise GitHubActionsError('Duplicate CI shard job')
-            shards.add(shard)
-        elif job.get('name') == 'Summarize all 24 shards (fail closed)':
-            summary += 1
-        else:
-            raise GitHubActionsError('Unexpected CI matrix job: '+str(job.get('name')))
-    if shards != set(range(1, 25)) or summary != 1 or len(jobs) != 25:
+        if name in job_names:
+            raise GitHubActionsError('Duplicate CI shard job')
+        job_names.append(name)
+    if set(job_names)!=expected_jobs:
         raise GitHubActionsError('CI is missing or duplicating shard/summary jobs')
     catalog = artifact_list(scoped_client, slug, identity)['artifacts']
     checkpoint('artifact-list')
+    if event=='pull_request' and provider.artifact_prefixes:
+        catalog=[a for a in catalog if a['name'].startswith(provider.artifact_prefixes)]
     names = [a['name'] for a in catalog]
-    if len(catalog) != 25 or set(names) != EXPECTED_ARTIFACTS:
-        raise GitHubActionsError('CI24 artifact set does not contain exactly 24 shards and one summary')
+    expected_artifacts=provider.artifacts(identity)
+    if len(catalog) != len(expected_artifacts) or set(names) != expected_artifacts:
+        raise GitHubActionsError('CI24 artifact set does not contain the exact reviewed provider evidence')
     if not all(re.fullmatch(r'sha256:[a-fA-F0-9]{64}', str(a.get('digest') or '')) for a in catalog):
         raise GitHubActionsError('CI24 artifact missing authenticated archive SHA256')
     # Every shard's archive is independently hashed against authenticated GitHub
@@ -545,7 +565,8 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
     # evidence; fresh qualification demands all 25 archive bytes.
     verified_archives = {}
     shard_receipts = []
-    summary_artifact = next(a for a in catalog if a['name'] == 'devtool-full-pytest-summary')
+    summary_artifact = next(a for a in catalog if a['name'] == provider.summary_name(identity))
+    archive_paths={}
     registered = None
     for index, artifact in enumerate(sorted(catalog, key=lambda a: a['name']), 1):
         try:
@@ -559,9 +580,10 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
             proven.get('sha256') != artifact['digest'].split(':', 1)[1].lower()):
             raise GitHubActionsError('CI24 shard archive byte/digest verification failed')
         verified_archives[artifact['name']] = proven['sha256']
+        archive_paths[artifact['name']]=Path(proven['file'])
         if artifact['id'] == summary_artifact['id']:
             registered = proven
-        else:
+        elif provider.id==ci24_profiles.DEVTOOL.id:
             shard_name = artifact['name']
             match = re.fullmatch(r'devtool-full-shard-([1-9]|1[0-9]|2[0-4])', shard_name)
             if not match:
@@ -570,40 +592,48 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
                                   int(match.group(1)), record['source_sha'], slug))
         if index % 6 == 0:
             checkpoint('artifact-bytes-'+str(index))
-    checkpoint('all-25-artifact-archives')
+    checkpoint('all-'+str(len(catalog))+'-artifact-archives')
     if not registered or not registered.get('archive_verified'):
         raise GitHubActionsError('CI summary archive integrity not proven')
-    path = Path(registered['file'])
-    with ZipFile(path) as z:
-        if 'summary.json' not in z.namelist() or z.namelist().count('summary.json') != 1:
-            raise GitHubActionsError('CI summary.json absent or ambiguous')
-        if z.getinfo('summary.json').file_size > 128 * 1024:
-            raise GitHubActionsError('CI24 summary exceeds bounded JSON size')
-        with z.open('summary.json') as f:
-            raw_summary = f.read(128 * 1024 + 1)
-            if len(raw_summary) > 128 * 1024:
-                raise GitHubActionsError('CI24 summary inflated beyond bounded JSON size')
-            data = json.loads(raw_summary)
-    if not isinstance(data, dict) or any([
-        data.get('schema_version') != 1, data.get('status') != 'PASS',
-        data.get('source_sha') != record['source_sha'], data.get('expected_shards') != 24,
-        data.get('present_shards') != 24, data.get('formal_release_qualified') is not False,
-        type(data.get('total_modules')) is not int or data['total_modules'] <= 0,
-        data.get('covered_modules') != data.get('total_modules'),
-        type(data.get('tests')) is not int or data['tests'] <= 0,
-        data.get('failures') != 0, data.get('errors') != 0,
-        data.get('issues') != [], data.get('failed_modules') != [],
-    ]):
-        raise GitHubActionsError('CI summary is not a complete exact-source 24-shard PASS')
-    if len(shard_receipts) != 24:
-        raise GitHubActionsError('CI24 shard evidence inventory incomplete')
-    all_modules = [name for r in shard_receipts for name in r['modules']]
-    inventories = {(r['inventory_count'], r['inventory_sha256']) for r in shard_receipts}
-    if (len(set(all_modules)) != len(all_modules) or
-        len(inventories) != 1 or next(iter(inventories))[0] != data['total_modules'] or
-        len(all_modules) != data['total_modules'] or
-        sum(r['tests'] for r in shard_receipts) != data['tests']):
-        raise GitHubActionsError('CI24 24 shard receipts disagree with complete summary')
+    if provider.id==ci24_profiles.ICERAVEN.id:
+        evidence=ci24_profiles.verify_iceraven(root,record['source_sha'],identity,archive_paths)
+    elif provider.id==ci24_profiles.HOOKLAB.id:
+        from .ci24_hooklab import verify
+        evidence=verify(root,record['source_sha'],identity,event,archive_paths)
+    else:
+        path = Path(registered['file'])
+        with ZipFile(path) as z:
+            if 'summary.json' not in z.namelist() or z.namelist().count('summary.json') != 1:
+                raise GitHubActionsError('CI summary.json absent or ambiguous')
+            if z.getinfo('summary.json').file_size > 128 * 1024:
+                raise GitHubActionsError('CI24 summary exceeds bounded JSON size')
+            with z.open('summary.json') as f:
+                raw_summary = f.read(128 * 1024 + 1)
+                if len(raw_summary) > 128 * 1024:
+                    raise GitHubActionsError('CI24 summary inflated beyond bounded JSON size')
+                data = json.loads(raw_summary)
+        if not isinstance(data, dict) or any([
+            data.get('schema_version') != 1, data.get('status') != 'PASS',
+            data.get('source_sha') != record['source_sha'], data.get('expected_shards') != 24,
+            data.get('present_shards') != 24, data.get('formal_release_qualified') is not False,
+            type(data.get('total_modules')) is not int or data['total_modules'] <= 0,
+            data.get('covered_modules') != data.get('total_modules'),
+            type(data.get('tests')) is not int or data['tests'] <= 0,
+            data.get('failures') != 0, data.get('errors') != 0,
+            data.get('issues') != [], data.get('failed_modules') != [],
+        ]):
+            raise GitHubActionsError('CI summary is not a complete exact-source 24-shard PASS')
+        if len(shard_receipts) != 24:
+            raise GitHubActionsError('CI24 shard evidence inventory incomplete')
+        all_modules = [name for r in shard_receipts for name in r['modules']]
+        inventories = {(r['inventory_count'], r['inventory_sha256']) for r in shard_receipts}
+        if (len(set(all_modules)) != len(all_modules) or
+            len(inventories) != 1 or next(iter(inventories))[0] != data['total_modules'] or
+            len(all_modules) != data['total_modules'] or
+            sum(r['tests'] for r in shard_receipts) != data['tests']):
+            raise GitHubActionsError('CI24 24 shard receipts disagree with complete summary')
+        ci24_profiles.verify_devtool_roster(root,record['source_sha'],shard_receipts)
+        evidence={'tests':data['tests'],'modules':data['total_modules'],'summary_json_sha256':hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()}
     # Reobserve the actual GitHub run after all local and remote artifact proofs.
     # The frozen snapshot is an optimization, NEVER an authority across runs.
     final_raw = client.get_run(slug, identity)
@@ -614,14 +644,13 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
     _ci24_assert_same_remote_run(run, final_remote)
     checkpoint('final-remote')
     return {'status': 'PASS_CI24_VERIFIED', 'run_id': identity,
-            'run_attempt': 1, 'jobs_verified': 25, 'shards_verified': 24,
-            'artifact_metadata_verified': 25, 'artifact_archives_verified': 25,
+            'run_attempt': 1, 'jobs_verified': len(job_names), 'shards_verified': 24,
+            'artifact_metadata_verified': len(catalog), 'artifact_archives_verified': len(verified_archives),
             'shard_archives_verified': 24,
             'artifact_archive_sha256': verified_archives,
             'summary_archives_verified': 1,
             'summary_archive_sha256': registered['sha256'],
-            'summary_json_sha256': hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest(),
-            'tests': data['tests'], 'modules': data['total_modules'], 'complete': True}
+            **evidence, 'complete': True}
 
 
 def _ci24_failure_code(exc: BaseException) -> str:

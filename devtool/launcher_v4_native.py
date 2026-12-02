@@ -25,9 +25,9 @@ from .native_interfaces import bound_session, execution_inventory
 
 PROTOCOL = 'devtool.launcher-native.v1'
 ACTIONS = ('check','inventory','policy','capabilities','qualification','recovery-plan',
-           'status','report','resume','apply','recover','adopt','deliver','ci','ci24')
+           'status','report','resume','apply','recover','adopt','deliver','ci','ci24','diagnose','lifecycle')
 SESSION_ACTIONS = {'status','report','resume','deliver','ci','ci24'}
-MUTATING = {'apply','recover','adopt','deliver','ci','ci24'}
+MUTATING = {'apply','recover','adopt','deliver','ci','ci24','lifecycle'}
 
 
 def session_for(repo: Path, package: Package, entry: str, sid: str) -> dict:
@@ -169,6 +169,53 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
     """
     import importlib.util
     source=manifest['source']['source_sha']
+    from . import launcher_v4_package as contract
+    if profile.get('schema')==contract.FORWARD_SCHEMA:
+        repository=manifest['source']['repository']
+        require(manifest['plan']==contract.validation_profile(profile,repository,manifest['plan']['changes']),
+                'forward validation contract differs')
+        if profile['recipe'] is not None:
+            baseline={'schema':contract.RECIPE_SCHEMA,'recipe':profile['recipe'],'dependencies':[],
+                      'local_pytest':[],'hosted_pytest':[],'hosted_provider':'none'}
+            # Verify baseline's own input roster using the exact source, but
+            # let the combined profile own changed-test coverage.
+            baseline_manifest={**manifest,'plan':contract.validation_profile(baseline,repository,[])}
+            verify_profile_source(repo,baseline_manifest,payload,baseline,dependencies=False)
+        for path in profile['local_unittest']:
+            if path not in payload:
+                result=_git(repo,'ls-tree',source,'--',path).splitlines()
+                require(len(result)==1 and result[0].split('\t',1)[-1]==path
+                        and result[0].split()[0] in ('100644','100755')
+                        and result[0].split()[1]=='blob','declared unittest module missing from reviewed postimage')
+        if dependencies:
+            missing=[name for name in profile['dependencies'] if importlib.util.find_spec(name) is None]
+            require(not missing,'required local validation dependency missing: '+','.join(missing))
+        return {'local_required':len(manifest['plan']['validation']['tests']),
+                'hosted_modules':0,'hosted_provider':'none','hosted_acceptance':'NOT_APPLICABLE'}
+    if profile.get('schema')==contract.RECIPE_SCHEMA:
+        repository=manifest['source']['repository']
+        require(manifest['plan']==contract.validation_profile(profile,repository,manifest['plan']['changes']),
+                'recipe validation contract differs')
+        scripts,discovery=contract.recipe_requirements(profile,repository)
+        # Read only exact source objects and the reviewed postimage delta.
+        # Git output uses NUL delimiters to avoid quoting/path confusion.
+        from .launcher_v4_author import _git_bytes
+        def regular_paths(root):
+            raw=_git_bytes(repo,'ls-tree','-r','-z',source,'--',root,limit=8*1024*1024)
+            result=set()
+            for row in raw.split(b'\0'):
+                if not row: continue
+                meta,name=row.split(b'\t',1);mode,kind,_=meta.decode('ascii').split()
+                if mode in ('100644','100755') and kind=='blob':
+                    result.add(name.decode('utf-8'))
+            return result
+        for script in scripts:
+            require(script in payload or script in regular_paths(script),'required recipe script absent')
+        for root,pattern in discovery:
+            require(any(contract.recipe_covered(path,[(root,pattern)]) for path in regular_paths(root)|set(payload)),
+                    'required recipe discovery roster empty')
+        return {'local_required':len(contract.recipe_tests(profile,repository)),
+                'hosted_modules':0,'hosted_provider':'none','hosted_acceptance':'NOT_APPLICABLE'}
     modules={x.split('::')[0] for x in profile['local_pytest']}|set(profile['hosted_pytest'])
     for path in sorted(modules):
         if path not in payload:
@@ -194,17 +241,18 @@ def execute(args, package: Package) -> tuple[int,dict]:
     v3.verify_manifest(m)
     action=args.action
     require(action in ACTIONS,'unknown native route')
+    require(action in ('diagnose','lifecycle') or not (getattr(args,'primary',None) or getattr(args,'approve_prepare',False)),'unexpected preparation route')
     require(action not in MUTATING or entry==package.current,'historical operation cannot mutate')
     require(action!='apply' or args.approve_apply,'explicit native apply approval required')
     require(action!='deliver' or args.approve_remote,'explicit remote approval required')
-    require((action in ('recover','adopt')) == args.approve_recovery,'explicit native recovery/adoption approval required only for recovery routes')
+    require(action=='lifecycle' or (action in ('recover','adopt')) == args.approve_recovery,'explicit native recovery/adoption approval required only for recovery routes')
     explicit_artifact=bool(args.recovery_artifact and args.recovery_sha256)
     require(bool(args.recovery_artifact)==bool(args.recovery_sha256) and (not explicit_artifact or action in ('recover','adopt')),'invalid original artifact binding')
     require(action not in ('recover','adopt') or explicit_artifact or package.protocol==PROJECT_SCHEMA,'original native artifact and independent digest required')
     require(bool(args.preallocation_proof)==bool(args.preallocation_sha256) and (args.preallocation_proof is None or action=='recover'),'invalid preallocation proof route')
-    require(not args.approve_remote or action in ('apply','deliver'),'remote approval is not valid on this route')
-    require(not args.approve_apply or action=='apply','apply approval is not valid on this route')
-    require(not args.ci24 or (action in ('apply','deliver') and args.approve_remote),'CI24 continuation requires remote delivery approval')
+    require(not args.approve_remote or action in ('apply','deliver','lifecycle'),'remote approval is not valid on this route')
+    require(not args.approve_apply or action in ('apply','lifecycle'),'apply approval is not valid on this route')
+    require(not args.ci24 or (action in ('apply','deliver','lifecycle') and args.approve_remote),'CI24 continuation requires remote delivery approval')
     require(action not in SESSION_ACTIONS or args.session_id,'exact native session id required')
     require(action in SESSION_ACTIONS or args.session_id is None,'unexpected session id')
     require(1<=args.checks<=60 and 1<=args.interval<=120 and 1<=args.ci24_checks<=960,'invalid polling bounds')
@@ -215,6 +263,9 @@ def execute(args, package: Package) -> tuple[int,dict]:
     require(_git(runtime,'rev-parse',provenance['source_sha']+'^{tree}')==provenance['source_tree']
             and _git(runtime,'rev-parse',provenance['source_sha']+':devtool/launcher_contract_v3.py')==provenance['module_blob']
             and _git(runtime,'rev-parse',provenance['source_sha']+':devtool/core_cli_schema.json')==provenance['schema_blob'], 'original runtime provenance differs')
+    if action in ('diagnose','lifecycle'):
+        from .launcher_v4_lifecycle import operate
+        return operate(args,package)
     actual=current_source(repo,m,clean=(action in MUTATING and action!='recover') or action=='check')
     profile=package.profile(entry)
     if profile is not None and action in ('check','apply','policy'):
@@ -271,6 +322,17 @@ def execute(args, package: Package) -> tuple[int,dict]:
             return 0,{'session':record,'adopted':False,'operation_replayed':False}
         adopted=v3.native_adopt_committed(repo,runtime,args.recovery_artifact,actual['source_sha'],base=m['delivery']['base'])
         return 0,{'session':session_for(repo,package,entry,adopted['id']),'adopted':True,'operation_replayed':False}
+    if args.ci24 and action in ('apply','deliver'):
+        # Refuse unsupported or drifted CI24 before any native apply or remote
+        # push. The lifecycle route uses the same reviewed provider admission.
+        from . import ci24_profiles as providers
+        provider=providers.profile_for(m['source']['repository'])
+        providers.bind(repo,m['source']['source_sha'],provider)
+        require(not set(payload).intersection(dict(provider.pins)), 'CI24 producer changes require separate review')
+        if provider.id==providers.ICERAVEN.id:
+            require(not any(path.startswith('tests/') and path.endswith('.py') for path in payload),
+                    'CI24 unittest roster changes require separate review')
+        if action=='deliver': providers.bind(repo,actual['source_sha'],provider)
     if action=='apply':
         v3.check_source(repo,m)
         prove_post_tree(repo,m,payload,package.entry(entry)['post_tree'])
@@ -323,6 +385,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument('--approve-transition',action='store_true');p.add_argument('--result',type=Path,required=True)
     p.add_argument('--approve-recovery',action='store_true');p.add_argument('--recovery-artifact',type=Path);p.add_argument('--recovery-sha256')
     p.add_argument('--preallocation-proof',type=Path);p.add_argument('--preallocation-sha256')
+    p.add_argument('--primary',type=Path);p.add_argument('--approve-prepare',action='store_true')
     return p
 
 
@@ -331,7 +394,7 @@ def main(argv=None) -> int:
     data={};rc=2
     try:
         package=load(args.package,args.sha256)
-        if args.action=='apply' and package.kind=='cumulative':
+        if args.action in ('apply','lifecycle') and package.kind=='cumulative':
             from .launcher_v4_package import verify_transition
             require(args.approve_transition and args.predecessor is not None,'explicit cumulative predecessor required')
             verify_transition(load(args.predecessor,package.previous),package)

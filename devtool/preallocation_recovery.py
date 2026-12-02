@@ -147,6 +147,72 @@ def _archive(repo: Path, proof: dict) -> dict:
     return {'sha256': _sha(raw), 'manifest_scope': proof['manifest_scope'], 'operation_id': proof['operation_id']}
 
 
+def _verified_partial_cleanup(repo: Path, doc: dict, rows: list) -> bool:
+    """Recognize only native local cleanup's protected no-op / absent outcomes.
+
+    LIFE emits ``partial`` whenever at least one candidate is protected.
+    That status alone proves nothing: verify the producer's complete action
+    roster, receipt identity and deletion accounting. Never reinterpret failed,
+    incomplete, opaque, remote, or evidence-invalidating cleanup as harmless.
+    The original receipt and its protected status remain unchanged.
+    """
+    from .cleanup_lifecycle import _digest
+    from .repository_identity import build_repository_identity
+
+    if (set(doc) != {'receipt_id', 'plan_id', 'repository_id', 'scope', 'destination',
+                     'status', 'results', 'reclaimed_bytes', 'invalidated_evidence_ids', 'tombstones'}
+            or doc['status'] != 'partial'
+            or not isinstance(doc['plan_id'], str)
+            or not re.fullmatch(r'cleanup-plan:[0-9a-f]{32}', doc['plan_id'])
+            or doc['repository_id'] != build_repository_identity(repo).fingerprint
+            or type(doc['reclaimed_bytes']) is not int or doc['reclaimed_bytes'] < 0
+            or not isinstance(doc['tombstones'], list)):
+        return False
+    payload = {k: doc[k] for k in ('plan_id', 'status', 'results', 'reclaimed_bytes')}
+    if doc['receipt_id'] != 'cleanup-receipt:' + _digest(payload)[:32]:
+        return False
+    seen = set()
+    resources = set()
+    removed = {}
+    reclaimed = 0
+    protected = False
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {'action_id', 'resource_id', 'path',
+                'status', 'reclaimed_bytes', 'reason', 'postcondition'}
+                or not isinstance(row['action_id'], str)
+                or not re.fullmatch(r'cleanup:[0-9a-f]{32}', row['action_id'])
+                or not isinstance(row['resource_id'], str)
+                or not re.fullmatch(r'generated:[0-9a-f]{32}', row['resource_id'])
+                or row['action_id'] in seen or row['resource_id'] in resources
+                or not isinstance(row['path'], str) or not Path(row['path']).is_absolute()
+                or '\0' in row['path'] or not isinstance(row['reason'], str)
+                or type(row['reclaimed_bytes']) is not int or row['reclaimed_bytes'] < 0):
+            return False
+        seen.add(row['action_id'])
+        resources.add(row['resource_id'])
+        if row['status'] == 'protected':
+            if row['reclaimed_bytes'] != 0 or row['postcondition'] != '' or not row['reason']:
+                return False
+            protected = True
+        elif row['status'] == 'applied' and row['postcondition'] == 'absent':
+            removed[row['action_id']] = (row['resource_id'], row['path'])
+            reclaimed += row['reclaimed_bytes']
+        else:
+            return False
+    tombstones = {}
+    for tombstone in doc['tombstones']:
+        if (not isinstance(tombstone, dict) or set(tombstone) != {'resource_id', 'candidate_id',
+                'path', 'owner', 'provider', 'destination', 'reason', 'source_snapshot'}
+                or not isinstance(tombstone['candidate_id'], str)
+                or tombstone['candidate_id'] in tombstones
+                or tombstone['destination'] != 'local'
+                or tombstone['reason'] != 'cleanup-plan-applied'
+                or not isinstance(tombstone['source_snapshot'], dict)):
+            return False
+        tombstones[tombstone['candidate_id']] = (tombstone['resource_id'], tombstone['path'])
+    return protected and reclaimed == doc['reclaimed_bytes'] and tombstones == removed
+
+
 def _receipts(repo: Path, catalog, proof: dict) -> list[dict]:
     from .storage_layout import cleanup_receipt_read_dirs
     from .host_capabilities import canonical_host_path
@@ -174,10 +240,12 @@ def _receipts(repo: Path, catalog, proof: dict) -> list[dict]:
         rows = doc.get('results')
         _need(doc.get('receipt_id') == pin['receipt_id'] and doc['receipt_id'] not in receipt_ids and
               doc.get('scope') == 'user-global' and doc.get('destination') == 'local' and
-              doc.get('status') == 'applied' and doc.get('invalidated_evidence_ids') == [] and
+              doc.get('invalidated_evidence_ids') == [] and
               isinstance(rows, list) and len(rows) == pin['result_count'] and
-              all(isinstance(row, dict) and row.get('status') == 'applied' and
-                  row.get('postcondition') == 'absent' for row in rows), 'PREALLOCATION_RECEIPT_EFFECT_UNPROVEN')
+              ((doc.get('status') == 'applied' and
+                all(isinstance(row, dict) and row.get('status') == 'applied' and
+                    row.get('postcondition') == 'absent' for row in rows)) or
+               _verified_partial_cleanup(repo, doc, rows)), 'PREALLOCATION_RECEIPT_EFFECT_UNPROVEN')
         receipt_ids.add(doc['receipt_id'])
         result.append(dict(pin))
     return sorted(result, key=lambda item: item['attachment_id'])

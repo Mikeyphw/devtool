@@ -36,8 +36,8 @@ Use `baseline.json`, `inventory.json`, `incident-map.json` and `ARCHITECTURE.md`
 | M23 | E | Private Showcase v3 | Reference data-only package independently qualified; immutable canonical v2 unchanged. |
 | M24 | E | Authoring simplification | Verified copy or exact predecessor, source-bound payload, data updates, reproducible exact package and native integration tests; no shared edits in ordinary project work. |
 | M25 | F | Compatibility | Legacy v3 immutable packages and native ZIP/PYZ semantics preserved; explicit protocol negotiation/refusal, no silent repin. |
-| M26 | F | Consumer migration | Showcase/Devtool, HookLab/AutoNexus, BakaSU/AST, MMRL/ObtainX, XBSctl/xdm-xgo, remaining registered projects; preserve every historical byte, receipt, PR and pending session. |
-| M27 | F | Retire duplicate code | Remove active duplication only after equivalent native/Launcher behavior, source and migration proof; do not delete legacy packages. |
+| M26 | F | Forward consumer adoption | Every subsequent ordinary project delivery uses the shared deterministic declarative author. Representative real consumer packages and native sessions establish compatibility; no conversion of completed historical deliveries or hunting obsolete source solely to repackage them. Unsupported validation or source shapes require reviewed native support, never downgraded checks. |
+| M27 | F | Forward duplicate retirement | Newly authored project data packages contain zero embedded Launcher orchestration. Measure equivalent archive/bootstrap sizes and shared-runtime amortization; preserve old executable formats and pending sessions without republishing or deleting them. |
 | M28 | G | Independent qualification | Exact core and Launcher artifacts, actual native lifecycle/fault tests, data package/integrity/installation, applicable host/CI/CI24/device/release separately; no local Gradle. |
 | M29 | G | Controlled promotion | Independent final release verification; explicit permission for canonical Showcase/governance publication; immutable archives and continuity. |
 
@@ -61,3 +61,11 @@ reviewed upstream integration that requires two parents, use the native
 Git graph and existing delivery sessions, approval and CI authority; it does not
 change ordinary data packages or legacy overlay semantics. Owner delivery and
 hosted acceptance remain separate.
+
+## Batch F — forward adoption (owner-directed scope)
+
+See [BATCH_F.md](BATCH_F.md). Historical archives, their exact digests, native
+sessions, and qualified receipts remain authoritative for their original
+transactions. Batch F's migration gate is representative compatibility plus
+prospective authoring, not a historical conversion campaign. Batch G retains
+independent installation, hosted, device and release promotion gates.

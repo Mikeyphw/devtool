@@ -32,8 +32,8 @@ VERSION=package.VERSION
 NATIVE_SCHEMA='devtool.launcher-native.v1'
 RESULT_SCHEMA='devtool.launcher-result.v1'
 ACTIONS=('check','inventory','policy','capabilities','qualification','recovery-plan',
-         'status','report','resume','apply','recover','adopt','deliver','ci','ci24')
-EXECUTION={'apply','recover','adopt','deliver','ci','ci24'}
+         'status','report','resume','apply','recover','adopt','deliver','ci','ci24','diagnose','lifecycle')
+EXECUTION={'apply','recover','adopt','deliver','ci','ci24','lifecycle'}
 SESSION_ACTIONS={'status','report','resume','deliver','ci','ci24'}
 # Constant code only. No user/package strings are inserted into Python source.
 NATIVE_BOOT=('import sys; sys.path.insert(0, sys.argv.pop(1)); '
@@ -159,25 +159,29 @@ def _authorize(args, p: package.Package) -> tuple[dict, bytes|None]:
     package.require(action not in EXECUTION or selected==p.current,'historical registry entry is read-only')
     package.require(action!='apply' or args.approve_apply,'explicit --approve-apply required')
     package.require(action!='deliver' or args.approve_remote,'explicit --approve-remote required')
-    package.require((action in ('recover','adopt'))==args.approve_recovery,'explicit --approve-recovery required only for native recovery/adoption')
+    package.require(action=='lifecycle' or (action in ('recover','adopt'))==args.approve_recovery,'explicit --approve-recovery required only for native recovery/adoption')
     explicit_artifact=bool(args.recovery_artifact and args.recovery_sha256)
     package.require(bool(args.recovery_artifact)==bool(args.recovery_sha256) and (not explicit_artifact or action in ('recover','adopt')),'invalid original artifact binding')
     package.require(action not in ('recover','adopt') or explicit_artifact or p.protocol==package.PROJECT_SCHEMA,'original native artifact and independent digest required')
     package.require(bool(args.preallocation_proof)==bool(args.preallocation_sha256) and (args.preallocation_proof is None or action=='recover'),'invalid preallocation proof route')
     if args.recovery_artifact: package.pinned_read(args.recovery_artifact,args.recovery_sha256,limit=10*1024*1024)
     if args.preallocation_proof: package.pinned_read(args.preallocation_proof,args.preallocation_sha256,limit=1024*1024)
-    package.require(not args.approve_apply or action=='apply','unexpected apply approval')
-    package.require(not args.approve_remote or action in ('apply','deliver'),'unexpected remote approval')
-    package.require(not args.ci24 or (action in ('apply','deliver') and args.approve_remote),'CI24 continuation requires approved delivery')
+    package.require(not args.approve_apply or action in ('apply','lifecycle'),'unexpected apply approval')
+    package.require(not args.approve_remote or action in ('apply','deliver','lifecycle'),'unexpected remote approval')
+    package.require(not args.ci24 or (action in ('apply','deliver','lifecycle') and args.approve_remote),'CI24 continuation requires approved delivery')
     package.require((action in SESSION_ACTIONS)==(args.session_id is not None),'exact session id required only on session routes')
     if args.session_id is not None: package.token(args.session_id,re.compile(r'[a-f0-9]{32}\Z'),'session id')
     package.require(1<=args.checks<=60 and 1<=args.ci24_checks<=960 and 1<=args.interval<=120,'polling bounds refused')
     previous=None
-    if action=='apply' and p.kind=='cumulative':
+    if action in ('apply','lifecycle') and p.kind=='cumulative':
         package.require(args.approve_transition and args.predecessor is not None,'explicit cumulative transition and exact predecessor required')
         previous=package.pinned_read(args.predecessor,p.previous)
         package.verify_transition(package.load_bytes(previous,p.previous),p)
     else: package.require(not args.approve_transition and args.predecessor is None,'unexpected transition approval')
+    if action in ('diagnose','lifecycle'):
+        package.require(p.protocol==package.PROJECT_SCHEMA,'lifecycle requires reviewed declarative v2 package; legacy routes remain available')
+        package.require(action=='lifecycle' or not getattr(args,'approve_prepare',False),'read-only diagnosis cannot prepare')
+        package.require(not getattr(args,'approve_prepare',False) or getattr(args,'primary',None) is not None,'preparation requires explicit primary repository')
     m,_=p.native(selected)
     return m,previous
 
@@ -305,15 +309,32 @@ def _relay_capture(argv: list[str], *, cwd: Path, env: dict, transcript: Transcr
 
 def run_native(args, p: package.Package, raw: bytes) -> dict:
     m,previous=_authorize(args,p)
-    repo=_regular_root(args.repo,'target');runtime=_regular_root(args.runtime,'native runtime')
+    runtime=_regular_root(args.runtime,'native runtime')
+    if args.action in ('diagnose','lifecycle') and not args.repo.exists():
+        repo=canonical_host_path(args.repo)
+        package.require(getattr(args,'primary',None) is not None and not any(x.is_symlink() for x in (repo,*repo.parents)), 'missing target requires safe explicit primary repository')
+        primary=_regular_root(args.primary,'primary')
+        package.require(separate(repo,primary) and separate(primary,runtime),'primary, target and runtime must be separate')
+    else:
+        repo=_regular_root(args.repo,'target')
     package.require(separate(repo,runtime),'runtime and target overlap')
     package.token(args.runtime_commit,package.GIT,'authorized runtime commit');package.token(args.runtime_tree,package.GIT,'authorized runtime tree')
     attested=attest_runtime(runtime,m['devtool']['runtime_compatibility'],mutation=args.action in EXECUTION)
     package.require(attested.commit==args.runtime_commit and attested.tree==args.runtime_tree,'authorized runtime commit/tree mismatch')
     blobs=runtime_inventory(runtime,attested.commit,mutation=args.action in EXECUTION)
     package.require('devtool/launcher_v4_native.py' in blobs and 'devtool/launcher_v4_package.py' in blobs,'native v4 interface unavailable; no fallback/repin')
+    if args.action in ('diagnose','lifecycle'):
+        package.require('devtool/launcher_v4_lifecycle.py' in blobs,'runtime does not support lifecycle v1; no silent upgrade')
     if p.protocol==package.PROJECT_SCHEMA:
         package.require('devtool/launcher_v4_recovery.py' in blobs and 'devtool/launcher_v4_author.py' in blobs,'native declarative package interface unavailable; no fallback')
+        if p.profile(args.entry).get('schema')==package.FORWARD_SCHEMA:
+            package.require('devtool/launcher_v4_author.py' in blobs and 'devtool/launcher_v4_migrate.py' in blobs,
+                            'native forward recipe interface unavailable; no silent upgrade')
+            # Version negotiation must precede every native mutating route.
+            # A 4.3 runtime has the same filenames but cannot interpret v3.
+            package.require_forward_runtime(_git(runtime,'show',attested.commit+':devtool/launcher_v4_package.py'))
+        elif p.profile(args.entry).get('schema')==package.RECIPE_SCHEMA:
+            package.require('devtool/launcher_v4_migrate.py' in blobs,'native recipe interface unavailable; no silent upgrade')
     tty=not args.json and sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty()
     if not args.json: _startup(p.summary(args.entry),args.action)
     transcript=None
@@ -333,6 +354,9 @@ def run_native(args, p: package.Package, raw: bytes) -> dict:
                       '--entry',p.entry(args.entry)['id'],'--checks',str(args.checks),'--interval',str(args.interval),'--ci24-checks',str(args.ci24_checks)]
                 for name in ('approve_apply','approve_remote','ci24','approve_transition','approve_recovery'):
                     if getattr(args,name): argv.append('--'+name.replace('_','-'))
+                if args.action in ('diagnose','lifecycle'):
+                    if args.primary is not None: argv+=['--primary',str(args.primary.absolute())]
+                    if args.approve_prepare: argv.append('--approve-prepare')
                 if args.session_id: argv+=['--session-id',args.session_id]
                 if args.recovery_artifact: argv+=['--recovery-artifact',str(args.recovery_artifact.absolute()),'--recovery-sha256',args.recovery_sha256]
                 if args.preallocation_proof: argv+=['--preallocation-proof',str(args.preallocation_proof.absolute()),'--preallocation-sha256',args.preallocation_sha256]
@@ -382,6 +406,8 @@ def parser() -> argparse.ArgumentParser:
         q.add_argument('--predecessor',type=Path);q.add_argument('--approve-transition',action='store_true');q.add_argument('--notify',action='store_true');q.add_argument('--json',action='store_true')
         q.add_argument('--approve-recovery',action='store_true');q.add_argument('--recovery-artifact',type=Path);q.add_argument('--recovery-sha256')
         q.add_argument('--preallocation-proof',type=Path);q.add_argument('--preallocation-sha256')
+        if action in ('diagnose','lifecycle'):
+            q.add_argument('--primary',type=Path);q.add_argument('--approve-prepare',action='store_true')
     q=sub.add_parser('build-shared',help='Deterministic shared executable builder; no installation or qualification')
     q.add_argument('--source',type=Path,required=True);q.add_argument('--output',type=Path,required=True)
     for operation in ('install','rollback','recover-install','cleanup-install','installation-status'):
@@ -395,6 +421,13 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    argv=list(sys.argv[1:] if argv is None else argv)
+    # Preserve the original flag-only v4 apply verb. Positional apply invokes
+    # the new native lifecycle; all trust pins and approvals remain explicit.
+    if len(argv)>1 and argv[0]=='apply' and not argv[1].startswith('-'):
+        argv=['lifecycle','--package',argv[1],*argv[2:]]
+    elif len(argv)>1 and argv[0]=='diagnose' and not argv[1].startswith('-'):
+        argv=['diagnose','--package',argv[1],*argv[2:]]
     args=parser().parse_args(argv)
     try:
         if args.action=='build-shared':

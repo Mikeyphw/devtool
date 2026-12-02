@@ -91,6 +91,50 @@ def result_from_counts(
     return TestResult(safe_test_id(result_id), (suite,), metadata=merged)
 
 
+def result_from_pytest_terminal_summary(result_id: str, argv: Sequence[str], output: str,
+                                        *, framework: str = "") -> TestResult | None:
+    """Prefer a complete pytest terminal summary to a provisional progress count.
+
+    Only recognize the final count/duration syntax, not arbitrary diagnostic
+    text containing words such as 'passed'. Structured reports still outrank
+    both of these text observations at the caller.
+    """
+    if str(framework).strip().lower() != "pytest" and not any(
+        Path(arg).name in {"pytest", "py.test"} for arg in argv
+    ):
+        return None
+    ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+    terminal = re.compile(
+        r"(?P<counts>\d+ (?:passed|failed|skipped|xfailed|xpassed|errors?|warnings?|deselected|reruns?|subtests? passed|subtests? failed|subtests? skipped)"
+        r"(?:, \d+ (?:passed|failed|skipped|xfailed|xpassed|errors?|warnings?|deselected|reruns?|subtests? passed|subtests? failed|subtests? skipped))*)"
+        r" in \d+(?:\.\d+)?s(?: \(\d+:\d{2}:\d{2}\))?"
+    )
+    for line in reversed(output.splitlines()):
+        clean = ansi.sub("", line).strip().strip("=").strip()
+        if not clean:
+            continue
+        match = terminal.fullmatch(clean)
+        if not match:
+            # A terminal summary is the last substantive line. Do not let a
+            # test's earlier diagnostic impersonate final evidence.
+            return None
+        values = {}
+        for field in match["counts"].split(", "):
+            count, kind = field.split(" ", 1)
+            if kind in values:
+                return None
+            values[kind] = int(count)
+        passed = values.get("passed", 0)
+        failed = sum(values.get(k, 0) for k in ("failed", "error", "errors", "xpassed"))
+        skipped = values.get("skipped", 0) + values.get("xfailed", 0)
+        # Pytest subtests are supplementary, not an extra collected test.
+        total = passed + failed + skipped
+        if total:
+            return result_from_counts(result_id, framework="pytest", counts=TestCounts(passed, failed, skipped, total), evidence="stdout")
+        return None
+    return None
+
+
 def result_from_stdout(result_id: str, argv: Sequence[str], output: str, *, framework: str = "") -> TestResult | None:
     normalized = str(framework or "").strip().lower()
     text = str(output or "")
