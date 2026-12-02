@@ -144,6 +144,8 @@ def test_hosted_producer_refuses_non_github_context(tmp_path, monkeypatch):
 
 
 def test_ci24_verifies_all_25_artifact_bytes(tmp_path,monkeypatch):
+    monkeypatch.setattr(q.ci24_profiles,'bind',lambda *args:None)
+    monkeypatch.setattr(q.ci24_profiles,'verify_devtool_roster',lambda *args:None)
     root=fixture(tmp_path,monkeypatch)
     monkeypatch.setattr(q,'_identity',lambda repo:(HEAD,'feature/source'))
     api=Api()

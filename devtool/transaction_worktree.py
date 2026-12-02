@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -29,6 +30,10 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
             text=True,
             check=False,
             timeout=600,
+            # Git derives executable permissions from the caller's umask.
+            # Restrict this override to checkout subprocesses: the transaction
+            # parent, receipt, credential and caller permissions stay private.
+            **({"umask": 0o077} if os.name == "posix" and args[:2] == ("worktree", "add") else {}),
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise TransactionWorktreeError(f"Unable to execute Git command {' '.join(args)}: {exc}") from exc
@@ -106,9 +111,61 @@ def _offline_env() -> dict[str,str]:
 def _offline_git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(['git','-c','core.hooksPath='+os.devnull,*args],cwd=root,
-                              env=_offline_env(),capture_output=True,text=True,timeout=600,check=False)
+                              env=_offline_env(),capture_output=True,text=True,timeout=600,check=False,
+                              **({'umask': 0o077} if os.name == 'posix' and args[:1] == ('checkout',) else {}))
     except (OSError,subprocess.SubprocessError) as exc:
         raise TransactionWorktreeError('Offline submodule Git operation failed') from exc
+
+
+def preserve_private_checkout_executables(root: Path) -> None:
+    """Materialize committed 100755 as 0755 inside a newly created private root.
+
+    Git's executable bit alone is not sufficient for consumers that validate
+    canonical physical script modes. Never broaden directory/receipt permissions,
+    touch an existing user worktree, follow symlinks, or chmod a shared inode.
+    """
+    if os.name != 'posix':
+        return
+    try:
+        info = root.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or root.resolve() != root.absolute()):
+            raise TransactionWorktreeError('Executable restoration requires an owned private checkout')
+        proc = subprocess.run(['git', '-c', 'core.hooksPath='+os.devnull,
+                               '-c', 'core.fsmonitor=false', '-C', str(root),
+                               'ls-tree', '-r', '-z', 'HEAD'], env=_offline_env(),
+                              capture_output=True, timeout=60, check=False)
+        if proc.returncode:
+            raise TransactionWorktreeError('Cannot read committed checkout modes')
+        for row in proc.stdout.split(b'\0'):
+            if not row:
+                continue
+            header, sep, raw_path = row.partition(b'\t')
+            fields = header.split()
+            if not sep or len(fields) != 3:
+                raise TransactionWorktreeError('Malformed committed checkout mode')
+            if fields[0] != b'100755':
+                continue
+            relative = Path(os.fsdecode(raw_path))
+            if (fields[1] != b'blob' or relative.is_absolute() or not relative.parts
+                    or any(part in ('..', '.git') for part in relative.parts)):
+                raise TransactionWorktreeError('Unsafe committed executable path')
+            target = root / relative
+            if target.resolve() != target.absolute():
+                raise TransactionWorktreeError('Executable path alias in private checkout')
+            fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            try:
+                file_info = os.fstat(fd)
+                if (not stat.S_ISREG(file_info.st_mode) or file_info.st_uid != os.geteuid()
+                        or file_info.st_nlink != 1):
+                    raise TransactionWorktreeError('Unsafe private executable inode')
+                os.fchmod(fd, 0o755)
+                if stat.S_IMODE(os.fstat(fd).st_mode) != 0o755:
+                    raise TransactionWorktreeError('Committed executable mode restoration failed')
+            finally:
+                os.close(fd)
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise TransactionWorktreeError('Private checkout executable restoration refused') from exc
 
 
 def _populate_gitlinks(root: Path, primary: Path, *, depth=0, seen=None, primary_admin=None) -> list[dict[str,str]]:
@@ -161,6 +218,8 @@ def _populate_gitlinks(root: Path, primary: Path, *, depth=0, seen=None, primary
         if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
             raise TransactionWorktreeError('Nonempty isolated gitlink directory: '+path)
         dest.mkdir(parents=True,exist_ok=True)
+        if os.name == "posix":
+            dest.chmod(0o700)
         # Fresh independent object store. Fetch only from the proven local Git
         # administration path, not the committed URL or dirty worktree files.
         init=_offline_git(dest,'init','--quiet','--template=')
@@ -178,6 +237,7 @@ def _populate_gitlinks(root: Path, primary: Path, *, depth=0, seen=None, primary
             if indexed.returncode:raise TransactionWorktreeError(diagnostic)
         checkout=_offline_git(dest,'checkout','--quiet','--detach',sha)
         if checkout.returncode:raise TransactionWorktreeError(diagnostic)
+        preserve_private_checkout_executables(dest)
         actual=_offline_git(dest,'rev-parse','--verify','HEAD');gitdir=_offline_git(dest,'rev-parse','--absolute-git-dir')
         top=_offline_git(dest,'rev-parse','--show-toplevel')
         if actual.returncode or actual.stdout.strip()!=sha or gitdir.returncode or top.returncode or Path(top.stdout.strip()).resolve()!=dest.resolve() or Path(gitdir.stdout.strip()).resolve()!=dest.resolve()/'.git':
@@ -247,6 +307,7 @@ def prepare_transaction_worktree(
         raise TransactionWorktreeError("Isolated transaction worktree did not resolve to the captured start commit")
 
     try:
+        preserve_private_checkout_executables(worktree)
         modules=_populate_gitlinks(worktree,root)
     except (TransactionWorktreeError,OSError,ValueError,subprocess.SubprocessError) as exc:
         cleanup_transaction_worktree(root,{"effective":"worktree","execution_root":str(worktree)})

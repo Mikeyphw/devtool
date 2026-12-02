@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import errno
 import os
+import stat
 import subprocess
 import tempfile
 from pathlib import Path
@@ -319,3 +321,115 @@ def test_tracked_devtool_state_path_still_counts_as_primary_drift(tmp_path: Path
     rollback = rollback_transaction(result.metadata["transaction_path"], reason="tracked operational drift")
     assert rollback.returncode == 0
     assert operational.read_text(encoding="utf-8") == "user drift\n"
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX checkout umask')
+@pytest.mark.parametrize('mask', [0o022, 0o077])
+def test_isolated_checkout_modes_independent_of_umask(tmp_path, monkeypatch, mask):
+    root = _repo(tmp_path)
+    script = root/'script.sh'
+    script.write_text('#!/bin/sh\nexit 0\n')
+    script.chmod(0o755)
+    _git(root, 'add', 'script.sh')
+    _git(root, 'commit', '-qm', 'executable baseline')
+    artifact = _artifact(tmp_path)
+    _configure(monkeypatch, tmp_path)
+    previous = os.umask(mask)
+    tx = None
+    try:
+        tx = create_apply_transaction(root, artifact, artifact_type='overlay',
+            preview={'changes': [{'kind': 'modified', 'path': 'tracked.txt'}], 'counts': {}})
+        execution = transaction_execution_root(tx)
+        assert (execution/'script.sh').stat().st_mode & 0o777 == 0o755
+        assert execution.stat().st_mode & 0o777 == 0o700
+        assert (execution/'tracked.txt').stat().st_mode & 0o777 == 0o600
+        assert Path(tx['path']).stat().st_mode & 0o777 == 0o600
+        assert script.stat().st_mode & 0o777 == 0o755
+    finally:
+        if tx is not None:
+            rollback = rollback_transaction(tx['path'], reason='fixture cleanup')
+            assert rollback.returncode == 0
+        observed = os.umask(previous)
+    assert observed == mask
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX mode semantics')
+@pytest.mark.parametrize('unsafe', ['public-root', 'symlink', 'hardlink',
+                                    'hardlink-api-missing', 'hardlink-api-denied'])
+def test_private_executable_restoration_refuses_unsafe_inode(tmp_path, monkeypatch, unsafe):
+    from devtool.transaction_worktree import (
+        TransactionWorktreeError, preserve_private_checkout_executables,
+    )
+    root = _repo(tmp_path)
+    root.chmod(0o700)
+    script = root / 'script.sh'
+    script.write_text('#!/bin/sh\nexit 0\n')
+    script.chmod(0o755)
+    _git(root, 'add', 'script.sh')
+    _git(root, 'commit', '-qm', 'executable fixture')
+    external = tmp_path / 'external.sh'
+    external.write_bytes(script.read_bytes())
+    external.chmod(0o600)
+    if unsafe == 'public-root':
+        root.chmod(0o755)
+    elif unsafe == 'symlink':
+        script.unlink()
+        script.symlink_to(external)
+    else:
+        # The security gate checks descriptor metadata, not the availability
+        # of Python's hardlink-creation API (which Android can omit entirely).
+        script.chmod(0o600)
+        expected = script.stat()
+        original_fstat = os.fstat
+        observed = []
+
+        def multiply_linked(fd):
+            info = original_fstat(fd)
+            if (info.st_dev, info.st_ino) == (expected.st_dev, expected.st_ino):
+                observed.append(fd)
+                return SimpleNamespace(st_mode=info.st_mode, st_uid=info.st_uid,
+                                       st_nlink=2)
+            return info
+
+        if unsafe == 'hardlink-api-missing':
+            monkeypatch.delattr(os, 'link', raising=False)
+        elif unsafe == 'hardlink-api-denied':
+            def denied(*args, **kwargs):
+                raise OSError(errno.EPERM, 'hardlink unavailable')
+            monkeypatch.setattr(os, 'link', denied, raising=False)
+        with monkeypatch.context() as probe:
+            probe.setattr(os, 'fstat', multiply_linked)
+            with pytest.raises(TransactionWorktreeError, match='Unsafe private executable inode'):
+                preserve_private_checkout_executables(root)
+        assert observed, 'production guard did not inspect the executable descriptor'
+        assert stat.S_IMODE(script.stat().st_mode) == 0o600
+        assert script.read_bytes() == external.read_bytes()
+        for fd in observed:
+            with pytest.raises(OSError) as closed:
+                original_fstat(fd)
+            assert closed.value.errno == errno.EBADF
+
+        # Keep the real shared-inode refusal on hosts supporting creation.
+        # Capability absence never bypasses the mandatory descriptor test.
+        link = getattr(os, 'link', None)
+        if callable(link):
+            script.unlink()
+            try:
+                link(external, script)
+            except NotImplementedError:
+                pass
+            except OSError as exc:
+                if exc.errno not in {errno.EPERM, errno.EACCES, errno.ENOSYS,
+                                     errno.ENOTSUP, errno.EXDEV}:
+                    raise
+            else:
+                assert script.stat().st_nlink > 1
+                assert script.stat().st_ino == external.stat().st_ino
+                with pytest.raises(TransactionWorktreeError, match='Unsafe private executable inode'):
+                    preserve_private_checkout_executables(root)
+                assert stat.S_IMODE(script.stat().st_mode) == 0o600
+        assert stat.S_IMODE(external.stat().st_mode) == 0o600
+        return
+    with pytest.raises(TransactionWorktreeError):
+        preserve_private_checkout_executables(root)
+    assert external.stat().st_mode & 0o777 == 0o600

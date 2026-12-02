@@ -77,6 +77,8 @@ def author(repo: Path, runtime: Path, config: dict, *, predecessor: p.Package | 
     p.require(_git(repo,'rev-parse',base+'^{tree}')==config['base_tree'],'reviewed base tree differs')
     rt=attest_runtime(runtime,{'major':3,'minimum':'3.2.1'})
     p.require(rt.commit==config['runtime_commit'] and rt.tree==config['runtime_tree'],'reviewed runtime differs')
+    if config['validation'].get('schema')==p.FORWARD_SCHEMA:
+        p.require_forward_runtime(_git(runtime,'show',rt.commit+':devtool/launcher_v4_package.py'))
     inventory,payload=committed_delta(repo,base,target['source_sha'])
     source={'repository':repository,'branch':target['branch'],'source_sha':base,'source_tree':config['base_tree']}
     runtime_pin={'repository':'Mikeyphw/devtool','source_sha':rt.commit,'source_tree':rt.tree,
@@ -115,6 +117,27 @@ def author(repo: Path, runtime: Path, config: dict, *, predecessor: p.Package | 
     return raw
 
 
+def authoring_metrics(raw: bytes) -> dict:
+    """Measure current entry vs its equivalent legacy self-executing package.
+
+    This is archive/bootstrap size evidence, not a latency or release claim.
+    Cumulative archives are intentionally not compared to a single overlay.
+    """
+    package=p.load_bytes(raw,p.sha(raw))
+    p.require(package.protocol==p.PROJECT_SCHEMA,'new delivery must use declarative data schema')
+    manifest,payload=package.native()
+    bootstrap=v3.bootstrap_content(manifest['devtool']).encode('utf-8')
+    legacy=v3.zip_bytes({'__main__.py':bootstrap,
+                         'manifest.json':p.canonical(manifest),
+                         **{'payload/'+k:v for k,v in payload.items()}})
+    return {'protocol':package.protocol,'kind':package.kind,'entries':len(package.entries),
+            'current_payload_bytes':sum(map(len,payload.values())),
+            'embedded_launcher_bytes':0,'legacy_current_entry_bootstrap_bytes':len(bootstrap),
+            'legacy_current_entry_archive_bytes':len(legacy),'data_archive_bytes':len(raw),
+            'comparable_single_entry':package.kind=='standalone',
+            'archive_saving_bytes':len(legacy)-len(raw) if package.kind=='standalone' else None}
+
+
 def main(argv=None) -> int:
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo',type=Path,required=True);parser.add_argument('--runtime',type=Path,required=True)
@@ -131,7 +154,7 @@ def main(argv=None) -> int:
         v3.exclusive_write(a.output,raw)
         p.load(a.output,p.sha(raw))
         print(json.dumps({'schema':'devtool.launcher-author-result.v1','sha256':p.sha(raw),'bytes':len(raw),
-                          'qualified':False,'published':False},sort_keys=True))
+                          'qualified':False,'published':False,'authoring':authoring_metrics(raw)},sort_keys=True))
         return 0
     except (ValueError,RuntimeError,OSError,KeyError,TypeError,subprocess.SubprocessError) as exc:
         print('Authoring refused: '+type(exc).__name__,file=sys.stderr);return 2

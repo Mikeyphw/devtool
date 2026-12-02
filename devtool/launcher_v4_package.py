@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hashlib
+from fnmatch import fnmatchcase
 import io
 import json
 import os
@@ -21,10 +22,21 @@ from typing import Any
 from .launcher_runtime_compat import require_version
 from .launcher_validation_contract import verify_metadata_manifest, validation_execution_mode
 
-VERSION = '4.1.0'
+VERSION = '4.4.0'
 SCHEMA = 'devtool.launcher-data.v1'
 PROJECT_SCHEMA = 'devtool.launcher-data.v2'
 PROFILE_SCHEMA = 'devtool.launcher-validation-profile.v1'
+RECIPE_SCHEMA = 'devtool.launcher-validation-profile.v2'
+FORWARD_SCHEMA = 'devtool.launcher-validation-profile.v3'
+UNIT_MODULE = re.compile(r'(?:[A-Za-z_][A-Za-z0-9_]*/)+test[A-Za-z0-9_]*\.py\Z')
+# Runtime-owned code, not an author-supplied Python command. Bind module import
+# to its reviewed path and reject empty or entirely skipped test suites.
+UNIT_BOOT = ("import importlib,pathlib,sys,unittest; p=pathlib.Path(sys.argv[1]); "
+             "m=importlib.import_module('.'.join(p.with_suffix('').parts)); "
+             "sys.exit(2) if pathlib.Path(m.__file__).resolve()!=p.resolve() else None; "
+             "s=unittest.defaultTestLoader.loadTestsFromModule(m); "
+             "r=unittest.TextTestRunner(verbosity=2).run(s); "
+             "sys.exit(0 if r.wasSuccessful() and r.testsRun>len(r.skipped) else 1)")
 # This is an audited provider, not a package-selected arbitrary workflow.
 CI24_PROVIDER = 'devtool-ci24-v1'
 CI24_BLOBS = {
@@ -64,6 +76,13 @@ def sha(data: bytes) -> str:
 def token(value: Any, pattern: re.Pattern, label: str) -> str:
     require(isinstance(value, str) and pattern.fullmatch(value) is not None, 'invalid '+label)
     return value
+
+
+def require_forward_runtime(source: str) -> None:
+    """Check the independently attested runtime protocol, without importing it."""
+    markers=re.findall(r"^VERSION = '([0-9]+\.[0-9]+\.[0-9]+)'$",source,re.M)
+    require(len(markers)==1,'native Launcher protocol version unavailable')
+    require_version(markers[0],{'major':4,'minimum':'4.4.0'})
 
 
 def label(value: Any, maximum: int) -> str:
@@ -231,6 +250,201 @@ def native_manifest(m: dict, payload: dict[str, bytes], repository: str) -> None
     for name, digest in expected.items():
         require(len(payload[name]) <= 5*1024*1024 and sha(payload[name]) == digest, 'native payload digest mismatch')
 
+# Reviewed native validation rosters, reconstructed from the retained original
+# project packages. These are fixed runtime authority, not package code.
+_RECIPES = {'iceravenx-b05-v1': ('mikeyphw/iceravenx',
+                      [{'command': ['python3', '-B', 'tools/qa.py', 'fast', '--require-policy'],
+                        'id': 'bootstrap-contract',
+                        'required': True,
+                        'runner': 'command'},
+                       {'command': ['python3', '-B', '-m', 'unittest', 'discover', '-s', 'tests', '-t', '.'],
+                        'id': 'foundation-fast',
+                        'required': True,
+                        'runner': 'command'}]),
+ 'hooklab-uxm01a-hf02-v1': ('mikeyphw/mikeyshooklab',
+                            [{'command': ['python3',
+                                          '-B',
+                                          '-m',
+                                          'unittest',
+                                          'discover',
+                                          '-s',
+                                          'scripts/qa',
+                                          '-p',
+                                          'test_uxm_reference_raster.py'],
+                              'id': 'reference-raster-regressions',
+                              'required': True,
+                              'runner': 'python'},
+                             {'command': ['python3',
+                                          '-B',
+                                          '-m',
+                                          'unittest',
+                                          'discover',
+                                          '-s',
+                                          'scripts/qa',
+                                          '-p',
+                                          'test_uxm*.py'],
+                              'id': 'uxm-regressions',
+                              'required': True,
+                              'runner': 'python'},
+                             {'command': ['python3', '-B', 'scripts/check_contract.py'],
+                              'id': 'project-contract',
+                              'required': True,
+                              'runner': 'python'}]),
+ 'autonexus-an-f1d-v1': ('mikeyphw/autonexus',
+                         [{'command': ['python3', '-B', 'tools/verify_bootstrap.py', '--repo', '.'],
+                           'id': 'autonexus-bootstrap',
+                           'required': True,
+                           'runner': 'python'},
+                          {'command': ['python3',
+                                       '-B',
+                                       '-m',
+                                       'unittest',
+                                       'discover',
+                                       '-s',
+                                       'tools',
+                                       '-p',
+                                       'test_*.py',
+                                       '-v'],
+                           'id': 'autonexus-an-f1d-regression',
+                           'required': True,
+                           'runner': 'python'}]),
+ 'obtainx-final-hf02-v1': ('mikeyphw/obtainx',
+                           [{'command': ['python3',
+                                         '-B',
+                                         '-m',
+                                         'unittest',
+                                         'discover',
+                                         '-s',
+                                         'scripts/ci',
+                                         '-p',
+                                         'test_final_acceptance_session.py',
+                                         '-v'],
+                             'id': 'acceptance-session',
+                             'required': True,
+                             'runner': 'python'},
+                            {'command': ['python3',
+                                         '-B',
+                                         '-m',
+                                         'unittest',
+                                         'discover',
+                                         '-s',
+                                         'scripts/ci',
+                                         '-p',
+                                         'test_final_acceptance_campaign.py',
+                                         '-v'],
+                             'id': 'acceptance-campaign',
+                             'required': True,
+                             'runner': 'python'},
+                            {'command': ['python3',
+                                         '-B',
+                                         '-m',
+                                         'unittest',
+                                         'discover',
+                                         '-s',
+                                         'scripts/ci',
+                                         '-p',
+                                         'test_r12_release_contract.py',
+                                         '-v'],
+                             'id': 'release-contract',
+                             'required': True,
+                             'runner': 'python'}]),
+ 'instadmx-m09-v1': ('mikeyphw/instadmx',
+                     [{'command': ['python3',
+                                   '-B',
+                                   '-m',
+                                   'unittest',
+                                   'discover',
+                                   '-s',
+                                   'tests',
+                                   '-p',
+                                   'test_*release*.py',
+                                   '-v'],
+                       'id': 'instadmx-m09-release-regression',
+                       'required': True,
+                       'runner': 'python'},
+                      {'command': ['python3',
+                                   '-B',
+                                   '-m',
+                                   'unittest',
+                                   'discover',
+                                   '-s',
+                                   'tests',
+                                   '-p',
+                                   'test_instadmx.py',
+                                   '-v'],
+                       'id': 'instadmx-m09-fork-regression',
+                       'required': True,
+                       'runner': 'python'}])}
+
+
+def recipe_tests(value: dict, repository: str) -> list[dict]:
+    obj(value, {'schema','recipe','dependencies','local_pytest','hosted_pytest','hosted_provider'}, 'validation recipe')
+    require(value['schema']==RECIPE_SCHEMA and isinstance(value['recipe'],str)
+            and value['recipe'] in _RECIPES, 'unsupported validation recipe')
+    owner, tests = _RECIPES[value['recipe']]
+    require(repository.casefold()==owner, 'recipe repository differs')
+    require(value['dependencies']==[] and value['local_pytest']==[]
+            and value['hosted_pytest']==[] and value['hosted_provider']=='none',
+            'recipe cannot change validation roster or defer checks')
+    # Return independent containers to prevent callers mutating trusted rosters.
+    return json.loads(canonical(tests))
+
+
+def recipe_requirements(value: dict, repository: str) -> tuple[list[str],list[tuple[str,str]]]:
+    scripts=[]; discovery=[]
+    for test in recipe_tests(value,repository):
+        argv=test['command']
+        if argv[2:5]==['-m','unittest','discover']:
+            start=argv[argv.index('-s')+1] if '-s' in argv else '.'
+            pattern=argv[argv.index('-p')+1] if '-p' in argv else 'test*.py'
+            discovery.append((start,pattern))
+        else:
+            scripts.append(argv[2])
+    return scripts,discovery
+
+
+def recipe_covered(path: str, discovery: list[tuple[str,str]]) -> bool:
+    name=PurePosixPath(path)
+    return any(name.is_relative_to(root) and fnmatchcase(name.name,pattern)
+               for root,pattern in discovery)
+
+
+def forward_tests(value: dict, repository: str, changes: list[dict]) -> list[dict]:
+    """Add typed future unittest modules without changing any retained recipe.
+
+    A selected baseline remains mandatory in its entirety. New modules are
+    whole-module tests, not arbitrary commands, partial selectors or skip flags.
+    Unknown runner families need a reviewed native adapter before authoring.
+    """
+    obj(value, {'schema','recipe','local_unittest','dependencies','local_pytest',
+                'hosted_pytest','hosted_provider'}, 'forward validation profile')
+    require(value['schema']==FORWARD_SCHEMA and value['local_pytest']==[]
+            and value['hosted_pytest']==[] and value['hosted_provider']=='none',
+            'forward unittest profile cannot defer or substitute checks')
+    deps=value['dependencies']; modules=value['local_unittest']; recipe=value['recipe']
+    require(isinstance(deps,list) and len(deps)<=len(DEPENDENCIES)
+            and all(isinstance(x,str) and x in DEPENDENCIES for x in deps)
+            and len(set(deps))==len(deps), 'invalid forward dependencies')
+    require(isinstance(modules,list) and len(modules)<=128
+            and all(isinstance(x,str) and len(x)<=220 and UNIT_MODULE.fullmatch(x) for x in modules)
+            and len(set(modules))==len(modules), 'invalid forward unittest modules')
+    require(recipe is None or isinstance(recipe,str), 'invalid baseline recipe')
+    tests=[]; discovery=[]
+    if recipe is not None:
+        baseline={'schema':RECIPE_SCHEMA,'recipe':recipe,'dependencies':[],
+                  'local_pytest':[],'hosted_pytest':[],'hosted_provider':'none'}
+        tests=recipe_tests(baseline,repository)
+        _,discovery=recipe_requirements(baseline,repository)
+    require(bool(tests or modules),'forward profile has no executable checks')
+    changed_tests={x['path'] for x in changes if PurePosixPath(x['path']).name.startswith('test')
+                   and x['path'].endswith('.py')}
+    require(all(path in modules or recipe_covered(path,discovery) for path in changed_tests),
+            'changed test module missing forward coverage')
+    for i,path in enumerate(modules,1):
+        tests.append({'id':f'forward-unittest-{i}','runner':'python','required':True,
+                      'command':['python3','-B','-c',UNIT_BOOT,path]})
+    return tests
+
 
 def validation_profile(value: dict, repository: str, changes: list[dict]) -> dict:
     """Compile a bounded declarative profile into the existing native plan.
@@ -239,6 +453,21 @@ def validation_profile(value: dict, repository: str, changes: list[dict]) -> dic
     or optional test results in this profile. Hosted deferral is available only
     for a reviewed complete-collection provider; the runtime checks the pins.
     """
+    if isinstance(value,dict) and value.get('schema')==FORWARD_SCHEMA:
+        tests=forward_tests(value,repository,changes)
+        return {'schema_version':1,'changes':changes,'delivery_validation_mode':'full',
+                'validation':{'required':True,'mode':'required','rollback_on_failure':True,
+                              'restore':False,'build':False,'test':False,'tests':tests}}
+    if isinstance(value,dict) and value.get('schema')==RECIPE_SCHEMA:
+        tests=recipe_tests(value,repository)
+        _,discovery=recipe_requirements(value,repository)
+        changed_tests={x['path'] for x in changes
+                       if PurePosixPath(x['path']).name.startswith('test_') and x['path'].endswith('.py')}
+        require(all(recipe_covered(path,discovery) for path in changed_tests),
+                'changed test module missing recipe coverage')
+        return {'schema_version':1,'changes':changes,'delivery_validation_mode':'full',
+                'validation':{'required':True,'mode':'required','rollback_on_failure':True,
+                              'restore':False,'build':False,'test':False,'tests':tests}}
     obj(value, {'schema','dependencies','local_pytest','hosted_pytest','hosted_provider'}, 'validation profile')
     require(value['schema']==PROFILE_SCHEMA, 'unsupported validation profile')
     deps=value['dependencies']; local=value['local_pytest']; hosted=value['hosted_pytest']; provider=value['hosted_provider']
@@ -347,7 +576,12 @@ def load_bytes(raw: bytes, expected: str) -> Package:
         if protocol==PROJECT_SCHEMA:
             profile_name=prefix+'profile.json'
             require(profile_name in files,'missing declarative validation profile')
-            require(native['plan']==validation_profile(strict_json(files[profile_name]),repository,native['plan']['changes'])
+            profile=strict_json(files[profile_name])
+            if profile.get('schema')==FORWARD_SCHEMA:
+                require_version(manifest['launcher_compatibility']['minimum'],{'major':4,'minimum':'4.4.0'})
+            elif profile.get('schema')==RECIPE_SCHEMA:
+                require_version(manifest['launcher_compatibility']['minimum'],{'major':4,'minimum':'4.3.0'})
+            require(native['plan']==validation_profile(profile,repository,native['plan']['changes'])
                     and native['artifact_metadata']==[],'native validation differs from declarative profile')
             expected_names.add(profile_name)
         require(native['source']['source_tree'] != e['post_tree'], 'no-op registry entry')
@@ -378,8 +612,11 @@ def build_data(members: dict[str, bytes], *, predecessor: str | None = None, pro
     """Deterministic library primitive; qualification/publishing are separate."""
     require('manifest.json' not in members, 'manifest generated, not caller supplied')
     require(protocol in (SCHEMA,PROJECT_SCHEMA),'unsupported build protocol')
+    schemas={strict_json(v).get('schema') for k,v in members.items() if k.startswith('payloads/') and k.endswith('/profile.json')} if protocol==PROJECT_SCHEMA else set()
+    minimum=('4.4.0' if FORWARD_SCHEMA in schemas else '4.3.0' if RECIPE_SCHEMA in schemas else
+             '4.1.0' if protocol==PROJECT_SCHEMA else '4.0.0')
     manifest = {'schema':protocol,'kind':'cumulative' if predecessor else 'standalone',
-                'previous_package_sha256':predecessor,'launcher_compatibility':{'major':4,'minimum':'4.1.0' if protocol==PROJECT_SCHEMA else '4.0.0'},
+                'previous_package_sha256':predecessor,'launcher_compatibility':{'major':4,'minimum':minimum},
                 'native_interface':INTERFACE,'members':{k:{'size':len(v),'sha256':sha(v)} for k,v in members.items()}}
     raw = archive_bytes({**members,'manifest.json':canonical(manifest)})
     load_bytes(raw,sha(raw))

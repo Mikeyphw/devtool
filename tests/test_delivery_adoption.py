@@ -317,3 +317,31 @@ def test_scaffold_refuses_inventory_over_launcher_limit(consumer):
     assert not output.exists()
     assert git(root, "rev-parse", "HEAD") == head
     assert git(root, "status", "--porcelain") == ""
+
+
+def test_scaffold_preserves_committed_executable_mode_not_payload_umask(consumer):
+    root, payload, plan, output = consumer
+    executable = root / 'scripts/launcher.sh'
+    executable.chmod(0o755)
+    git(root, 'add', 'scripts/launcher.sh')
+    git(root, 'commit', '-m', 'executable source')
+    replacement = payload / 'scripts/launcher.sh'
+    replacement.parent.mkdir()
+    replacement.write_text('#!/bin/sh\nexit 0\n')
+    replacement.chmod(0o600)
+    plan.write_text(json.dumps({'schema_version': 1, 'changes': [
+        {'path': 'scripts/launcher.sh', 'action': 'modify'},
+        {'path': 'docs/new.txt', 'action': 'add'}]}))
+    (payload/'docs/new.txt').chmod(0o755)
+    prior = os.umask(0o077)
+    try:
+        scaffold_overlay(root, payload, plan, output, expected_head=git(root, 'rev-parse', 'HEAD'))
+    finally:
+        observed = os.umask(prior)
+    assert observed == 0o077
+    with zipfile.ZipFile(output) as z:
+        assert z.getinfo('scripts/launcher.sh').external_attr >> 16 == 0o100755
+        assert z.getinfo('docs/new.txt').external_attr >> 16 == 0o100644
+    assert executable.stat().st_mode & 0o777 == 0o755
+    assert output.stat().st_mode & 0o777 == 0o600
+    assert git(root, 'status', '--porcelain') == ''

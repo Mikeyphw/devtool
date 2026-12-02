@@ -329,3 +329,32 @@ def test_node_report_invocation_identity_excludes_stale_and_accepts_backdated_cu
         assert current.returncode == 1
         assert current.failure_kind == "test_failure"
         assert current.metadata["tests"]["failed"] == 1
+
+
+def test_pytest_terminal_count_overrides_stale_progress(monkeypatch, tmp_path):
+    from devtool import runners
+    from devtool.test_adapters import result_from_pytest_terminal_summary
+    # Actual command boundary, with deterministic stale progress projection.
+    script = _script(tmp_path, 'pytest', "printf '%s\\n' '296 passed in 0.60s'\n")
+    config = ProjectConfig(repo_root=tmp_path, project_root=str(tmp_path), kind='python')
+    spec = CommandSpec('test', [str(script)], cwd=str(tmp_path), metadata={
+        'runner':'python', 'test_framework':'pytest', 'progress_parser':'generic'})
+    original = runners._run_process_live
+    def stale(*args, **kwargs):
+        result = original(*args, **kwargs)
+        kwargs['progress_callback']({'tests_passed':254,'tests_failed':0,'tests_skipped':0,'tests_total':254})
+        return result
+    monkeypatch.setattr(runners, '_run_process_live', stale)
+    result = run_specs(config, [spec], verbose=True)[0][0]
+    assert result.returncode == 0
+    assert result.metadata['tests'] == {'passed':296,'failed':0,'skipped':0,'total':296}
+    assert result_from_pytest_terminal_summary('test', ['pytest'], '296 passed in 0.60s\nnot a terminal summary') is None
+    assert result_from_pytest_terminal_summary('test', ['npm'], '296 passed in 0.60s') is None
+
+
+def test_pytest_terminal_summary_ignores_warnings_deselection_and_subtests():
+    from devtool.test_adapters import result_from_pytest_terminal_summary
+    result = result_from_pytest_terminal_summary('test', ['python3','-m','pytest'],
+        '\x1b[32m=== 2 failed, 7 passed, 1 skipped, 1 xfailed, 3 warnings, 10 deselected, 4 subtests passed in 0.10s ===\x1b[0m\n')
+    assert result is not None
+    assert compatibility_counts(result) == {'passed':7,'failed':2,'skipped':2,'total':11}

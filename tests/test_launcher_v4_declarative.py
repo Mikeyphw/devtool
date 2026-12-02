@@ -113,7 +113,12 @@ def test_hosted_placement_exact_provider(monkeypatch,tmp_path):
 @pytest.fixture(scope='module')
 def runtime(tmp_path_factory):
     rt=tmp_path_factory.mktemp('runtime-parent')/'runtime';init(rt,'https://github.com/Mikeyphw/devtool.git')
-    names=set(git(ROOT,'ls-files','devtool').splitlines())|{'devtool/'+name+'.py' for name in ('launcher_v4_author','launcher_v4_recovery')}
+    # Native validation runs before added payload paths enter the Git index.
+    # Include the reviewed Batch E/F runtime additions explicitly; do not copy
+    # arbitrary untracked files or silently omit required native interfaces.
+    added_modules=('launcher_v4_author','launcher_v4_recovery','launcher_v4_migrate',
+                   'launcher_v4_lifecycle','launcher_v4_plan','ci24_profiles','ci24_hooklab')
+    names=set(git(ROOT,'ls-files','devtool').splitlines())|{'devtool/'+name+'.py' for name in added_modules}
     for name in sorted(names):
         path=rt/name;path.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,path)
     git(rt,'add','.');git(rt,'commit','-m','Reviewed disposable runtime fixture');return rt
@@ -271,3 +276,45 @@ def test_profile_missing_local_dependency_and_module(monkeypatch,tmp_path):
     monkeypatch.setattr(importlib.util,'find_spec',lambda name:None)
     with pytest.raises(ValueError,match='required local validation dependency missing'):
         native.verify_profile_source(tmp_path,m,{'tests/test_value.py':b'def test_ok(): pass\n'},conf)
+
+
+@pytest.mark.parametrize('forward',[False,True])
+def test_single_command_prepares_and_continues(reference,runtime,tmp_path,forward):
+    repo,config=reference
+    if forward:
+        config.update(base_commit=config['post_commit'],base_tree=config['post_tree'])
+        (repo/'qa_forward').mkdir()
+        (repo/'qa_forward/__init__.py').write_bytes(b'')
+        (repo/'qa_forward/test_value.py').write_text(
+            "import unittest\nfrom pathlib import Path\nclass TestValue(unittest.TestCase):\n"
+            "    def test_value(self): self.assertEqual(Path('value.txt').read_text(), 'next\\n')\n")
+        (repo/'value.txt').write_text('next\n');git(repo,'add','.');git(repo,'commit','-m','Forward successor')
+        config.update(post_commit=git(repo,'rev-parse','HEAD'),post_tree=git(repo,'rev-parse','HEAD^{tree}'),
+                      validation={'schema':p.FORWARD_SCHEMA,'recipe':None,'local_unittest':['qa_forward/test_value.py'],
+                                  'dependencies':[],'local_pytest':[],'hosted_pytest':[],'hosted_provider':'none'})
+    raw=author.author(repo,runtime,config);archive=tmp_path/'lifecycle.zip';archive.write_bytes(raw)
+    assert author.author(repo,runtime,config)==raw
+    metrics=author.authoring_metrics(raw);assert metrics['embedded_launcher_bytes']==0 and metrics['legacy_current_entry_bootstrap_bytes']>0
+    executable=tmp_path/'launcher.pyz';executable.write_bytes(build(ROOT))
+    primary=tmp_path/'primary';subprocess.run(['git','clone','--no-checkout',str(repo),str(primary)],check=True,capture_output=True)
+    git(primary,'remote','set-url','origin','https://github.com/example/showcase-private.git')
+    git(primary,'config','user.name','Fixture');git(primary,'config','user.email','fixture@example.invalid')
+    git(primary,'switch','-C','main',config['base_commit']);git(primary,'branch','-D',config['branch'])
+    target=tmp_path/'candidate'
+    env=dict(os.environ,DEVTOOL_XDG_DIR=str(tmp_path/'native-state'),XDG_STATE_HOME=str(tmp_path/'state'),XDG_DATA_HOME=str(tmp_path/'data'),PATH=str(Path(sys.executable).parent)+os.pathsep+os.environ['PATH'])
+    common=['--sha256',p.sha(raw),'--repo',str(target),'--primary',str(primary),'--runtime',str(runtime),'--runtime-commit',config['runtime_commit'],'--runtime-tree',config['runtime_tree'],'--json']
+    def run(action,*flags,expected=0):
+        argv=[action,str(archive)] if action=='apply' else [action,'--package',str(archive)]
+        result=subprocess.run([sys.executable,'-I','-B',str(executable),*argv,*common,*flags],env=env,capture_output=True,text=True,timeout=180)
+        assert result.returncode==expected,(result.stdout,result.stderr)
+        return json.loads(result.stdout)
+    diagnosis=run('diagnose')['native']['data']
+    assert diagnosis['preparation']['disposition']=='CREATE_FEATURE_BRANCH' and not target.exists()
+    run('apply','--approve-apply',expected=2);assert not target.exists()
+    data=run('apply','--approve-prepare','--approve-apply')['native']['data']
+    assert data['operation']=='applied';session=data['session'];head=git(target,'rev-parse','HEAD')
+    assert head==session['head_sha'] and git(target,'rev-parse','HEAD^{tree}')==config['post_tree']
+    assert git(primary,'rev-parse','HEAD')==config['base_commit']
+    again=run('apply')['native']['data']
+    assert again['operation']=='continued' and again['session']['id']==session['id'] and again['operation_replayed'] is False
+    assert git(target,'rev-parse','HEAD')==head

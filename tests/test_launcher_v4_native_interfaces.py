@@ -199,3 +199,21 @@ def test_unverified_host_alias_not_resolved(tmp_path):
     from devtool.native_runtime_preflight import _regular_root
     with pytest.raises(NativePreflightError,match='symlink'):
         _regular_root(alias,'runtime')
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX mode semantics')
+@pytest.mark.parametrize('mask', [0o022, 0o077])
+def test_new_private_candidate_keeps_committed_script_mode(source, mask):
+    script=source/'build.sh';script.write_text('#!/bin/sh\nexit 0\n');script.chmod(0o755)
+    git(source,'add','build.sh');git(source,'commit','-m','executable fixture')
+    pin=repos.identity(source);pin.pop('root');pin['branch']='feature/exec-mode'
+    dest=source.parent/'candidate-mode'
+    prior=os.umask(mask)
+    try:
+        assert repos.candidate_worktree(source,dest,pin,approved=True)['mutation_performed']
+    finally:
+        observed=os.umask(prior)
+    assert observed==mask
+    assert dest.stat().st_mode & 0o777==0o700
+    assert (dest/'build.sh').stat().st_mode & 0o777==0o755
+    assert script.stat().st_mode & 0o777==0o755

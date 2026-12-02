@@ -56,6 +56,7 @@ from .test_adapters import (
     reconcile_results as _reconcile_test_results,
     result_from_go_report as _test_result_from_go_report,
     result_from_progress_snapshot as _test_result_from_progress_snapshot,
+    result_from_pytest_terminal_summary as _test_result_from_pytest_terminal_summary,
     result_from_stdout as _test_result_from_stdout,
 )
 from .transactions import create_apply_transaction, rollback_transaction, checkpoint_transaction_applied
@@ -2918,6 +2919,11 @@ def run_specs(
             continue
 
         env = os.environ.copy()
+        # The shared Launcher's safe-path setting protects the native runtime
+        # import boundary. Project test subprocesses must retain their reviewed
+        # Python script/module discovery semantics, not inherit that bootstrap.
+        if spec.metadata.get("artifact_validation_test") and effective_argv and Path(effective_argv[0]).name in ("python", "python3"):
+            env.pop("PYTHONSAFEPATH", None)
         from .environment_qualification import assert_environment_overlay_safe
         try:
             assert_environment_overlay_safe(config.env, source="project execution environment")
@@ -3370,13 +3376,18 @@ def run_specs(
             # parsing is used only when no structured result was produced.
             if not canonical_test_candidates:
                 framework = str(result_metadata.get("test_framework") or result_metadata.get("runner") or "")
-                progress_result = _test_result_from_progress_snapshot(canonical_test_id, last_progress_snapshot, framework=framework)
-                if progress_result is not None:
-                    canonical_test_candidates.append(progress_result)
+                terminal_result = _test_result_from_pytest_terminal_summary(
+                    canonical_test_id, effective_argv, process_output, framework=framework)
+                if terminal_result is not None:
+                    canonical_test_candidates.append(terminal_result)
                 else:
-                    stdout_result = _test_result_from_stdout(canonical_test_id, effective_argv, process_output, framework=framework)
-                    if stdout_result is not None:
-                        canonical_test_candidates.append(stdout_result)
+                    progress_result = _test_result_from_progress_snapshot(canonical_test_id, last_progress_snapshot, framework=framework)
+                    if progress_result is not None:
+                        canonical_test_candidates.append(progress_result)
+                    else:
+                        stdout_result = _test_result_from_stdout(canonical_test_id, effective_argv, process_output, framework=framework)
+                        if stdout_result is not None:
+                            canonical_test_candidates.append(stdout_result)
             canonical_test_result = _reconcile_test_results(canonical_test_id, canonical_test_candidates)
             if canonical_test_result is not None:
                 result_metadata["test_result"] = _attach_test_provenance(canonical_test_result.to_dict(), result_metadata)

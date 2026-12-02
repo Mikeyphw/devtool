@@ -22,6 +22,8 @@ def fixture_source(tmp_path, monkeypatch):
     root.mkdir()
     monkeypatch.setenv('XDG_STATE_HOME',str(tmp_path/'state'))
     monkeypatch.setattr(q,'_identity',lambda r:(SHA,'feature/source'))
+    monkeypatch.setattr(q.ci24_profiles,'bind',lambda *args:None)
+    monkeypatch.setattr(q.ci24_profiles,'verify_devtool_roster',lambda *args:None)
     return root
 
 
