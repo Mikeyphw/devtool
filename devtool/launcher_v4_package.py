@@ -22,7 +22,7 @@ from typing import Any
 from .launcher_runtime_compat import require_version
 from .launcher_validation_contract import verify_metadata_manifest, validation_execution_mode
 
-VERSION = '4.4.0'
+VERSION = '4.4.1'
 SCHEMA = 'devtool.launcher-data.v1'
 PROJECT_SCHEMA = 'devtool.launcher-data.v2'
 PROFILE_SCHEMA = 'devtool.launcher-validation-profile.v1'
@@ -67,6 +67,160 @@ class PackageError(ValueError):
 def require(condition: bool, reason: str) -> None:
     if not condition:
         raise PackageError(reason)
+
+
+
+class MissingValidationDependencies(PackageError):
+    """Only reviewed dependency names, never arbitrary import failure text."""
+    def __init__(self, names):
+        names = tuple(sorted(set(names)))
+        require(names and all(name in DEPENDENCIES for name in names),
+                'invalid dependency refusal roster')
+        self.names = names
+        super().__init__('required local validation dependency missing: ' + ','.join(names))
+
+
+# Reviewed, fixed messages and remedies. Never expose raw exception text, a
+# traceback, a filename supplied by an archive, Git output, or environment data.
+# The existing machine result schema remains additive and compatible with 4.4.0.
+_REFUSALS = {
+    'input SHA-256 or identity mismatch': ('PACKAGE_IDENTITY_MISMATCH', 'Verify the downloaded bytes against the independent SHA-256.'),
+    'unsafe input or archive size': ('PACKAGE_INPUT_UNSAFE', 'Use a regular file of the reviewed size.'),
+    'invalid or corrupt ZIP': ('PACKAGE_CORRUPT', 'Retrieve the exact qualified archive again.'),
+    'authorized runtime commit/tree mismatch': ('RUNTIME_PIN_MISMATCH', 'Verify the exact runtime commit and tree; do not silently repin.'),
+    'authorized native runtime changed': ('RUNTIME_PIN_MISMATCH', 'Verify the exact runtime commit and tree; do not silently repin.'),
+    'original runtime provenance differs': ('RUNTIME_PROVENANCE_MISMATCH', 'Restore the reviewed runtime source objects.'),
+    'native v4 interface unavailable; no fallback/repin': ('RUNTIME_INTERFACE_MISSING', 'Use a separately qualified compatible runtime.'),
+    'runtime does not support lifecycle v1; no silent upgrade': ('RUNTIME_INTERFACE_MISSING', 'Use a separately qualified compatible runtime.'),
+    'native declarative package interface unavailable; no fallback': ('RUNTIME_INTERFACE_MISSING', 'Use a separately qualified compatible runtime.'),
+    'native forward recipe interface unavailable; no silent upgrade': ('RUNTIME_INTERFACE_MISSING', 'Use a separately qualified compatible runtime.'),
+    'native recipe interface unavailable; no silent upgrade': ('RUNTIME_INTERFACE_MISSING', 'Use a separately qualified compatible runtime.'),
+    'unsafe native state root': ('NATIVE_STATE_UNSAFE', 'Verify the private native state location and preserve its receipts.'),
+    'native state root must be absolute': ('NATIVE_STATE_UNSAFE', 'Verify the private native state location and preserve its receipts.'),
+    'primary repository differs': ('PRIMARY_REPOSITORY_MISMATCH', 'Select the exact primary repository for this package.'),
+    'target not registered in primary repository': ('CANDIDATE_REGISTRATION_MISMATCH', 'Inspect registered worktrees; do not replace an existing checkout.'),
+    'repository or branch mismatch': ('CANDIDATE_IDENTITY_MISMATCH', 'Inspect the candidate repository and branch; do not reset it.'),
+    'candidate outside exact preimage/postimage; never reset or reapply': ('CANDIDATE_SOURCE_MISMATCH', 'Reconcile the retained candidate and native receipts; do not reset or reapply.'),
+    'missing target requires explicit primary repository': ('PRIMARY_REQUIRED', 'Supply the reviewed primary repository for native preparation.'),
+    'missing target requires safe explicit primary repository': ('PRIMARY_REQUIRED', 'Supply the reviewed primary repository and safe separate candidate path.'),
+    'missing worktree requires preparation and apply approvals': ('PREPARATION_APPROVAL_REQUIRED', 'Explicit preparation and apply approvals are required.'),
+    'native apply requires explicit approval': ('APPLY_APPROVAL_REQUIRED', 'Apply only with explicit owner approval.'),
+    'native interruption requires explicit recovery approval': ('RECOVERY_APPROVAL_REQUIRED', 'Inspect the native recovery plan before authorizing recovery.'),
+    'committed operation requires explicit native adoption approval': ('ADOPTION_APPROVAL_REQUIRED', 'Inspect the committed transaction before authorizing adoption.'),
+    'ambiguous existing native sessions': ('SESSION_AMBIGUOUS', 'Reconcile the retained native sessions without replay.'),
+    'base tree differs': ('SOURCE_TREE_MISMATCH', 'Verify the exact reviewed base commit and tree.'),
+    'isolated Git postimage proof refused': ('POSTIMAGE_PROOF_REFUSED', 'Inspect Git object availability and the exact preimage; no reset is authorized.'),
+    'reviewed postimage tree differs; no mutation performed': ('POSTIMAGE_TREE_MISMATCH', 'Requalify the exact payload and preimage.'),
+    'declared test module missing from reviewed postimage': ('VALIDATION_ROSTER_MISSING', 'Restore or requalify the exact required test roster.'),
+    'declared unittest module missing from reviewed postimage': ('VALIDATION_ROSTER_MISSING', 'Restore or requalify the exact required test roster.'),
+    'reviewed hosted provider source differs; no deferral allowed': ('HOSTED_PROVIDER_DRIFT', 'Review the pinned CI24 producer before deferring tests.'),
+    'CI24 provider not verified; no delivery or deferral': ('CI24_PROVIDER_UNVERIFIED', 'Verify the repository-specific CI24 provider before delivery.'),
+    'CI24 provider changes require separate review': ('CI24_PROVIDER_DRIFT', 'Review CI24 producer changes independently.'),
+    'hosted deferral requires explicit CI24 observation': ('CI24_OBSERVATION_REQUIRED', 'Select applicable CI24 observation with approved delivery.'),
+    'native result binding mismatch': ('NATIVE_RESULT_UNVERIFIED', 'Inspect retained native receipts before retrying.'),
+    'native machine result unavailable': ('NATIVE_RESULT_UNVERIFIED', 'Inspect retained native receipts before retrying.'),
+    'duplicate native JSON key': ('NATIVE_RESULT_UNVERIFIED', 'Inspect retained native receipts before retrying.'),
+    'nonfinite native JSON': ('NATIVE_RESULT_UNVERIFIED', 'Inspect retained native receipts before retrying.'),
+}
+_PREPARATION_CODES = frozenset({
+    'CANDIDATE_REPOSITORY_MISMATCH', 'CANDIDATE_NOT_SEPARATE_FEATURE_WORKTREE',
+    'CANDIDATE_PATH_ALIAS', 'CANDIDATE_BRANCH_OCCUPIED', 'UNREGISTERED_CANDIDATE_PATH',
+    'CANDIDATE_PINNED_TREE_MISMATCH', 'UNREGISTERED_CANDIDATE_BRANCH_ADVANCED',
+    'CANDIDATE_PREPARATION_RACE', 'CANDIDATE_PARENT_DIRECTORY_MISSING',
+    'CANDIDATE_RESULT_UNVERIFIED', 'ORIGIN_FETCH_PUSH_IDENTITY_MISMATCH',
+    'DETACHED_TARGET_BRANCH_REFUSED stage=git-branch',
+    'DIRTY_WORKTREE_REFUSED; no reset performed',
+    'HIDDEN_INDEX_FLAGS_REFUSED; no index changes performed',
+})
+_PREALLOCATION_CODES = frozenset({
+    'PREALLOCATION_ARTIFACT_HISTORY_EXISTS', 'PREALLOCATION_BINDING_INVALID',
+    'PREALLOCATION_DUPLICATE_JSON', 'PREALLOCATION_EVIDENCE_UNREADABLE',
+    'PREALLOCATION_FILE_CHANGED', 'PREALLOCATION_FILE_UNSAFE', 'PREALLOCATION_HISTORY_LIMIT',
+    'PREALLOCATION_HISTORY_UNSAFE', 'PREALLOCATION_INVALID_JSON', 'PREALLOCATION_NONFINITE_JSON',
+    'PREALLOCATION_ORIGINAL_SCAFFOLD_UNPROVEN', 'PREALLOCATION_PREIMAGE_MISMATCH',
+    'PREALLOCATION_RECEIPT_BINDING_MISMATCH', 'PREALLOCATION_RECEIPT_BYTES_MISMATCH',
+    'PREALLOCATION_RECEIPT_EFFECT_UNPROVEN', 'PREALLOCATION_RECEIPT_IDENTITY_MISMATCH',
+    'PREALLOCATION_RECEIPT_ROSTER_INVALID', 'PREALLOCATION_RESERVATION_OR_VALIDATION_ACTIVE',
+    'PREALLOCATION_RUN_BINDING_MISMATCH', 'PREALLOCATION_SCAFFOLD_BINDING_MISMATCH',
+    'PREALLOCATION_SCAFFOLD_INVENTORY_INVALID', 'PREALLOCATION_SCAFFOLD_INVENTORY_LIMIT',
+    'PREALLOCATION_SCAFFOLD_STORE_UNSAFE', 'PREALLOCATION_TRANSACTION_HISTORY_EXISTS',
+    'PREALLOCATION_UNEXPECTED_ATTACHMENTS', 'PREALLOCATION_UNEXPECTED_RELATIONS',
+})
+# Fixed source function names, not a serialized traceback. The deepest reviewed
+# boundary wins; generic helpers such as require() cannot obscure that stage.
+_REFUSAL_STAGES = {
+    ('launcher_v4_package', 'pinned_read'): 'package-integrity',
+    ('launcher_v4_package', 'load_bytes'): 'package-validation',
+    ('launcher_v4', '_authorize'): 'authorization',
+    ('launcher_v4', '_native_env'): 'state-binding',
+    ('launcher_v4', '_read_result'): 'native-readback',
+    ('native_runtime_preflight', 'attest_runtime'): 'runtime-attestation',
+    ('native_source_identity', 'runtime_inventory'): 'runtime-inventory',
+    ('native_repository', 'candidate_worktree'): 'candidate-preparation',
+    ('native_repository', 'observe_candidate'): 'candidate-preparation',
+    ('native_repository', 'identity'): 'repository-identity',
+    ('launcher_v4_lifecycle', 'operate'): 'lifecycle-preflight',
+    ('launcher_v4_native', 'prove_post_tree'): 'postimage-proof',
+    ('launcher_v4_native', 'prove_history'): 'history-proof',
+    ('launcher_v4_native', 'verify_profile_source'): 'validation-preflight',
+    ('launcher_v4_native', 'session_for'): 'session-binding',
+    ('launcher_v4_recovery', 'recover_package'): 'recovery',
+    ('launcher_v4_native', '_watch'): 'hosted-observation',
+    ('launcher_v4_native', '_ci24'): 'ci24-observation',
+    ('launcher_contract_v3', 'runtime_probe'): 'runtime-probe',
+    ('launcher_contract_v3', 'apply_package'): 'native-apply',
+    ('launcher_contract_v3', 'push_pr'): 'remote-delivery',
+    ('launcher_contract_v3', 'required_ci_preflight'): 'required-ci-preflight',
+    ('launcher_v4_install', 'install'): 'installation',
+}
+
+
+def refusal_details(exc: Exception, default_stage: str) -> dict:
+    """Bounded classification; unknown exceptions never become public text."""
+    stage = default_stage
+    tb = exc.__traceback__
+    while tb is not None:
+        frame = tb.tb_frame
+        module = frame.f_globals.get('__name__', '')
+        if isinstance(module, str) and module.startswith('devtool.'):
+            stage = _REFUSAL_STAGES.get((module.removeprefix('devtool.'), frame.f_code.co_name), stage)
+        tb = tb.tb_next
+    code, remedy = 'UNCLASSIFIED_REFUSAL', 'Inspect the exact native stage and retained receipts; do not retry blindly.'
+    extra = {}
+    if isinstance(exc, MissingValidationDependencies):
+        code, remedy = 'VALIDATION_DEPENDENCIES_MISSING', 'Install the listed reviewed dependencies in the selected Python environment, then diagnose again.'
+        extra['missing_dependencies'] = list(exc.names)
+        stage = 'validation-preflight'
+    elif isinstance(exc, (ValueError, RuntimeError)) and len(exc.args) == 1 and type(exc.args[0]) is str:
+        msg = exc.args[0]
+        if msg in _REFUSALS:
+            code, remedy = _REFUSALS[msg]
+        elif msg in _PREPARATION_CODES:
+            code = msg.split()[0].rstrip(';')
+            remedy = 'Inspect the native worktree preparation plan; preserve existing branches and checkout evidence.'
+        elif msg in _PREALLOCATION_CODES:
+            code, remedy = msg, 'Preserve the original RUN and receipts; reconcile through native recovery.'
+            stage = 'recovery'
+        elif msg == 'NATIVE_M2_REFUSED worktree dirty or contains untracked files':
+            code, remedy = 'WORKTREE_DIRTY', 'Inspect the worktree changes; do not reset or remove them.'
+        elif msg.startswith('NATIVE_M2_REFUSED ') and any(msg == 'NATIVE_M2_REFUSED '+label+' is missing or is a symlink' for label in ('runtime','native runtime','target','primary','repository','candidate','candidate source','runtime source')):
+            code, remedy = 'WORKTREE_MISSING_OR_UNSAFE', 'Verify the exact selected worktree location and its ancestry.'
+        elif msg.startswith(('Untracked runtime package entry: ', 'Nonregular runtime package entry: ', 'Runtime working bytes differ from committed blob: ')):
+            code, remedy = 'RUNTIME_INVENTORY_MISMATCH', 'Verify committed runtime inventory without removing unknown files.'
+            stage = 'runtime-inventory'
+        elif msg.startswith('NATIVE_M2_REFUSED Git identity command refused: ') or msg == 'NATIVE_M2_REFUSED Git identity check failed':
+            code, remedy = 'GIT_IDENTITY_REFUSED', 'Verify Git availability, worktree registration and required source objects.'
+        elif msg == 'NATIVE_M2_REFUSED trusted Git executable unavailable in Python prefix or system directories':
+            code, remedy = 'GIT_UNAVAILABLE', 'Install Git in the reviewed Python prefix or system environment.'
+    return {'refusal_code': code, 'refusal_stage': stage, 'remediation': remedy, **extra}
+
+
+def refusal_line(details: dict) -> str:
+    """Human-readable projection of internally classified refusal only."""
+    deps = details.get('missing_dependencies', [])
+    suffix = ' Missing: ' + ', '.join(deps) + '.' if deps else ''
+    return (f"Launcher refused [{details['refusal_stage']}/{details['refusal_code']}]: "
+            + details['remediation'] + suffix)
 
 
 def sha(data: bytes) -> str:

@@ -368,13 +368,18 @@ def run_native(args, p: package.Package, raw: bytes) -> dict:
                 try:
                     native=_read_result(result_file,args,rc)
                 except (OSError,ValueError,TypeError,RecursionError) as exc:
-                    result.update(exit_code=rc or 2,error_type=type(exc).__name__,recovery_required=args.action in EXECUTION)
+                    result.update(exit_code=rc or 2,error_type=type(exc).__name__,recovery_required=args.action in EXECUTION,
+                                  **package.refusal_details(exc,'native-readback'))
+                    result.update(refusal_code='NATIVE_RESULT_UNVERIFIED',remediation='Inspect retained native receipts before retrying.')
+                    print(package.refusal_line(result),file=sys.stderr)
                 else:
                     result.update(exit_code=rc,ok=rc==0,native_result_verified=True,native=native)
         except KeyboardInterrupt:
             result.update(exit_code=130,error_type='KeyboardInterrupt',recovery_required=args.action in EXECUTION)
         except (OSError,ValueError,RuntimeError,TypeError) as exc:
-            result.update(error_type=type(exc).__name__,recovery_required=args.action in EXECUTION)
+            result.update(error_type=type(exc).__name__,recovery_required=args.action in EXECUTION,
+                          **package.refusal_details(exc,'native-boundary'))
+            print(package.refusal_line(result),file=sys.stderr)
         signals.finish()
         if signals.received is not None:
             result.update(exit_code=128+signals.received,ok=False,signal_received=signals.received,
@@ -452,8 +457,9 @@ def main(argv=None) -> int:
             else: result=run_native(args,p,raw)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,RecursionError) as exc:
         # No untrusted data or raw exception content is copied into the receipt.
-        print('Launcher refused: '+type(exc).__name__+'; no implicit retry.',file=sys.stderr)
-        result={'schema':RESULT_SCHEMA,'action':args.action,'error_type':type(exc).__name__,'exit_code':2,'release_qualified':False}
+        details=package.refusal_details(exc,'launcher-preflight')
+        print(package.refusal_line(details),file=sys.stderr)
+        result={'schema':RESULT_SCHEMA,'action':args.action,'error_type':type(exc).__name__,'exit_code':2,'release_qualified':False,**details}
     print(json.dumps(_json_safe(result,_secrets()),sort_keys=True,allow_nan=False),flush=True)
     return result['exit_code']
 
