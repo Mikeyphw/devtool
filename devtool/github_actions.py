@@ -30,6 +30,11 @@ class GitHubActionsError(RuntimeError):
 
 _TRANSIENT_GATEWAY_CODES = frozenset({502, 503, 504})
 _GATEWAY_RETRY_DELAYS = (0.25, 0.5)
+_WORKFLOW_LOOKUP_DELAYS = (0.25, 0.5, 1.0)
+
+
+class GitHubResourceUnavailable(GitHubActionsError):
+    """404 is not proof of absence; resource may be inaccessible."""
 
 
 class GitHubGatewayReadUnavailable(GitHubActionsError):
@@ -244,7 +249,8 @@ class GitHubActionsClient:
             elif status == 403:
                 reason = "GitHub API access denied; check token permissions and SSO"
             elif status == 404:
-                reason = "GitHub repository/resource not found or not accessible"
+                exc.close()
+                raise GitHubResourceUnavailable("GitHub repository/resource not found or not accessible") from None
             else:
                 reason = f"GitHub API HTTP {status}"
             raise GitHubActionsError(reason) from None
@@ -372,14 +378,25 @@ class GitHubActionsClient:
                 raise GitHubActionsError("Invalid pinned workflow path")
         if not isinstance(identifier, str) or not _WORKFLOW.fullmatch(identifier) or identifier in (".", ".."):
             raise GitHubActionsError("Workflow must be a numeric ID or a .yml/.yaml filename")
-        try:
-            data = self._get(f"/repos/{slug}/actions/workflows/{quote(identifier, safe='')}")
-        except GitHubActionsError as exc:
-            if "not found or not accessible" in str(exc):
-                raise GitHubActionsError(f"Workflow {identifier} is missing or inaccessible in repository {slug}") from None
-            raise
+        endpoint=f"/repos/{slug}/actions/workflows/{quote(identifier, safe='')}"
+        # Registration can lag source restoration. Retry the identical GET on
+        # a typed 404 only; never remap an ID, dispatch, or change source.
+        for attempt in range(len(_WORKFLOW_LOOKUP_DELAYS)+1):
+            try:
+                data=self._get(endpoint)
+                break
+            except GitHubResourceUnavailable:
+                if attempt==len(_WORKFLOW_LOOKUP_DELAYS):
+                    raise GitHubActionsError(f"Workflow {identifier} is missing or inaccessible in repository {slug}") from None
+                time.sleep(_WORKFLOW_LOOKUP_DELAYS[attempt])
+            except GitHubActionsError as exc:
+                if "not found or not accessible" in str(exc):
+                    raise GitHubActionsError(f"Workflow {identifier} is missing or inaccessible in repository {slug}") from None
+                raise
         if type(data.get("id")) is not int or data["id"] < 1:
             raise GitHubActionsError("Unexpected GitHub workflow response shape")
+        if identifier.isdigit() and str(data['id'])!=identifier:
+            raise GitHubActionsError("GitHub workflow ID differs from pinned policy")
         if pinned_path is not None and data.get("path") != pinned_path:
             raise GitHubActionsError("GitHub workflow path differs from pinned policy")
         return self._workflow_fields(data)

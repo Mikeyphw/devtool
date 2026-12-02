@@ -337,12 +337,23 @@ def test_real_textual_execution_app_updates_and_confirms_cancel() -> None:
                 }
             )
             presenter.output_line("Gradle task graph ready: 100 tasks")
-            await pilot.pause(0.15)
-
             status = app.query_one("#execution-status", Static)
             detail = app.query_one("#execution-detail", Static)
-            status_text = str(status.content if hasattr(status, "content") else status.render())
-            detail_text = str(detail.content if hasattr(detail, "content") else detail.render())
+            bar = app.query_one("#execution-progress", ProgressBar)
+            def widget_text(widget):
+                return str(widget.content if hasattr(widget, "content") else widget.render())
+            async def rendered():
+                while not ("assembleDebug" in widget_text(status)
+                           and "XDM.Android" in widget_text(status)
+                           and "47/100 tasks" in widget_text(detail)
+                           and float(bar.progress or 0) == 47.0):
+                    await asyncio.sleep(0.01)
+            # A wall-clock sleep does not establish that Textual has consumed
+            # the update, particularly on slower Android hosts. Preserve every
+            # assertion, with a bounded wait for the actual widget state.
+            await asyncio.wait_for(rendered(), timeout=5)
+            status_text = widget_text(status)
+            detail_text = widget_text(detail)
             assert "assembleDebug" in status_text
             assert "XDM.Android" in status_text
             assert "47/100 tasks" in detail_text
@@ -436,3 +447,91 @@ def test_machine_json_quiet_and_explicit_payload_modes_force_plain_execution() -
     assert _machine_safe_execution_presentation(Namespace(quiet=False, json=False, _devtool_json=False, machine="", format="json", stdout_payload="auto"))
     assert _machine_safe_execution_presentation(Namespace(quiet=False, json=False, _devtool_json=False, machine="", format="", stdout_payload="raw"))
     assert not _machine_safe_execution_presentation(Namespace(quiet=False, json=False, _devtool_json=False, machine="", format="", stdout_payload="auto"))
+
+
+def test_textual_execution_wakeup_drains_worker_burst_without_polling(monkeypatch) -> None:
+    import asyncio
+    import pytest
+    from devtool.execution_presentation import (
+        create_textual_execution_source, build_textual_execution_app, textual_available,
+    )
+    if not textual_available():
+        if os.environ.get("DEVTOOL_PRES_R01_REQUIRE_TEXTUAL") == "1":
+            pytest.fail("Textual is required for the real execution wake-up regression")
+        pytest.skip("Textual is not installed on this construction host")
+    from textual.widgets import Static, ProgressBar
+    source = create_textual_execution_source(max_log_lines=400)
+    app = build_textual_execution_app(source)
+    original = app.set_interval
+
+    def delay_poll(interval, callback=None, *args, **kwargs):
+        if callback == app._drain_updates:
+            interval = 3600
+        return original(interval, callback, *args, **kwargs)
+
+    monkeypatch.setattr(app, "set_interval", delay_poll)
+    # Exercise data queued before the mount as well as a real thread producer.
+    source.update({"command": "before-mount"})
+
+    async def exercise():
+        async with app.run_test(size=(58, 18)):
+            status = app.query_one("#execution-status", Static)
+            bar = app.query_one("#execution-progress", ProgressBar)
+            def content():
+                return str(status.content if hasattr(status, "content") else status.render())
+            async def wait_until(predicate):
+                while not predicate():
+                    await asyncio.sleep(0.01)
+            await asyncio.wait_for(wait_until(lambda: "before-mount" in content()), 5)
+            def publish():
+                for i in range(260):
+                    source.update({"command": "worker-burst", "completed": i, "total": 260})
+                source.update({"command": "worker-complete", "completed": 260, "total": 260})
+            await asyncio.to_thread(publish)
+            await asyncio.wait_for(wait_until(lambda: "worker-complete" in content()
+                and float(bar.progress or 0) == 100.0 and source._queue.empty()), 10)
+        assert source._wake_callback is None
+        assert not source._wake_pending
+        assert not source._ready.is_set()
+    asyncio.run(exercise())
+
+
+def test_execution_wakeup_coalesces_and_rearms_without_losing_updates() -> None:
+    from devtool.execution_presentation import create_textual_execution_source
+    source = create_textual_execution_source(max_log_lines=50)
+    posted = []
+    def wake():
+        posted.append(True)
+        return True
+    source.update({"command": "pre-mount"})
+    source._bind_wakeup(wake)
+    for i in range(300):
+        source.update({"completed": i})
+    assert len(posted) == 1
+    assert source._queue.qsize() == source._queue.maxsize
+    for _ in range(128):
+        source._queue.get_nowait()
+    source._ack_wakeup(wake)
+    assert len(posted) == 2
+    while not source._queue.empty():
+        last = source._queue.get_nowait()
+    assert last == ("snapshot", {"completed": 299})
+    source._ack_wakeup(wake)
+    assert len(posted) == 2 and not source._wake_pending
+    source._unbind_wakeup(wake)
+    source.update({"command": "after-unmount"})
+    assert len(posted) == 2
+
+
+def test_execution_wakeup_refusal_retains_payload_for_timer() -> None:
+    from devtool.execution_presentation import create_textual_execution_source
+    source = create_textual_execution_source()
+    calls = []
+    def refuse():
+        calls.append(True)
+        return False
+    source._bind_wakeup(refuse)
+    source.update({"command": "retained"})
+    assert calls == [True]
+    assert not source._wake_pending
+    assert source._queue.get_nowait() == ("snapshot", {"command": "retained"})

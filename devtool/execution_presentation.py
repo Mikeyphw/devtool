@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import importlib.util
 import os
-from queue import Empty, Queue
+from queue import Empty, Full, Queue
 import sys
 import threading
 import time
@@ -127,7 +127,11 @@ def build_textual_execution_app(source: Any) -> Any:
 
     from textual.app import App, ComposeResult
     from textual.containers import Horizontal, Vertical
+    from textual.message import Message
     from textual.widgets import Button, Footer, Header, ProgressBar, RichLog, Static
+
+    class ExecutionUpdatesReady(Message):
+        """Wake the main-thread consumer without moving payloads into Textual."""
 
     class ExecutionProgressApp(App):
         TITLE = "Devtool"
@@ -215,8 +219,25 @@ def build_textual_execution_app(source: Any) -> Any:
 
         def on_mount(self) -> None:
             self._apply_responsive_geometry(self.size.width, self.size.height)
-            source._ready.set()
+            # Keep a bounded polling fallback, but do not rely on its first tick
+            # for a queued update (timer ticks may be delayed on a busy host).
             self.set_interval(1 / 12, self._drain_updates)
+            source._bind_wakeup(self._post_updates_ready)
+            source._ready.set()
+
+        def _post_updates_ready(self) -> bool:
+            # Textual post_message is thread-safe; widget access stays in the
+            # main-thread handler, not in the execution/reader worker.
+            return self.post_message(ExecutionUpdatesReady())
+
+        def on_execution_updates_ready(self, event: ExecutionUpdatesReady) -> None:
+            try:
+                self._drain_updates()
+            finally:
+                source._ack_wakeup(self._post_updates_ready)
+
+        def on_unmount(self) -> None:
+            source._unbind_wakeup(self._post_updates_ready)
 
         def on_resize(self, event: Any) -> None:
             self._apply_responsive_geometry(event.size.width, event.size.height)
@@ -323,21 +344,61 @@ class _TextualExecutionPresenter:
         self._ready = threading.Event()
         self._stop_callback: Callable[[], None] | None = None
         self._lock = threading.RLock()
+        self._wake_callback: Callable[[], bool] | None = None
+        self._wake_pending = False
+
+    def _notify_locked(self) -> None:
+        """Coalesce queued events to one outstanding, nonblocking UI wakeup.
+
+        The lock serializes producers, binding, and consumer acknowledgement.
+        A refused or closed UI message never consumes the queue or blocks the
+        canonical process; the existing timer remains an independent fallback.
+        """
+        if self._wake_callback is None or self._wake_pending or self._queue.empty():
+            return
+        self._wake_pending = True
+        try:
+            if not self._wake_callback():
+                self._wake_pending = False
+        except Exception:
+            self._wake_pending = False
+
+    def _bind_wakeup(self, callback: Callable[[], bool]) -> None:
+        with self._lock:
+            if self._wake_callback is not None and self._wake_callback != callback:
+                raise RuntimeError("execution presentation already has a wakeup owner")
+            self._wake_callback = callback
+            self._notify_locked()
+
+    def _ack_wakeup(self, callback: Callable[[], bool]) -> None:
+        with self._lock:
+            if self._wake_callback != callback:
+                return
+            self._wake_pending = False
+            # A bounded drain can leave items queued, including updates added
+            # concurrently during the handler. Re-arm without losing the wake.
+            self._notify_locked()
+
+    def _unbind_wakeup(self, callback: Callable[[], bool]) -> None:
+        with self._lock:
+            if self._wake_callback == callback:
+                self._wake_callback = None
+                self._wake_pending = False
+                self._ready.clear()
 
     def _offer(self, kind: str, payload: object) -> None:
-        try:
-            self._queue.put_nowait((kind, payload))
-        except Exception:
-            # Presentation backpressure must not block execution. Prefer dropping
-            # an intermediate update over perturbing canonical runner truth.
-            try:
-                self._queue.get_nowait()
-            except Empty:
-                pass
+        with self._lock:
             try:
                 self._queue.put_nowait((kind, payload))
-            except Exception:
-                pass
+            except Full:
+                # Preserve bounded, nonblocking presentation backpressure. No
+                # canonical execution or durable log data is discarded here.
+                try:
+                    self._queue.get_nowait()
+                except Empty:
+                    pass
+                self._queue.put_nowait((kind, payload))
+            self._notify_locked()
 
     def start(self, snapshot: Mapping[str, Any] | None = None) -> None:
         if snapshot:

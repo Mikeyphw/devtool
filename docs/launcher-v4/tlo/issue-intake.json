@@ -1,0 +1,235 @@
+{
+  "schema": "devtool.tlo.issue-intake.v1",
+  "source_commit": "d76ed0c5f5a6cce87eea9a2642102f5ad81341cc",
+  "issues": [
+    {
+      "id": "TLO-01",
+      "classification": "P1 OWNER",
+      "description": "Arrow use sometimes opens details as if Enter",
+      "owner": "Core `posix_input`, M6 router",
+      "closure": "M31/M42; actual Termux input trace and exact dispatcher PTY cases; never invent phone repro",
+      "status": "PARTIALLY_VERIFIED",
+      "baseline_evidence": "Owner report, Linux PTY arrow-to-Enter not reproduced",
+      "m31_evidence": "Real Linux PTY worker action-count fixture: no unintended Enter/page/detach; owner symptom not reproduced on physical Termux, remains open for device/M42"
+    },
+    {
+      "id": "TLO-02",
+      "classification": "P1 SOURCE",
+      "description": "Left/right and modified arrows decode as Escape",
+      "owner": "Core `posix_input.py::read_key`",
+      "closure": "M31; CSI/SS3 fragmented/unknown controls; actual actions correct",
+      "status": "SOURCE_FIXED_LOCAL_VERIFIED",
+      "baseline_evidence": "characterization.json input",
+      "m31_evidence": "Shared lease-owned streaming KeyDecoder; 71 focused cases including CSI/SS3 modifiers, partial, malformed, paste, actual dispatcher and native restoration; physical acceptance pending"
+    },
+    {
+      "id": "TLO-03",
+      "classification": "P2 SOURCE/PRIOR",
+      "description": "Up/down forces Stages/workspace path from current page",
+      "owner": "Core `delivery_rich.py`",
+      "closure": "M31/M38/M42; keys select only, page unchanged",
+      "status": "SOURCE_FIXED_LOCAL_VERIFIED",
+      "baseline_evidence": "characterization.json forced_focus",
+      "m31_evidence": "Actual M6 key dispatcher leaves all 0\u20135 pages unchanged on up/down; explicit right/enter and left/back, page switching with safe invalidation. Unified viewport/selection and frame still M38/M42."
+    },
+    {
+      "id": "TLO-04",
+      "classification": "P2 SOURCE",
+      "description": "Workflow details use a different workspace frame",
+      "owner": "Core `delivery_rich.py` / `workspace_viewport`",
+      "closure": "M42; same M6 chrome and page stack at all depths",
+      "status": "OPEN",
+      "baseline_evidence": "characterization.json stages_render/detail_render; delivery_rich._render_drilldown"
+    },
+    {
+      "id": "TLO-05",
+      "classification": "P2 SOURCE/PRIOR",
+      "description": "Job/step metadata does not auto-update during native observations",
+      "owner": "Core `NativeRichMonitor`",
+      "closure": "M43; bounded real observation-driven refresh, no new watcher",
+      "status": "OPEN",
+      "baseline_evidence": "characterization.json detail_refresh"
+    },
+    {
+      "id": "TLO-06",
+      "classification": "P2 SOURCE/PRIOR",
+      "description": "r resets Jobs; step selection/log cursor can reset",
+      "owner": "Core monitor/controller",
+      "closure": "M38/M43; preserve exact stable IDs/depth/scroll/follow; drift invalidates safely",
+      "status": "OPEN",
+      "baseline_evidence": "characterization.json detail_refresh"
+    },
+    {
+      "id": "TLO-07",
+      "classification": "P2 RISK",
+      "description": "Slow synchronous detail fetch can delay observer/render",
+      "owner": "Core provider detail adapter",
+      "closure": "M43; blocking latency fixture, single-flight and stale-response tests",
+      "status": "OPEN",
+      "baseline_evidence": "Source synchronous _consume_drill_fetch; latency fixture pending"
+    },
+    {
+      "id": "TLO-08",
+      "classification": "P2 SOURCE/PRIOR",
+      "description": "Overlay active and terminal rows appended separately",
+      "owner": "Core `OverlayLiveProjection.stage`",
+      "closure": "M34/M39; one row per stable node; attempt and events distinct",
+      "status": "OPEN",
+      "baseline_evidence": "characterization.json overlay rows"
+    },
+    {
+      "id": "TLO-09",
+      "classification": "P2 SOURCE/PRIOR",
+      "description": "Overlay always Overview, early selected rows hide latest stage",
+      "owner": "Core `OverlayLiveProjection._render`",
+      "closure": "M38/M39; explicit page router and follow active until manual selection",
+      "status": "OPEN",
+      "baseline_evidence": "characterization.json overlay render"
+    },
+    {
+      "id": "TLO-10",
+      "classification": "P1 SOURCE",
+      "description": "Overlay Live coverage starts late/closes before later validation/commit",
+      "owner": "Core `cli.py`, runner callbacks",
+      "closure": "M39/M41; full real native operation trace with failure/rollback",
+      "status": "OPEN",
+      "baseline_evidence": "cli._run_apply m6 close before downstream phases"
+    },
+    {
+      "id": "TLO-11",
+      "classification": "P2 SOURCE",
+      "description": "Callback-only redraw, elapsed and resize stale during long operation",
+      "owner": "Core `InlineLive` / overlay controller",
+      "closure": "M36\u2013M39; periodic measured render, no fake progress or extra polls",
+      "status": "OPEN",
+      "baseline_evidence": "InlineLive auto_refresh=False and callback-only overlay"
+    },
+    {
+      "id": "TLO-12",
+      "classification": "P1 RISK",
+      "description": "Competing execution/overlay renderers or input readers",
+      "owner": "Core `ExecutionPresentationController`, `InlineLive`, prompt routes",
+      "closure": "M36/M40; real ownership, nested child, terminal cleanup; no claimed collision before reproduction",
+      "status": "OPEN",
+      "baseline_evidence": "Separate backend ownership, collision not reproduced"
+    },
+    {
+      "id": "TLO-13",
+      "classification": "P2 SOURCE",
+      "description": "Historical rich execution telemetry disconnected from default execution route",
+      "owner": "Core `rich_progress` / `execution_presentation`",
+      "closure": "M37; current module reuse, actual snapshots, no old tracker Lives",
+      "status": "OPEN",
+      "baseline_evidence": "execution_presentation backend selector; historical progress blob match"
+    },
+    {
+      "id": "TLO-14",
+      "classification": "P1 DESIGN",
+      "description": "Lifecycle not unified graph; EXO/DAG only part of path",
+      "owner": "Core `launcher_v4_lifecycle`, EXO, scheduler",
+      "closure": "M33\u2013M35; dependency/native receipt alignment, no second mutation engine",
+      "status": "OPEN",
+      "baseline_evidence": "Reviewed route inventory, source-inventory.json"
+    },
+    {
+      "id": "TLO-15",
+      "classification": "P1 SOURCE",
+      "description": "CI24 direct tracker has separate plain polling output",
+      "owner": "Core `_ci24`, `qualification_workflows`",
+      "closure": "M44; same frame, verified native observer; no new poll/dispatch authority",
+      "status": "OPEN",
+      "baseline_evidence": "launcher_v4_native._ci24 direct ci24_track"
+    },
+    {
+      "id": "TLO-16",
+      "classification": "P1 EXISTING",
+      "description": "Historical merged-PR CI24 readback",
+      "owner": "Core DT-20261202-CI24-MERGED-PR-READBACK / HF01",
+      "closure": "M30/M44; reconcile exact private repair + owner native result; don't assume source present or reapply",
+      "status": "OPEN",
+      "baseline_evidence": "HF01 qualification archive + owner refusal; current remote absence"
+    },
+    {
+      "id": "TLO-17",
+      "classification": "P1 EXISTING",
+      "description": "Target CI24 profile scope/hardcoded historical assumptions",
+      "owner": "Core DT-20261201-CI24-TARGET-PROFILE, M13",
+      "closure": "M30/M44; preserve already reviewed profile fixes; test applicable exact providers, unsupported refusals, historical receipts",
+      "status": "OPEN",
+      "baseline_evidence": "ci24_profiles.PROFILES plus core-tests.log; reviewed scope only"
+    },
+    {
+      "id": "TLO-18",
+      "classification": "P2 SOURCE/EXISTING",
+      "description": "Credential snapshot stale and incomplete live/saved evidence",
+      "owner": "Core `delivery_cli`, M4/M7, `m6_operation_view`; DT-20261124-28",
+      "closure": "M44; public allowlist, source/expiry freshness, live/saved parity; no extra token minting",
+      "status": "OPEN",
+      "baseline_evidence": "delivery_cli credential_health read once; saved projection parity pending"
+    },
+    {
+      "id": "TLO-19",
+      "classification": "P2 EXISTING",
+      "description": "Durable session events in M6 Evidence/Events",
+      "owner": "Core DT-20261124-29",
+      "closure": "M30/M34/M44; verify current repair and real event coverage; no duplicate fixes",
+      "status": "OPEN",
+      "baseline_evidence": "delivery_cli durable event readback; ledger SOURCE_FIXED, coverage pending"
+    },
+    {
+      "id": "TLO-20",
+      "classification": "P1 DESIGN",
+      "description": "Two-file delivery and mandatory shared install contrary to desired UX",
+      "owner": "Shared Launcher/authoring, v1.129/M27",
+      "closure": "M45\u2013M47/M50; one exact PYZ and one guard, explicit policy revision, no unauthorized format",
+      "status": "OPEN",
+      "baseline_evidence": "v1.129 policy and exact 4.4.0 archive"
+    },
+    {
+      "id": "TLO-21",
+      "classification": "P1 SOURCE/RISK",
+      "description": "Guard/capture can disable Rich TTY; raw JSON final in human path",
+      "owner": "Shared Launcher `_relay_tty`, `_relay_capture`, `main`",
+      "closure": "M46; actual exact invocation PTY, prompts/signals, JSON separation, native summary",
+      "status": "OPEN",
+      "baseline_evidence": "characterization.json launcher_human_inspect; captured guard disables TTY"
+    },
+    {
+      "id": "TLO-22",
+      "classification": "P1 DESIGN",
+      "description": "A\u2013G backend pass does not establish complete operator parity",
+      "owner": "Core/shared Launcher, M18/M19/M28/M29",
+      "closure": "M30/M48\u2013M50; old/current/new route matrix, exact package behavior, independent device/hosted acceptance",
+      "status": "OPEN",
+      "baseline_evidence": "M30 parity matrix; exact future acceptance pending"
+    },
+    {
+      "id": "TLO-23",
+      "classification": "P1 RISK",
+      "description": "Cross-process ownership, cancel/detach and interruption could cause replay or orphan child",
+      "owner": "Native Core + Launcher, M03\u2013M08/M17; historical signal incidents",
+      "closure": "M35/M36/M40/M46/M48; fault matrix, native receipts, exact rc/signal, no replay",
+      "status": "OPEN",
+      "baseline_evidence": "NativeSignals and separate native receipts; fault matrix pending"
+    },
+    {
+      "id": "TLO-24",
+      "classification": "P2 DESIGN",
+      "description": "Stable native output inspection and truthful liveness across local/remote pages",
+      "owner": "Core progress/controller",
+      "closure": "M37/M38/M40/M43; follow-tail, preserved selection, bounded output and actual last activity",
+      "status": "OPEN",
+      "baseline_evidence": "Historical progress renderer and planned EXO convergence"
+    },
+    {
+      "id": "TLO-25",
+      "classification": "P1 DESIGN",
+      "description": "Compatibility and qualification of embedded shared engine vs historical installed/ZIP routes",
+      "owner": "Shared Launcher/M14\u2013M17/M20/M25\u2013M29",
+      "closure": "M45/M47/M48/M50; negative archive, install, rollback, exact package and representative consumer cases",
+      "status": "OPEN",
+      "baseline_evidence": "v1.129 admission and compatibility route inventory"
+    }
+  ],
+  "m32_contract": "M32_INTERFACE.md; 52 actual producer/consumer routes and failure boundaries, no production issue closure"
+}

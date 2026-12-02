@@ -84,7 +84,7 @@ def verify_native_artifact(path: Path, digest: str, m: dict, payload: dict[str,b
 
 
 
-def prove_post_tree(repo: Path, manifest: dict, payload: dict[str,bytes], expected: str) -> None:
+def derive_post_tree(repo: Path, manifest: dict, payload: dict[str,bytes]) -> str:
     """Derive exact Git postimage without touching target objects/index/worktree."""
     source=manifest['source']['source_sha']
     alternate=Path(_git(repo,'rev-parse','--path-format=absolute','--git-path','objects'))
@@ -107,8 +107,12 @@ def prove_post_tree(repo: Path, manifest: dict, payload: dict[str,bytes], expect
                 require(not before,'add path already exists');mode='100644'
             blob=isolated('hash-object','-w','--stdin',data=payload[name]).decode().strip()
             isolated('update-index','--add','--cacheinfo',mode+','+blob+','+name)
-        actual=isolated('write-tree').decode().strip()
-        require(actual==expected,'reviewed postimage tree differs; no mutation performed')
+        return token(isolated('write-tree').decode().strip(),GIT,'derived postimage tree')
+
+
+def prove_post_tree(repo: Path, manifest: dict, payload: dict[str,bytes], expected: str) -> None:
+    require(derive_post_tree(repo,manifest,payload)==expected,
+            'reviewed postimage tree differs; no mutation performed')
 
 
 def prove_history(repo: Path, package: Package) -> None:

@@ -352,7 +352,6 @@ class NativeRichMonitor:
         row=self._selected_log_row()
         if not row:
             self._drill_notice='No observed workflow run selected'
-            self.focus='stages'
             return
         rid,attempt,sha,workflow,event=self._run_key(row)
         import re
@@ -365,7 +364,7 @@ class NativeRichMonitor:
                 or not isinstance(self._drill_context()[3],str)
                 or not re.fullmatch(r'[0-9a-f]{32}',self._drill_context()[3])
                 or sum(x.get('id')==rid for x in self._selection_rows())!=1):
-            self._drill_notice='Selected run lacks exact source/attempt identity';self.focus='stages';return
+            self._drill_notice='Selected run lacks exact source/attempt identity';return
         self._drill_run=deepcopy(row)
         self._drill_binding=(self._drill_context(),self._run_key(row))
         self._drill_focus_before=self.focus
@@ -504,7 +503,7 @@ class NativeRichMonitor:
             warning=warning,tab=page,snapshot=snapshot,rows=rows,selected=selected,
             detail=self._drill_detail if page=='steps' else False,
             cursor=self._drill_cursor or LogCursor(),
-            footer='q b ↑↓ Enter l v [ ] r')
+            footer='↑↓ ←→ Enter b l v [ ] r q')
 
     def _drill_identity_lines(self):
         from .m6_live import safe
@@ -550,7 +549,7 @@ class NativeRichMonitor:
         setattr(self,field,max(0,min(count-1,getattr(self,field)+(step if forward else -step))))
 
     def _drill_key(self,key):
-        if key in ('b','\x1b','\x7f','h','0'):
+        if key in ('b','\x1b','\x7f','\b','h','left'):
             if self._drill_page=='logs':
                 self._clear_drill_request();self._drill_lines=();self._drill_error='';self._drill_page=self._drill_back
             elif self._drill_page=='identity':self._drill_page=self._drill_identity_back
@@ -558,16 +557,18 @@ class NativeRichMonitor:
             elif self._drill_page=='steps':self._drill_page='jobs'
             else:self._close_drilldown()
             self._reset_drill_cursor()
+        elif key in ('j','down','k','up') and (self._drill_page in ('logs','identity') or self._drill_detail):
+            self._drill_page_move(key in ('j','down'))
         elif key in ('j','down','k','up') and self._drill_page in ('jobs','steps'):
             field='_drill_job' if self._drill_page=='jobs' else '_drill_step'
             count=len(self._drill_jobs if self._drill_page=='jobs' else self._drill_steps())
             setattr(self,field,max(0,min(count-1,getattr(self,field)+(1 if key in ('j','down') else -1))))
             self._reset_drill_cursor()
-        elif key in ('\r','\n','enter') and not self._drill_loading and not self._drill_error:
+        elif key in ('\r','\n','enter','right') and not self._drill_loading and not self._drill_error:
             if self._drill_page=='jobs' and self._drill_selected_job() is not None:
                 self._drill_page='steps';self._drill_step=0;self._drill_detail=False;self._reset_drill_cursor()
-            elif self._drill_page=='steps' and self._drill_steps():
-                self._drill_detail=not self._drill_detail;self._reset_drill_cursor()
+            elif self._drill_page=='steps' and self._drill_steps() and not self._drill_detail:
+                self._drill_detail=True;self._reset_drill_cursor()
         elif key=='v' and not self._drill_loading:
             if self._drill_page=='identity':self._drill_key('b')
             elif self._drill_page in ('jobs','steps'):
@@ -699,30 +700,48 @@ class NativeRichMonitor:
             self.refresh()
 
     def _key_locked(self,key:str)->None:
+        pages=('overview','identity','stages','events','output','evidence')
+        # Explicit page keys leave a detail view, revoke pending detail reads,
+        # and select the requested native page. Up/down never select a page.
+        if key in ('0','1','2','3','4','5','\t','shift-tab'):
+            current = 'stages' if self._drill_run is not None else self.focus
+            target = (pages[int(key)] if key in '012345' and len(key)==1 else
+                      pages[(pages.index(current)+(1 if key=='\t' else -1))%len(pages)])
+            if self._drill_run is not None:
+                self._close_drilldown()
+            if self.log_requested:
+                self.log_requested=False
+                self._invalidate_logs()
+            self.focus=target;self.focus_page=0;self._ui_dirty=True
+            return
         if self._drill_run is not None:
             self._drill_key(key)
             return
         interactive_runs=self.kind=='ci' and self.run_fetcher is not None and self.enabled
-        if interactive_runs and key in ('\r','\n','enter') and not self.log_requested:
-            self._open_drilldown();self._ui_dirty=True;return
-        if interactive_runs and key in ('j','down','k','up') and not self.log_requested:
-            self.focus='stages';self.focus_page=0
+        if interactive_runs and key in ('\r','\n','enter','right') and not self.log_requested:
+            if self.focus in ('overview','stages'):
+                self._open_drilldown();self._ui_dirty=True
+            return
+        if key in ('left','\x7f','\b'):
+            if self.log_requested:
+                self.log_requested=False;self._invalidate_logs();self.focus=self.focus_before_logs
+                self._ui_dirty=True
+            elif self.detail:
+                self.detail=False;self._ui_dirty=True
+            return
+        if key=='\x00':return
         old_identity=self._selected_log_identity()
         size=len((self.last.get('jobs') if self.kind=='run' else self.last.get('runs')) or [])
+        if key in ('j','down','k','up') and not self.log_requested and self.focus in ('identity','events','output','evidence'):
+            # Text pages scroll in their existing bounded pagination model.
+            self._key_locked(']' if key in ('j','down') else '[');return
         if key in ('j','down'):self.selected=min(max(0,size-1),self.selected+1)
         elif key in ('k','up'):self.selected=max(0,self.selected-1)
         elif key in ('\r','\n','enter'):self.detail=not self.detail
+        elif key=='right' and self.focus in ('overview','stages') and size:self.detail=True
         elif key=='v':self.verbose=not self.verbose
-        elif key in ('0','h','b','\x1b','\x7f'):
+        elif key in ('h','b','\x1b'):
             self.focus='overview';self.focus_page=0
-        elif key in ('1','2','3','4','5'):
-            self.focus={'1':'identity','2':'stages','3':'events',
-                        '4':'output','5':'evidence'}[key]
-            self.focus_page=0
-        elif key=='\t':
-            pages=('overview','identity','stages','events','output','evidence')
-            self.focus=pages[(pages.index(self.focus)+1)%len(pages)]
-            self.focus_page=0
         elif key=='l':
             self.detail=True
             self.log_requested=not self.log_requested
