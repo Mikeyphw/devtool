@@ -17,7 +17,8 @@ import zipfile
 from . import launcher_contract_v3 as v3
 from .launcher_v4_package import (GIT, SHA, INTERFACE, Package, PackageError,
                                   load, require, token, pinned_read, sha, strict_json,
-                                  PROJECT_SCHEMA, CI24_PROVIDER, CI24_BLOBS)
+                                  PROJECT_SCHEMA, CI24_PROVIDER, CI24_BLOBS,
+                                  MissingValidationDependencies, refusal_details, refusal_line)
 from .native_runtime_preflight import attest_runtime, _git, _git_env, _trusted_git_binary
 from .native_source_identity import separate
 from .native_repository import identity
@@ -189,7 +190,7 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
                         and result[0].split()[1]=='blob','declared unittest module missing from reviewed postimage')
         if dependencies:
             missing=[name for name in profile['dependencies'] if importlib.util.find_spec(name) is None]
-            require(not missing,'required local validation dependency missing: '+','.join(missing))
+            if missing: raise MissingValidationDependencies(missing)
         return {'local_required':len(manifest['plan']['validation']['tests']),
                 'hosted_modules':0,'hosted_provider':'none','hosted_acceptance':'NOT_APPLICABLE'}
     if profile.get('schema')==contract.RECIPE_SCHEMA:
@@ -230,7 +231,7 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
                     'reviewed hosted provider source differs; no deferral allowed')
     if dependencies:
         missing=[name for name in profile['dependencies'] if importlib.util.find_spec(name) is None]
-        require(not missing,'required local validation dependency missing: '+','.join(missing))
+        if missing: raise MissingValidationDependencies(missing)
     return {'local_required':len(profile['local_pytest']),'hosted_modules':len(profile['hosted_pytest']),
             'hosted_provider':profile['hosted_provider'],'hosted_acceptance':'PENDING' if profile['hosted_pytest'] else 'NOT_APPLICABLE'}
 
@@ -402,15 +403,14 @@ def main(argv=None) -> int:
         rc,data=execute(args,package)
     except v3.NativeCommandRefused as exc:
         rc=exc.returncode if exc.returncode>=0 else 128-exc.returncode
-        data={'error_type':'NativeCommandRefused','native_exit':rc,'recovery_required':True}
-        print('Native child failed; inspect native receipts before retry.',file=sys.stderr)
+        data={'error_type':'NativeCommandRefused','native_exit':rc,'recovery_required':True,
+              **refusal_details(exc,'native-child')}
+        data.update(refusal_code='NATIVE_CHILD_FAILED', remediation='Inspect the original native child receipt before retrying.')
+        print(refusal_line(data),file=sys.stderr)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as exc:
-        data={'error_type':type(exc).__name__,'recovery_required':args.action in MUTATING}
-        if args.action in ('recover','adopt','recovery-plan'):
-            import re
-            if re.fullmatch(r'PREALLOCATION_[A-Z_]{1,96}',str(exc)):
-                data['refusal_code']=str(exc)
-        print('Native Launcher refused; inspect native status/recovery.',file=sys.stderr)
+        data={'error_type':type(exc).__name__,'recovery_required':args.action in MUTATING,
+              **refusal_details(exc,'native-preflight')}
+        print(refusal_line(data),file=sys.stderr)
     result={'schema':PROTOCOL,'action':args.action,'package_sha256':args.sha256,'exit_code':rc,
             'ok':rc==0,'data':data,'release_qualified':False,'device_qualified':False}
     # Caller owns an isolated private temporary directory. No state journal is written.
