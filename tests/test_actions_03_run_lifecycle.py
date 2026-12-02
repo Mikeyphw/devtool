@@ -149,12 +149,64 @@ def test_logs_host_rejects_signed_url_to_attacker(tmp_path):
   remote_logs(GitHubActionsClient('secret',opener=op),SLUG,ID,root=tmp_path)
  assert len(op.requests)==1
 
-def test_404_diagnostics_distinguish_repository_and_workflow():
- notfound=HTTPError('https://api.github.com/repos/owner/repo',404,'Not Found',{},None)
+def test_404_diagnostics_distinguish_repository_and_workflow(monkeypatch):
+ # A repository GET cannot distinguish absent from inaccessible. A workflow
+ # registration can lag a source restoration: the same GET has a fixed budget.
+ from devtool import github_actions as ga
+ repo_url=f'{ga.API_ORIGIN}/repos/{SLUG}'
+ workflow_url=repo_url+'/actions/workflows/ci.yml'
+ sleeps=[]
+ monkeypatch.setattr(ga.time,'sleep',sleeps.append)
+ repo=Fake(HTTPError(repo_url,404,'Not Found',{},None))
  with pytest.raises(GitHubActionsError,match='Repository owner/repo'):
-  GitHubActionsClient(opener=Fake(notfound)).repository(SLUG)
- with pytest.raises(GitHubActionsError,match='Workflow ci.yml'):
-  GitHubActionsClient(opener=Fake(notfound)).workflow(SLUG,'ci.yml')
+  GitHubActionsClient(opener=repo).repository(SLUG)
+ assert [r.full_url for r in repo.requests]==[repo_url]
+ assert not repo.items and not sleeps
+ workflow=Fake(*(HTTPError(workflow_url,404,'Not Found',{},None) for _ in range(4)))
+ with pytest.raises(GitHubActionsError,match='Workflow ci.yml is missing or inaccessible in repository owner/repo'):
+  GitHubActionsClient(opener=workflow).workflow(SLUG,'ci.yml')
+ assert [r.full_url for r in workflow.requests]==[workflow_url]*4
+ assert all(r.get_method()=='GET' for r in workflow.requests)
+ assert not workflow.items and sleeps==[0.25,0.5,1.0]
+
+
+def test_workflow_registration_recovers_through_http_boundary(monkeypatch):
+ from devtool import github_actions as ga
+ url=f'{ga.API_ORIGIN}/repos/{SLUG}/actions/workflows/ci.yml'
+ sleeps=[];monkeypatch.setattr(ga.time,'sleep',sleeps.append)
+ op=Fake(HTTPError(url,404,'Not Found',{},None),HTTPError(url,404,'Not Found',{},None),
+         Response({'id':17,'name':'CI','path':'.github/workflows/ci.yml','state':'active'}))
+ result=GitHubActionsClient('token',opener=op).workflow(SLUG,'.github/workflows/ci.yml')
+ assert result['id']==17 and result['path']=='.github/workflows/ci.yml' and result['state']=='active'
+ assert sleeps==[0.25,0.5] and not op.items
+ assert [r.full_url for r in op.requests]==[url]*3
+ assert all(r.get_method()=='GET' and r.get_header('Authorization')=='Bearer token' for r in op.requests)
+
+
+@pytest.mark.parametrize('status,reason',[(401,'authentication failed'),(403,'access denied'),(429,'rate limit exceeded')])
+def test_workflow_registration_denial_never_retries(monkeypatch,status,reason):
+ from devtool import github_actions as ga
+ url=f'{ga.API_ORIGIN}/repos/{SLUG}/actions/workflows/ci.yml'
+ sleeps=[];monkeypatch.setattr(ga.time,'sleep',sleeps.append)
+ op=Fake(HTTPError(url,status,'Denied',{'X-RateLimit-Remaining':'0' if status==429 else '1'},None))
+ with pytest.raises(GitHubActionsError,match=reason):
+  GitHubActionsClient('token',opener=op).workflow(SLUG,'ci.yml')
+ assert len(op.requests)==1 and not op.items and not sleeps
+
+
+@pytest.mark.parametrize('identifier,identity,path,reason',[
+ ('.github/workflows/ci.yml',17,'.github/workflows/other.yml','path differs'),
+ ('17',18,'.github/workflows/ci.yml','ID differs'),
+])
+def test_workflow_registration_retry_does_not_relax_identity(monkeypatch,identifier,identity,path,reason):
+ from devtool import github_actions as ga
+ url=f'{ga.API_ORIGIN}/repos/{SLUG}/actions/workflows/{identifier.rsplit("/",1)[-1]}'
+ sleeps=[];monkeypatch.setattr(ga.time,'sleep',sleeps.append)
+ op=Fake(HTTPError(url,404,'Not Found',{},None),Response({'id':identity,'path':path,'state':'active'}))
+ with pytest.raises(GitHubActionsError,match=reason):
+  GitHubActionsClient(opener=op).workflow(SLUG,identifier)
+ assert [r.full_url for r in op.requests]==[url]*2
+ assert sleeps==[0.25] and not op.items
 
 def test_new_cli_commands_and_no_confirmation_no_mutation(monkeypatch):
  parser=build_parser()
