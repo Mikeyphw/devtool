@@ -6,6 +6,8 @@ RUN retirement. Missing proof is a refusal, never absence inferred from a log.
 """
 from __future__ import annotations
 
+from .launcher_validation_contract import MAX_NATIVE_RECOVERY_ARCHIVE_BYTES
+
 import hashlib
 import io
 import json
@@ -129,7 +131,7 @@ def _archive(repo: Path, proof: dict) -> dict:
     candidate=original_scaffold(repo, launcher_name=proof['launcher_name'], source_sha=proof['source_sha'],
                                 commit_message=proof['commit_message'], validation_mode=proof['validation_mode'],
                                 operation_id=proof['operation_id'])
-    raw = _read(candidate, 16*1024*1024)
+    raw = _read(candidate, MAX_NATIVE_RECOVERY_ARCHIVE_BYTES)
     with ZipFile(io.BytesIO(raw)) as archive:
         info = archive.infolist()
         names = [item.filename for item in info]
@@ -142,7 +144,7 @@ def _archive(repo: Path, proof: dict) -> dict:
     _need(manifest_scope(manifest) == proof['manifest_scope'] and
           manifest.get('schema_version') == 2 and manifest.get('base_contract_mode') == 'exact-tree' and
           manifest.get('base_commit') == proof['source_sha'] and manifest.get('base_tree') == proof['source_tree'] and
-          validate_artifact(repo, candidate).ok and _read(candidate, 16*1024*1024) == raw,
+          validate_artifact(repo, candidate).ok and _read(candidate, MAX_NATIVE_RECOVERY_ARCHIVE_BYTES) == raw,
           'PREALLOCATION_SCAFFOLD_BINDING_MISMATCH')
     return {'sha256': _sha(raw), 'manifest_scope': proof['manifest_scope'], 'operation_id': proof['operation_id']}
 

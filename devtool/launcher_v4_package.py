@@ -20,9 +20,9 @@ import zipfile
 from typing import Any
 
 from .launcher_runtime_compat import require_version
-from .launcher_validation_contract import verify_metadata_manifest, validation_execution_mode
+from .launcher_validation_contract import verify_metadata_manifest, validation_execution_mode, MAX_NATIVE_CHANGES, MAX_NATIVE_FILE_BYTES, MAX_NATIVE_PAYLOAD_BYTES, MAX_NATIVE_RECOVERY_ARCHIVE_BYTES, MAX_TOTAL_HOOK_BYTES
 
-VERSION = '4.4.1'
+VERSION = '4.4.3'
 SCHEMA = 'devtool.launcher-data.v1'
 PROJECT_SCHEMA = 'devtool.launcher-data.v2'
 PROFILE_SCHEMA = 'devtool.launcher-validation-profile.v1'
@@ -52,7 +52,7 @@ MAX_MEMBER = 8 * 1024 * 1024
 MAX_JSON = 1024 * 1024
 MAX_MEMBERS = 2048
 MAX_ENTRIES = 128
-MAX_NATIVE_FILES = 48
+MAX_NATIVE_FILES = MAX_NATIVE_CHANGES
 SHA = re.compile(r'[0-9a-f]{64}\Z')
 GIT = re.compile(r'[0-9a-f]{40}\Z')
 ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z')
@@ -239,6 +239,15 @@ def require_forward_runtime(source: str) -> None:
     require_version(markers[0],{'major':4,'minimum':'4.4.0'})
 
 
+def require_inventory_runtime(source: str, count: int, payload_bytes: int = 0) -> None:
+    """Older attested runtimes may still consume their original capacity."""
+    if count <= 48 and payload_bytes <= 6 * 1024 * 1024:
+        return
+    markers = re.findall(r"^VERSION = '([0-9]+\.[0-9]+\.[0-9]+)'$", source, re.M)
+    require(len(markers) == 1, 'native inventory capability unavailable')
+    require_version(markers[0], {'major': 4, 'minimum': '4.4.3' if payload_bytes > 6 * 1024 * 1024 else '4.4.2'})
+
+
 def label(value: Any, maximum: int) -> str:
     require(isinstance(value, str) and 0 < len(value) <= maximum and value.strip() == value
             and all(c.isprintable() for c in value), 'invalid display text')
@@ -396,13 +405,15 @@ def native_manifest(m: dict, payload: dict[str, bytes], repository: str) -> None
         expected[name] = token(item['payload_sha256'], SHA, 'payload hash')
         changes.append({'path':name,'action':item['action']})
     require(plan['changes'] == changes, 'native plan/inventory mismatch')
+    require(all(name in payload for name in expected), 'native payload inventory/size mismatch')
+    require(sum(len(payload[name]) for name in expected) <= MAX_NATIVE_PAYLOAD_BYTES, 'native payload inventory/size mismatch')
     for item in m['artifact_metadata']:
         name = safe_name(item['path'])
         require(name not in expected and name in payload and len(payload[name]) == item['size'], 'native hook inventory mismatch')
         expected[name] = item['sha256']
-    require(set(payload) == set(expected) and sum(map(len,payload.values())) <= 6*1024*1024 + 512*1024, 'native payload inventory/size mismatch')
+    require(set(payload) == set(expected) and sum(map(len,payload.values())) <= MAX_NATIVE_PAYLOAD_BYTES + MAX_TOTAL_HOOK_BYTES, 'native payload inventory/size mismatch')
     for name, digest in expected.items():
-        require(len(payload[name]) <= 5*1024*1024 and sha(payload[name]) == digest, 'native payload digest mismatch')
+        require(len(payload[name]) <= MAX_NATIVE_FILE_BYTES and sha(payload[name]) == digest, 'native payload digest mismatch')
 
 # Reviewed native validation rosters, reconstructed from the retained original
 # project packages. These are fixed runtime authority, not package code.

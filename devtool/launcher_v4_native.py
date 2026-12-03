@@ -21,6 +21,7 @@ from .launcher_v4_package import (GIT, SHA, INTERFACE, Package, PackageError,
                                   MissingValidationDependencies, refusal_details, refusal_line)
 from .native_runtime_preflight import attest_runtime, _git, _git_env, _trusted_git_binary
 from .native_source_identity import separate
+from .launcher_validation_contract import MAX_NATIVE_RECOVERY_ARCHIVE_BYTES
 from .native_repository import identity
 from .native_interfaces import bound_session, execution_inventory
 
@@ -57,7 +58,7 @@ def verify_native_artifact(path: Path, digest: str, m: dict, payload: dict[str,b
     Native recovery/adoption still independently verifies actual transaction
     ownership, artifact integrity, scope and committed history.
     """
-    raw=pinned_read(path,digest,limit=10*1024*1024)
+    raw=pinned_read(path,digest,limit=MAX_NATIVE_RECOVERY_ARCHIVE_BYTES)
     import io
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         names=z.namelist()

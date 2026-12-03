@@ -244,3 +244,13 @@ def test_schema3_delete_postimage_is_explicit_null():
     d['expected_post_sha256'][path]=SHA256_B
     with pytest.raises(NativeDeliveryContractError,match='expected_post_sha256'):
         normalize_delivery_contract(d)
+
+@pytest.mark.parametrize('count',[60,256,257])
+def test_native_inventory_capacity(count):
+    d=valid();paths=[f'capacity/file{i:03}.txt' for i in range(count)]
+    d['inventory']['entries']=[{'path':path,'action':'add','sha256':SHA256_A,'size':1} for path in paths]
+    d['touched_paths']=paths;d['source_sha256']=dict.fromkeys(paths);d['expected_post_sha256']=dict.fromkeys(paths,SHA256_A)
+    if count>256:
+        with pytest.raises(NativeDeliveryContractError,match='1..256 reviewed changes'):normalize_delivery_contract(d)
+    else:
+        assert normalize_delivery_contract(d)['source']['inventory_paths']==paths

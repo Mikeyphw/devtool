@@ -6,6 +6,8 @@ frontend must still verify the exact pre/postimage and native delivery binding.
 """
 from __future__ import annotations
 
+from .launcher_validation_contract import MAX_NATIVE_RECOVERY_ARCHIVE_BYTES
+
 from pathlib import Path
 import hashlib
 import json
@@ -71,7 +73,7 @@ def _bound_active(repo: Path, overlay: dict, pending: list[dict], manifests: tup
         raise RuntimeError('Original transaction identity mismatch')
     if manifests:
         artifact = Path(journal.get('artifact', ''))
-        if (artifact.is_symlink() or not artifact.is_file() or artifact.stat().st_size > 16 * 1024 * 1024):
+        if (artifact.is_symlink() or not artifact.is_file() or artifact.stat().st_size > MAX_NATIVE_RECOVERY_ARCHIVE_BYTES):
             raise RuntimeError('Original scoped artifact unavailable')
         try:
             with zipfile.ZipFile(artifact) as archive:

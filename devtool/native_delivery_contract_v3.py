@@ -10,6 +10,8 @@ from pathlib import PurePosixPath
 import re
 from typing import Any, Mapping
 
+from .launcher_validation_contract import MAX_NATIVE_CHANGES
+
 
 class NativeDeliveryContractError(ValueError):
     """Manifest requested an unsupported or unsafe native delivery contract."""
@@ -21,7 +23,7 @@ _SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 _VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 _GITHUB = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?\Z", re.I)
 _BRANCH = re.compile(r"[A-Za-z0-9_./-]{1,180}\Z")
-_LIMIT = 48
+_LIMIT = MAX_NATIVE_CHANGES
 _VERIFY = frozenset({"commit", "tree", "launcher-module-blob", "cli-schema-blob"})
 _BIND = frozenset({"artifact-digest", "transaction-id", "result-commit", "branch"})
 
@@ -151,7 +153,7 @@ def normalize_delivery_contract(manifest: Mapping[str, Any]) -> dict[str, Any] |
         _refuse('inventory.format must be integer 1')
     entries = inventory['entries']
     if not isinstance(entries, list) or not 1 <= len(entries) <= _LIMIT:
-        _refuse('inventory must contain 1..48 reviewed changes')
+        _refuse(f'inventory must contain 1..{_LIMIT} reviewed changes')
     touched: list[str] = []
     before: dict[str, str] = {}
     after: dict[str, str | None] = {}

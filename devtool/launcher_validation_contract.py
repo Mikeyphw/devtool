@@ -13,6 +13,12 @@ from typing import Any, Mapping
 
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 HOOK_BASE = ".devtool-artifact/"
+# Shared reviewed ceiling for native source inventory entries.
+MAX_NATIVE_CHANGES = 256
+MAX_NATIVE_FILE_BYTES = 5 * 1024 * 1024
+MAX_NATIVE_PAYLOAD_BYTES = 16 * 1024 * 1024
+# Allow ZIP/manifest framing above the bounded payload and hooks during recovery.
+MAX_NATIVE_RECOVERY_ARCHIVE_BYTES = 24 * 1024 * 1024
 MAX_HOOK_BYTES = 128 * 1024
 MAX_TOTAL_HOOK_BYTES = 512 * 1024
 _ALLOWED_TOP = frozenset({"schema_version", "changes", "delivery_validation_mode", "delivery_static_justification",

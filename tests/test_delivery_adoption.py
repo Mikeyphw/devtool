@@ -252,9 +252,9 @@ def test_exclusive_publish_failure_cleans_own_output(consumer, monkeypatch):
 # Retain original symlink, traversal, exact-tree, no-clobber and I/O-failure tests.
 def test_native_scaffold_capacity_matches_launcher_contract():
     from devtool import delivery_adoption as ad, launcher_contract_v3 as launcher
-    assert ad._MAX_CHANGES == launcher.MAX_FILES == 48
+    assert ad._MAX_CHANGES == launcher.MAX_FILES == 256
     assert ad._MAX_FILE == launcher.MAX_ONE == 5 * 1024 * 1024
-    assert ad._MAX_TOTAL == launcher.MAX_TOTAL == 6 * 1024 * 1024
+    assert ad._MAX_TOTAL == launcher.MAX_TOTAL == 16 * 1024 * 1024
 
 
 def _capacity_fixture(consumer, sizes):
@@ -288,14 +288,14 @@ def test_scaffold_rejects_file_over_five_mib(consumer):
     assert not output.exists()
 
 
-def test_scaffold_rejects_total_over_six_mib(consumer):
-    root,payload,plan,output=_capacity_fixture(consumer,[4*1024*1024,2*1024*1024+1])
+def test_scaffold_rejects_total_over_sixteen_mib(consumer):
+    root,payload,plan,output=_capacity_fixture(consumer,[5*1024*1024]*3+[1024*1024+1])
     with pytest.raises(AdoptionError,match='byte budget'):
         scaffold_overlay(root,payload,plan,output,expected_head=git(root,'rev-parse','HEAD'))
     assert not output.exists()
 
 
-@pytest.mark.parametrize("count", [33, 48])
+@pytest.mark.parametrize("count", [33, 48, 60, 256])
 def test_scaffold_accepts_bounded_launcher_file_inventory(consumer, count):
     root, payload, plan, output = _capacity_fixture(consumer, [4] * count)
     head = git(root, "rev-parse", "HEAD")
@@ -310,9 +310,9 @@ def test_scaffold_accepts_bounded_launcher_file_inventory(consumer, count):
 
 
 def test_scaffold_refuses_inventory_over_launcher_limit(consumer):
-    root, payload, plan, output = _capacity_fixture(consumer, [4] * 49)
+    root, payload, plan, output = _capacity_fixture(consumer, [4] * 257)
     head = git(root, "rev-parse", "HEAD")
-    with pytest.raises(AdoptionError, match="1..48 changes"):
+    with pytest.raises(AdoptionError, match="1..256 changes"):
         scaffold_overlay(root, payload, plan, output, expected_head=head)
     assert not output.exists()
     assert git(root, "rev-parse", "HEAD") == head
@@ -345,3 +345,11 @@ def test_scaffold_preserves_committed_executable_mode_not_payload_umask(consumer
     assert executable.stat().st_mode & 0o777 == 0o755
     assert output.stat().st_mode & 0o777 == 0o600
     assert git(root, 'status', '--porcelain') == ''
+
+
+def test_scaffold_accepts_exact_sixteen_mib(consumer):
+    root,payload,plan,output=_capacity_fixture(consumer,[5*1024*1024]*3+[1024*1024])
+    receipt=scaffold_overlay(root,payload,plan,output,expected_head=git(root,"rev-parse","HEAD"))
+    assert receipt["source_sha"]==git(root,"rev-parse","HEAD")
+    with zipfile.ZipFile(output) as z:
+        assert sum(len(z.read(f"capacity/file{i}.bin")) for i in range(4))==16*1024*1024

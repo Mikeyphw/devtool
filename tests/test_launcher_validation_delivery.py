@@ -175,7 +175,7 @@ class ValidationAwareDeliveryContractTests(unittest.TestCase):
 
     def test_zipapp_budget_includes_chained_native_hook_metadata(self):
         # Native package ceiling must account for metadata-only hook bytes,
-        # not just the 6MiB source inventory. This previously refused valid
+        # not just the full source inventory. This previously refused valid
         # archives despite the per-hook and aggregate contracts passing.
         from devtool.launcher_validation_contract import MAX_TOTAL_HOOK_BYTES
         hook_bytes = {'.devtool-artifact/'+part+'.py':b'#'+b'x'*119999
@@ -183,7 +183,8 @@ class ValidationAwareDeliveryContractTests(unittest.TestCase):
         assert sum(map(len,hook_bytes.values())) > 300000
         assert sum(map(len,hook_bytes.values())) <= MAX_TOTAL_HOOK_BYTES
         payload = {'payload/src/file'+str(i)+'.txt':bytes([65+i])*(2*1024*1024)
-                   for i in range(3)}
+                   for i in range(launcher.MAX_TOTAL // (2*1024*1024))}
+        self.assertEqual(sum(map(len,payload.values())),launcher.MAX_TOTAL)
         inventory = [{'path':p.removeprefix('payload/'),'action':'add','source_blob_sha':'',
                       'payload_sha256':hashlib.sha256(b).hexdigest()} for p,b in payload.items()]
         target = {'repository':'Mikeyphw/devtool','branch':'feature/size-budget',

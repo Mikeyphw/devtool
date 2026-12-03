@@ -26,7 +26,7 @@ from typing import Callable
 from typing import Any
 from .launcher_validation_contract import (
     ValidationContractError, inspect_delivery_plan, metadata_descriptors,
-    verify_metadata_manifest, validation_execution_mode, MAX_TOTAL_HOOK_BYTES,
+    verify_metadata_manifest, validation_execution_mode, MAX_TOTAL_HOOK_BYTES, MAX_NATIVE_CHANGES, MAX_NATIVE_FILE_BYTES, MAX_NATIVE_PAYLOAD_BYTES,
 )
 
 SCHEMA = 'devtool.launcher-contract.v3'
@@ -37,12 +37,12 @@ SHA40 = re.compile(r'[0-9a-f]{40}\Z')
 SHA256 = re.compile(r'[0-9a-f]{64}\Z')
 SESSION32 = re.compile(r'[0-9a-f]{32}\Z')
 GHREPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z')
-MAX_FILES = 48
-# The aggregate executable payload remains capped at 6 MiB.  A single
+MAX_FILES = MAX_NATIVE_CHANGES
+# The aggregate executable payload remains capped at 16 MiB.  A single
 # source file (notably the generated core CLI schema) may use at most 5 MiB.
 # The extra 1 MiB headroom and existing metadata ceilings remain mandatory.
-MAX_TOTAL = 6 * 1024 * 1024
-MAX_ONE = 5 * 1024 * 1024
+MAX_TOTAL = MAX_NATIVE_PAYLOAD_BYTES
+MAX_ONE = MAX_NATIVE_FILE_BYTES
 
 try:
     from rich.console import Console as _RichConsole
@@ -602,6 +602,8 @@ def read_embedded_package(package: Path) -> tuple[dict[str,Any],dict[str,bytes]]
         actual={n for n in names if n.startswith('payload/')}
         if expected != actual:raise Refused('ZIP_INVENTORY_MISMATCH')
         data={n:z.read(n) for n in expected}
+        if sum(len(data['payload/'+c['path']]) for c in m['inventory']) > MAX_TOTAL:
+            raise Refused('PAYLOAD_TOTAL_TOO_LARGE')
         for c in m['inventory']:
             if digest(data['payload/'+c['path']]) != c['payload_sha256']:
                 raise Refused('ZIP_PAYLOAD_HASH_MISMATCH '+c['path'])
