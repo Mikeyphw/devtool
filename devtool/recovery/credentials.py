@@ -3,7 +3,7 @@
 GitHub repository Actions secrets expose only metadata. In particular, a secret
 name does not prove that a fine-grained PAT still selects a recreated repository.
 The PAT path needs a user-supplied token and a permission-gated read probe. The
-GitHub App path uses the documented, authorized user installation API.
+GitHub App path separates App-authorized discovery from repository grant authority.
 """
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import re
 import subprocess
 import tempfile
 from typing import Any
+from .engine import Refused
 import urllib.parse
 
 PAT_SETTINGS = 'https://github.com/settings/personal-access-tokens'
@@ -30,6 +31,24 @@ AUTHENTICATED_PROBES = {
     'actions-permissions': 'actions/permissions',
 }
 READABLE_PERMISSIONS = {'read': 1, 'write': 2, 'admin': 3}
+
+
+class CredentialRefused(Refused):
+    """Only fixed diagnostic categories and validated metadata are retained."""
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+def _credential_require(ok, code, message):
+    if not ok:
+        raise CredentialRefused(code, message)
+
+
+def _app_read_env(item):
+    # Legacy policies remain readable, but a single environment source cannot
+    # authorize both incompatible endpoint families on API 2022-11-28.
+    return item.get('app_user_token_env', item['admin_token_env'])
 
 
 def _rr():
@@ -60,7 +79,7 @@ def _verify_policy(policy: dict, repo: str) -> dict:
         fields=({'name','kind','repositories','token_env','probe','secret_hosts'}
                 if kind=='fine_grained_pat' else
                 {'name','kind','repositories','installation_id','admin_token_env',
-                 'auto_repair','required_permissions'})
+                 'auto_repair','required_permissions','app_user_token_env','app_id'})
         rr.require(not (set(item)-fields),
                    'unknown credential properties refused (never embed token values): '+name)
         rr.require(kind in ('fine_grained_pat','github_app'),
@@ -92,6 +111,12 @@ def _verify_policy(policy: dict, repo: str) -> dict:
             rr.require(isinstance(var,str) and SAFE_ENV.fullmatch(var) and
                        var not in ('GH_TOKEN','GITHUB_TOKEN'),
                        'GitHub App admin_token_env must name a dedicated environment variable')
+            read_var=item.get('app_user_token_env')
+            rr.require(read_var is None or (isinstance(read_var,str) and SAFE_ENV.fullmatch(read_var)
+                       and read_var not in ('GH_TOKEN','GITHUB_TOKEN') and read_var != var),
+                       'GitHub App discovery token must use a separate dedicated environment variable')
+            rr.require('app_id' not in item or (type(item['app_id']) is int and item['app_id']>0),
+                       'invalid GitHub App ID')
             permissions=item.get('required_permissions',{})
             rr.require(isinstance(permissions,dict) and len(permissions)<=20 and
                        all(isinstance(k,str) and re.fullmatch(r'[a-z_]{2,40}',k) and
@@ -128,48 +153,71 @@ def _token_api(endpoint: str, env_name: str, *, method='GET') -> Any:
     Errors intentionally do not include subprocess output (it may contain
     Authorization headers, debug traces or untrusted response content).
     """
-    rr=_rr()
-    rr.require(not endpoint.startswith(('https:','http:')) and not endpoint.startswith('/') and
-               '\n' not in endpoint, 'unsafe credential probe endpoint')
+    from . import provider
+    try:
+        provider._endpoint(endpoint)
+    except provider.RecoveryTransportError:
+        raise CredentialRefused('UNSAFE_ENDPOINT','unsafe credential probe endpoint') from None
+    _credential_require(method in ('GET','PUT'),'UNSAFE_METHOD','unsafe credential API method')
+    _credential_require(isinstance(env_name,str) and SAFE_ENV.fullmatch(env_name),
+                        'INVALID_ENV_NAME','invalid credential environment name')
     token=os.environ.get(env_name)
-    rr.require(bool(token and token.strip()),
-               'credential source unavailable: export '+env_name+' securely')
-    args=['gh','api',endpoint]
+    _credential_require(bool(token and token.strip()),'MISSING_ENV',
+                        'credential source unavailable: export '+env_name+' securely')
+    args=['gh','api',endpoint,'--hostname','github.com','-H','X-GitHub-Api-Version: 2022-11-28']
     if method!='GET':args.extend(['-X',method])
     env=os.environ.copy()
     env['GH_TOKEN']=token
-    env.pop('GITHUB_TOKEN',None)
+    for name in ('GITHUB_TOKEN','GH_DEBUG','DEBUG','GH_ENTERPRISE_TOKEN','GITHUB_ENTERPRISE_TOKEN'):
+        env.pop(name,None)
     env.update({'GH_HOST':'github.com','GH_PROMPT_DISABLED':'1','GIT_TERMINAL_PROMPT':'0',
                 'DEVTOOL_EXECUTION_PRESENTATION':'plain','DEVTOOL_JOB_UI':'plain',
                 'DEVTOOL_TEXTUAL_APPLY_HOST':'0','DEVTOOL_TEXTUAL_EXECUTION_HOST':'0'})
     try:
         p=subprocess.run(args,capture_output=True,text=True,timeout=70,env=env)
-    except (OSError,subprocess.TimeoutExpired) as exc:
-        raise rr.Refused('credential API transport failed; no credential value logged') from exc
-    rr.require(p.returncode==0,'credential API refused '+method+' '+endpoint+
-               ' (invalid token, missing scope, repository selection or permissions; '
-               'response redacted)')
+    except (OSError,subprocess.TimeoutExpired):
+        raise CredentialRefused('TRANSPORT_UNAVAILABLE','credential API transport failed; reconcile any write before retry') from None
+    if p.returncode!=0:
+        # Never echo stderr or stdout. Recognize only the provider's fixed
+        # status suffix and documented, exact token-family refusal.
+        error=(p.stderr or '')[:16384]
+        status=re.search(r'(?m)^gh: [^\r\n]*\(HTTP (\d{3})\)\s*$',error)
+        http=int(status.group(1)) if status else None
+        family='app-discovery' if endpoint.split('?')[0]=='user/installations' else (
+            'app-selection' if endpoint.startswith('user/installations/') else 'credential-probe')
+        if http==403 and family=='app-discovery' and re.search(
+                r'(?m)^gh: You must authenticate with an access token authorized to a GitHub App in order to list installations \(HTTP 403\)\s*$',error):
+            code='APP_USER_TOKEN_REQUIRED'
+        else:
+            code={401:'AUTHENTICATION_REFUSED',403:'FORBIDDEN_OR_RATE_LIMITED',404:'NOT_FOUND_OR_INACCESSIBLE',
+                  422:'VALIDATION_REFUSED',429:'RATE_LIMITED'}.get(http,'API_UNAVAILABLE_OR_REFUSED')
+        raise CredentialRefused(code, f'credential API {code}: {method} {family}; response redacted')
     if not (p.stdout or '').strip():return {}
     try:return json.loads(p.stdout)
-    except json.JSONDecodeError as exc:
-        raise rr.Refused('credential API returned invalid JSON') from exc
+    except json.JSONDecodeError:
+        raise CredentialRefused('INVALID_JSON','credential API returned invalid JSON') from None
 
 
 def _pages(endpoint: str, env_name: str, *, key: str) -> list:
-    rr=_rr()
-    rows=[]
+    rows=[]; seen=set(); expected_count=None
     for page in range(1,101):
         join='&' if '?' in endpoint else '?'
         obj=_token_api(endpoint+f'{join}per_page=100&page={page}',env_name)
-        rr.require(isinstance(obj,dict) and isinstance(obj.get(key),list),
-                   'unexpected credential API pagination schema')
-        rows.extend(obj[key])
-        if len(obj[key])<100:
-            count=obj.get('total_count')
-            rr.require(count is None or len(rows)>=count,
-                       'credential API inventory pagination incomplete')
-            return rows
-    raise rr.Refused('credential API pagination exceeded safe bound')
+        _credential_require(isinstance(obj,dict) and isinstance(obj.get(key),list),
+                            'INVALID_INVENTORY','unexpected credential API pagination schema')
+        count=obj.get('total_count')
+        _credential_require(type(count) is int and count>=0 and len(obj[key])<=100,
+                            'INVALID_INVENTORY','credential API inventory count unavailable')
+        if expected_count is None:expected_count=count
+        _credential_require(count==expected_count,'INVENTORY_DRIFT','credential API inventory changed during pagination')
+        for row in obj[key]:
+            _credential_require(isinstance(row,dict) and type(row.get('id')) is int and row['id']>0 and row['id'] not in seen,
+                                'INVALID_INVENTORY','credential API inventory has malformed or duplicate identity')
+            seen.add(row['id']); rows.append(row)
+        _credential_require(len(rows)<=count,'INVENTORY_DRIFT','credential API inventory exceeds declared count')
+        if len(rows)==count:return rows
+        _credential_require(len(obj[key])==100,'INCOMPLETE_INVENTORY','credential API inventory pagination incomplete')
+    raise CredentialRefused('INCOMPLETE_INVENTORY','credential API pagination exceeded safe bound')
 
 
 def _secret_metadata(item:dict) -> list[dict]:
@@ -271,27 +319,29 @@ def _pat_verify(item:dict, *, source: str, provision=False,
 
 
 def _app_inventory(item:dict, *, expected_repo: str, expected_id: int) -> dict:
-    rr=_rr()
-    admin=item['admin_token_env']
-    installations=_pages('user/installations',admin,key='installations')
+    read_env=_app_read_env(item)
+    installations=_pages('user/installations',read_env,key='installations')
     matching=[x for x in installations if x.get('id')==item['installation_id']]
-    rr.require(len(matching)==1,'GitHub App installation unavailable or inaccessible')
+    _credential_require(len(matching)==1,'INSTALLATION_UNAVAILABLE','GitHub App installation unavailable or inaccessible')
     install=matching[0]
-    rr.require((install.get('account') or {}).get('login','').lower()==expected_repo.split('/')[0].lower(),
-               'GitHub App installation account mismatch')
-    rr.require(install.get('repository_selection') in ('all','selected'),
-               'GitHub App installation selection unavailable')
-    rr.require(install.get('suspended_at') is None,'GitHub App installation is suspended')
+    _credential_require((install.get('account') or {}).get('login','').lower()==expected_repo.split('/')[0].lower(),
+                        'ACCOUNT_MISMATCH','GitHub App installation account mismatch')
+    _credential_require('app_id' not in item or install.get('app_id')==item['app_id'],
+                        'APP_MISMATCH','GitHub App identity mismatch')
+    _credential_require(install.get('repository_selection') in ('all','selected'),
+                        'SELECTION_UNKNOWN','GitHub App installation selection unavailable')
+    _credential_require('suspended_at' in install and install['suspended_at'] is None,
+                        'SUSPENDED_OR_UNKNOWN','GitHub App installation is suspended or status unavailable')
     for permission,needed in item.get('required_permissions',{}).items():
         value=(install.get('permissions') or {}).get(permission)
-        rr.require(READABLE_PERMISSIONS.get(value,0)>=READABLE_PERMISSIONS[needed],
-                   'GitHub App installation lacks required permission '+permission)
-    if install['repository_selection']=='all':
-        return {'selection':'all','current_repo_selected':True,'selected_ids':[]}
-    rows=_pages(f'user/installations/{item["installation_id"]}/repositories',admin,
-                key='repositories')
-    selected={x['id'] for x in rows if isinstance(x,dict) and type(x.get('id')) is int}
-    return {'selection':'selected','current_repo_selected':expected_id in selected,
+        _credential_require(READABLE_PERMISSIONS.get(value,0)>=READABLE_PERMISSIONS[needed],
+                            'MISSING_PERMISSION','GitHub App installation lacks required permission '+permission)
+    rows=_pages(f'user/installations/{item["installation_id"]}/repositories',read_env,key='repositories')
+    selected={x['id'] for x in rows}
+    match=[x for x in rows if x['id']==expected_id]
+    _credential_require(not match or (isinstance(match[0].get('full_name'),str) and match[0]['full_name'].casefold()==expected_repo.casefold()),
+                        'REPOSITORY_MISMATCH','GitHub App repository identity mismatch')
+    return {'selection':install['repository_selection'],'current_repo_selected':expected_id in selected,
             'selected_ids':sorted(selected)}
 
 
@@ -299,8 +349,15 @@ def _app_verify(item:dict, repo:str, *, apply=False, journal=None, session=None)
     rr=_rr()
     result={'name':item['name'],'kind':'github_app','status':'unverified',
             'installation_id':item['installation_id'],'repositories':[]}
-    if not os.environ.get(item['admin_token_env']):
-        result['reason']='missing GitHub App installation-management token source'
+    read_env=_app_read_env(item)
+    result['guided_repair']={
+        'discovery_env':read_env,'grant_env':item['admin_token_env'],
+        'steps':'Supply an App-authorized user access token for discovery. For an approved grant, '
+                'bind a distinct classic PAT with repo scope using a reviewed policy revision; '
+                'alternatively select the exact repository in GitHub App installation settings and verify again.'}
+    if not os.environ.get(read_env):
+        result['reason']='missing GitHub App user access token source: '+read_env
+        result['diagnostic']='MISSING_ENV'
         return result
     for dependent in item['repositories']:
         current=rr.repo_info(dependent)
@@ -319,14 +376,45 @@ def _app_verify(item:dict, repo:str, *, apply=False, journal=None, session=None)
             raise rr.Refused('GitHub App repair journal has repository ID drift')
         try:
             inventory=_app_inventory(item,expected_repo=dependent,expected_id=current['id'])
-        except (rr.Refused,KeyError,TypeError,ValueError):
+        except CredentialRefused as exc:
+            result['reason']=str(exc)
+            result['diagnostic']=exc.code
+            return result
+        except (rr.Refused,KeyError,TypeError,ValueError,AttributeError):
             result['reason']='installation access or required permissions cannot be verified'
+            result['diagnostic']='INVENTORY_UNVERIFIED'
             return result
         if not inventory['current_repo_selected']:
+            if inventory['selection']=='all':
+                result['reason']='App-authorized user cannot prove effective repository access despite all-repository selection'
+                result['diagnostic']='EFFECTIVE_ACCESS_UNVERIFIED'
+                return result
             if not (apply and item.get('auto_repair',False) and dependent==repo):
                 result['repositories'].append({'repository':dependent,'id':current['id'],
                                                'status':'missing-installation-access'})
                 result['reason']='authorized installation must select this repository'
+                return result
+            grant_env=item['admin_token_env']
+            if (not item.get('app_user_token_env') or not os.environ.get(grant_env)
+                    or os.environ.get(grant_env)==os.environ.get(read_env)):
+                result['reason']='distinct explicit repository grant credential required; manual selection remains available'
+                result['diagnostic']='GRANT_CREDENTIAL_REQUIRED'
+                return result
+            rr.require(session is not None and journal is not None,
+                       'GitHub App grant requires a durable recovery session')
+            rr.require(journal.get('created_new_id')==current['id'],
+                       'GitHub App grant replacement repository identity differs')
+            rr.require(old_intent is None,'GitHub App grant intent unresolved; reconcile selection before retry')
+            # Repository administration must be proved by the SAME grant token.
+            # A successful read is not itself proof of classic PAT scope or a
+            # future write; the provider remains authoritative for the PUT.
+            try:
+                admin=_token_api('repos/'+dependent,grant_env)
+                _credential_require(isinstance(admin,dict) and admin.get('id')==current['id']
+                                    and (admin.get('permissions') or {}).get('admin') is True,
+                                    'GRANT_ADMIN_UNVERIFIED','repository grant credential admin or identity unverified')
+            except CredentialRefused as exc:
+                result['reason']=str(exc);result['diagnostic']=exc.code
                 return result
             # Durable intent BEFORE the PUT. On lost API response, the next run
             # observes selection and completes without issuing a second PUT.
@@ -338,6 +426,9 @@ def _app_verify(item:dict, repo:str, *, apply=False, journal=None, session=None)
                 rr.save_state(session,journal)
             _token_api(f'user/installations/{item["installation_id"]}/repositories/{current["id"]}',
                        item['admin_token_env'],method='PUT')
+            latest=rr.repo_info(dependent)
+            rr.require(isinstance(latest,dict) and latest.get('id')==current['id'],
+                       'GitHub App grant repository identity changed during mutation')
             verified=_app_inventory(item,expected_repo=dependent,expected_id=current['id'])
             rr.require(verified['current_repo_selected'],
                        'GitHub App repository grant not observed after update')
@@ -349,7 +440,7 @@ def _app_verify(item:dict, repo:str, *, apply=False, journal=None, session=None)
             journal['app_intents'][item['name']]['state']='verified'
             rr.save_state(session,journal)
         result['repositories'].append({'repository':dependent,'id':current['id'],
-                                       'status':'verified'})
+                                       'status':'verified','selection':inventory['selection']})
     result['status']='verified'
     result['reason']='all repositories selected with required installation permissions'
     return result
@@ -401,6 +492,10 @@ def preflight(session: Path, state:dict, policy_path:Path|None, *, accept_manual
             entries.append(result)
             if result['status']!='verified':
                 needs_manual.append(item['name']+': GitHub App installation recovery not proven feasible')
+            elif any(row.get('selection')!='all' for row in result['repositories']):
+                # Existing selection does not prove that a new repository can
+                # be granted without an authorized post-restore mutation.
+                needs_manual.append(item['name']+': selected installation requires post-recreation grant and verification')
     if unknown:needs_manual.append('unclassified high-risk secrets: '+', '.join(unknown))
     blocked=bool(needs_manual and not accept_manual)
     result={'schema':1,'repo':state['repo'],'candidates':candidates,
@@ -467,7 +562,8 @@ def discover_policy(session: Path, state: dict) -> Path:
         permissions={k.strip():v.strip() for k,v in pairs}
         rr.require(len(permissions)==len(pairs),'duplicate App permission')
         return {'name':name,'kind':kind,'repositories':repos,'installation_id':int(installation),
-                'admin_token_env':Prompt.ask('Dedicated admin environment variable NAME only',default='DEVTOOL_RECOVERY_APP_ADMIN_TOKEN'),
+                'app_user_token_env':Prompt.ask('App-authorized user access token environment variable NAME only',default='DEVTOOL_RECOVERY_APP_USER_TOKEN'),
+                'admin_token_env':Prompt.ask('Separate classic PAT repository grant environment variable NAME only',default='DEVTOOL_RECOVERY_APP_GRANT_TOKEN'),
                 'auto_repair':False,'required_permissions':permissions}
     items=[]; manual=[]
     for name in names:
@@ -686,7 +782,17 @@ def _validate_revision(value, session, state, *, scan=False):
     original=load_policy(original_path,state['repo']) if original_path.exists() else {'credentials':[]}
     policy=_verify_policy({'schema':1,'repository':state['repo'],'credentials':value['credentials']},state['repo'])
     managed={x['name']:x for x in policy['credentials']}
-    rr.require(all(managed.get(x['name'])==x for x in original['credentials']),
+    def preserves_original(old):
+        revised=managed.get(old['name'])
+        if revised==old:return True
+        if not isinstance(revised,dict) or old['kind']!='github_app':return False
+        # Only add new endpoint-specific discovery metadata. The original
+        # grant credential name, installation, scopes, permissions and
+        # auto-repair authorization remain immutable. Never silently replace
+        # an already declared App user token source or App ID.
+        return (all(k in revised and revised[k]==v for k,v in old.items()) and
+                set(revised)-set(old)<= {'app_user_token_env','app_id'})
+    rr.require(all(preserves_original(x) for x in original['credentials']),
                'revision cannot remove or weaken originally declared credentials')
     rr.require(set(actual['required_names'])<=set(managed),'revision omits required credential dependency')
     external.validate_policy(policy)
@@ -880,8 +986,36 @@ def bind_post_restore_policy(session:Path, state:dict, policy_path:Path)->dict:
     return value
 
 
+def review_plan(session: Path, state: dict) -> dict:
+    """Read-only exact-source review input for the installed native CLI."""
+    rr=_rr()
+    rr.require(state.get('stage') in ('done','done-with-action-required','done-manual-attested'),
+               'credential review requires completed restore')
+    rr.verify_pair(session,state);rr.require_independent_backup(session,state)
+    context=revision_context(session,state,scan=True)
+    locations=context.pop('source_contexts')
+    bound=session/'credential-policy.json'
+    expected=state.get('credential_policy_sha256')
+    if expected or bound.exists():
+        rr.require(isinstance(expected,str) and bound.is_file() and not bound.is_symlink() and rr.sha256(bound)==expected,
+                   'original credential policy anchor mismatch')
+    original=load_policy(bound,state['repo']) if bound.exists() else {'schema':1,'repository':state['repo'],'credentials':[]}
+    effective,reviewed,_,_=_effective_post_restore_policy(session,state,original)
+    managed={x['name'] for x in effective['credentials']}
+    classified={x['name'] for x in reviewed}
+    return {'schema':'devtool.recovery.credential-review.v1','ok':True,
+            'binding':context,'contexts':locations,
+            'context_digests':{n:_review_digest(rows) for n,rows in locations.items()},
+            'revision_template':{'schema':2,'binding':context,
+                                 'credentials':effective['credentials'],
+                                 'reviewed_source_only':reviewed},
+            'unclassified':sorted(set(context['source_only_names'])-managed-classified),
+            'undeclared_required':sorted(set(context['required_names'])-managed),
+            'approval_required':True,'remote_mutation_authorized':False}
+
+
 def main(argv=None):
-    """Read-only source-bound credential review input, no remote mutation."""
+    """Compatibility module entry point delegates to the native review implementation."""
     import argparse
     parser=argparse.ArgumentParser(description='Inspect exact post-restore credential review context')
     parser.add_argument('--session',type=Path,required=True)
@@ -890,16 +1024,10 @@ def main(argv=None):
     rr=_rr()
     try:
         session=args.session.expanduser().resolve(strict=True)
-        state=rr.load_state(session)
-        rr.require(state.get('stage') in ('done','done-with-action-required','done-manual-attested'),
-                   'credential review requires completed restore')
-        rr.verify_pair(session,state);rr.require_independent_backup(session,state)
-        context=revision_context(session,state,scan=True)
-        locations=context.pop('source_contexts')
-        print(json.dumps({'schema':'devtool.recovery.credential-review.v1','ok':True,
-                          'binding':context,'contexts':locations,
-                          'context_digests':{n:_review_digest(rows) for n,rows in locations.items()},
-                          'approval_required':True,'remote_mutation_authorized':False},sort_keys=True))
+        with rr.locked(session):
+            state=rr.load_state(session)
+            result=review_plan(session,state)
+        print(json.dumps(result,sort_keys=True))
     except (rr.Refused,OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc:
         print(json.dumps({'schema':'devtool.recovery.credential-review.v1','ok':False,'error':str(exc)},sort_keys=True))
         return 2

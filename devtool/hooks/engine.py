@@ -462,7 +462,8 @@ class EmbeddedHookEngine:
                 [],
                 skipped=True,
                 log_path=path,
-                metadata={"hook_event": dry_event},
+                metadata={"hook_event": dry_event, "execution_run_id": execution_adapter.run_id,
+                          "execution_node_id": execution_adapter.node_id},
             )
 
         members = list_archive_members(artifact_path, include_data=True)
@@ -730,5 +731,7 @@ class EmbeddedHookEngine:
                 "canonical_test_result": canonical_test_result.to_dict() if canonical_test_result is not None else None,
                 "hook_result": structured.raw if structured is not None else {},
                 "hook_event": event,
+                "execution_run_id": execution_adapter.run_id,
+                "execution_node_id": execution_adapter.node_id,
             },
         )

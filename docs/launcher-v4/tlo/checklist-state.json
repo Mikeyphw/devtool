@@ -9,7 +9,9 @@
       "m30_observation": "LOCAL_VERIFIED",
       "evidence": "authority.json",
       "m31_observation": "LOCAL_VERIFIED",
-      "m31_evidence": "Current Library listing matches canonical IDs; exact active pins and snapshot members verified"
+      "m31_evidence": "Current Library listing matches canonical IDs; exact active pins and snapshot members verified",
+      "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m33_evidence": "Canonical v1.130 and active pins verified; retained authority snapshot 146 members; original roadmap preserved."
     },
     {
       "id": "C02",
@@ -18,14 +20,18 @@
       "m30_observation": "PARTIAL_PENDING_OWNER",
       "evidence": "Owner HF01 refusal; authenticated main and PR64 verified; isolated worktree",
       "m31_observation": "PARTIAL_PENDING_OWNER",
-      "m31_evidence": "Authenticated main/PR64 still exact; M30 WIP recovered; HF01 owner effects not attested"
+      "m31_evidence": "Authenticated main/PR64 still exact; M30 WIP recovered; HF01 owner effects not attested",
+      "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m33_evidence": "PR66 exact merged commit/tree reconstructed and verified; private worktree; detailed owner-native receipts still pending."
     },
     {
       "id": "C03",
       "requirement": "HF01 and all applicable open native recovery/CI24 obligations dispositioned by evidence; no speculative apply/replay or hidden blocker.",
       "overall_accepted": false,
       "m30_observation": "PARTIAL_PENDING_OWNER",
-      "evidence": "HF01 retained exact bytes; no replay; owner native effects unknown"
+      "evidence": "HF01 retained exact bytes; no replay; owner native effects unknown",
+      "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m33_evidence": "CI24 #46949406185 24/24 and summary PASS; 25 artifacts listed, binary contents unverified; prior G HF01 remains pending."
     },
     {
       "id": "C04",
@@ -34,7 +40,9 @@
       "m30_observation": "PARTIAL",
       "evidence": "CLI, Python, Rich, pytest, local dependencies checked; no Zsh/gh/Ruff/Textual",
       "m31_observation": "PARTIAL",
-      "m31_evidence": "Python 3.13.5, pytest 9.0.2, Rich, PTY, exact source and py_compile checked; Textual/Zsh/Ruff unavailable"
+      "m31_evidence": "Python 3.13.5, pytest 9.0.2, Rich, PTY, exact source and py_compile checked; Textual/Zsh/Ruff unavailable",
+      "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m33_evidence": "Python 3.13.5, CLI help, actual Textual/Rich from provided wheels, native fixtures and test discovery verified. Ruff, gh, Zsh and physical Termux unavailable."
     },
     {
       "id": "C05",
@@ -59,7 +67,11 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m32_observation": "DESIGN_REVIEWED",
-      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending",
+      "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m33_evidence": "29 source-bound graph nodes, actual native route identities and session evidence, no synthetic events; M34 remains required.",
+      "m34_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m34_evidence": "M34_EVENTS.md; existing EXO store, attempt-bound native receipts, replay and focused local regressions; whole-roadmap acceptance remains false."
     },
     {
       "id": "C08",
@@ -68,7 +80,9 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m32_observation": "DESIGN_REVIEWED",
-      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending",
+      "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m33_evidence": "Actual native pre-mutation plan validation, cycle/missing/duplicate/self-edge rejection, invalid CI policy and unsupported provider refusal."
     },
     {
       "id": "C09",
@@ -77,7 +91,9 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m32_observation": "DESIGN_REVIEWED",
-      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending",
+      "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m33_evidence": "Existing native validation/test placement kept; no graph nodes directly scheduler eligible; M35 integrates eligible validation jobs."
     },
     {
       "id": "C10",
@@ -86,14 +102,22 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m32_observation": "DESIGN_REVIEWED",
-      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending",
+      "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m33_evidence": "Real recovery, application, continuation and adoption tested; explicit independent permissions, no replay; M35 integration remains.",
+      "m34_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m34_evidence": "M34_EVENTS.md; existing EXO store, attempt-bound native receipts, replay and focused local regressions; whole-roadmap acceptance remains false."
     },
     {
       "id": "C11",
       "requirement": "Local-only, diagnose, preparation, apply, resume/adopt, approved delivery and refusal routes independently exercised.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m33_evidence": "Real local and read-only routes, negative controls, controlled remote refusal; no actual remote mutation authorized.",
+      "m34_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m34_evidence": "M34_EVENTS.md; existing EXO store, attempt-bound native receipts, replay and focused local regressions; whole-roadmap acceptance remains false."
     },
     {
       "id": "C12",
@@ -102,7 +126,9 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m32_observation": "DESIGN_REVIEWED",
-      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending",
+      "m34_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m34_evidence": "M34_EVENTS.md; existing EXO store, attempt-bound native receipts, replay and focused local regressions; whole-roadmap acceptance remains false."
     },
     {
       "id": "C13",
@@ -111,7 +137,9 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m32_observation": "DESIGN_REVIEWED",
-      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending",
+      "m34_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m34_evidence": "M34_EVENTS.md; existing EXO store, attempt-bound native receipts, replay and focused local regressions; whole-roadmap acceptance remains false."
     },
     {
       "id": "C14",
@@ -120,7 +148,11 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m32_observation": "DESIGN_REVIEWED",
-      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending",
+      "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m33_evidence": "External observation nodes distinct from local work; CI24 dispatch denied; separate qualification pending.",
+      "m34_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m34_evidence": "M34_EVENTS.md; existing EXO store, attempt-bound native receipts, replay and focused local regressions; whole-roadmap acceptance remains false."
     },
     {
       "id": "C15",
@@ -146,7 +178,7 @@
     },
     {
       "id": "C17",
-      "requirement": "Up/down never auto-open/switch page; left/back and right/enter only perform documented action; pages 0\u20135 consistent across depths.",
+      "requirement": "Up/down never auto-open/switch page; left/back and right/enter only perform documented action; pages 0–5 consistent across depths.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
@@ -261,7 +293,7 @@
     },
     {
       "id": "C32",
-      "requirement": "Run \u2192 Jobs \u2192 Steps \u2192 Detail/Logs/Identity uses identical M6 chrome; standalone workspace renderer not substituted as entire detail frame.",
+      "requirement": "Run → Jobs → Steps → Detail/Logs/Identity uses identical M6 chrome; standalone workspace renderer not substituted as entire detail frame.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone"

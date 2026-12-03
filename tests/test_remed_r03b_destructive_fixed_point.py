@@ -125,6 +125,9 @@ NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
  'devtool/actions_graph_export.py': ('item.unlink(missing_ok=True)',),
  'devtool/actions_language_providers.py': ('path.unlink(missing_ok=True)',),
  'devtool/actions_pipeline.py': ('handoff.unlink(missing_ok=True)',),
+ # M34 removes only the exclusive one-shot parent-bound RUN handoff
+ # it allocated for the immediate child, never a caller-selected path.
+ 'devtool/native_lifecycle_events.py': ('handoff.unlink(missing_ok=True)',),
  'devtool/actions_private_handoff.py': ('destination.unlink()',),
  'devtool/actions_rm12_jvm.py': ("output.unlink(missing_ok=True);raise JvmError('RM-12 JAR changed during output "
                                  "materialization')",),
@@ -174,6 +177,7 @@ NEW_REVIEWED_RATIONALES: dict[str, str] = {
                                     'no-overwrite precheck; no broad evidence collection.',
  'devtool/actions_language_providers.py': 'RM-06 generated-workflow atomic-export rollback after '
                                           'source-commit/selection and destination-absence verification.',
+ 'devtool/native_lifecycle_events.py': 'Only the immediate child RUN handoff created in the active native command context is removed in finally; private temp parent and one-shot ownership preclude caller-selected cleanup. This classification does not authorize arbitrary deletion.',
  'devtool/actions_pipeline.py': 'One-shot private capability handoff removal after invocation, including failed child '
                                 'launch; only own generated secret.',
  'devtool/actions_private_handoff.py': 'A08 user-requested signed APK/AAB export uses O_CREAT|O_EXCL|O_NOFOLLOW; '

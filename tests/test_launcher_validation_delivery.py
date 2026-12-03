@@ -329,7 +329,22 @@ class ValidationAwareDeliveryContractTests(unittest.TestCase):
     def test_tty_monitor_only_for_native_ci(self):
         import inspect
         self.assertIn('tty_live=True',inspect.getsource(launcher.observe_delivery_ci))
-        self.assertIn('isatty',inspect.getsource(launcher.exec_cmd))
+        # Exercise the real delegation path rather than require a particular
+        # implementation location for the terminal predicate.
+        from types import SimpleNamespace
+        for requested, descriptors in ((True,(True,True,True)),
+                                        (False,(True,True,True)),
+                                        (True,(False,True,True)),
+                                        (True,(True,False,True)),
+                                        (True,(True,True,False))):
+            with self.subTest(requested=requested, descriptors=descriptors):
+                streams=[SimpleNamespace(isatty=lambda value=value:value) for value in descriptors]
+                with patch.object(launcher.sys,'stdin',streams[0]), \
+                     patch.object(launcher.sys,'stdout',streams[1]), \
+                     patch.object(launcher.sys,'stderr',streams[2]), \
+                     patch.object(launcher,'_exec_with_env',return_value='native') as run:
+                    self.assertEqual(launcher.exec_cmd(['python3','-V'],stage='fixture',live=True,tty_live=requested),'native')
+                    self.assertEqual(run.call_args.kwargs['tty_live'],requested and all(descriptors))
 
     def test_existing_launcher_legacy_abi_preserved(self):
         self.assertEqual(launcher.SCHEMA,'devtool.launcher-contract.v3')

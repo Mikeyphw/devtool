@@ -117,6 +117,14 @@ def run_native(args: argparse.Namespace) -> int:
         elif args.command=='credentials':
             from . import credentials
             session=args.session.expanduser().resolve()
+            if getattr(args,'review_plan',False):
+                require(not (args.policy or args.record or args.apply_app or args.apply_pat or
+                             args.ack_app_repair or args.ack_pat_provision),
+                        'credential review plan is read-only; do not combine with policy binding or mutations')
+                with locked(session):
+                    result=credentials.review_plan(session,load_state(session))
+                print(json.dumps(result,sort_keys=True))
+                return 0
             require(not args.apply_app or args.ack_app_repair is not None,
                     'App installation mutation requires --ack-app-repair OWNER/REPO')
             require(not args.apply_pat or args.ack_pat_provision is not None,

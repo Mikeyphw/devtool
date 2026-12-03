@@ -36,7 +36,8 @@ def format_value(value: Any) -> str:
 def markdown_table(rows: Iterable[tuple[str, Any]]) -> str:
     output = ["| Setting | Value |", "|---|---|"]
     for key, value in rows:
-        output.append(f"| {key} | {format_value(value).replace('|', '\\|')} |")
+        escaped = format_value(value).replace("|", "\\|")
+        output.append(f"| {key} | {escaped} |")
     return "\n".join(output)
 
 

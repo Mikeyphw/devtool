@@ -1705,3 +1705,24 @@ Uncommitted native apply could display PASS/SUCCESS despite absent commit/sessio
 ### DT-20261126-04 — RICH-U-C01-F04 workspace correction
 
 Height-bounded native workspace, explicit source-bound asynchronous Actions reads, exact individual-job log paging, nested selection, and read-only mixed timestamp catalog ordering. See `DEVTOOL_W4_RICH_ACCEPTANCE.md` and `tests/test_w4_f04_workspace.py`. Historical W4 CI is not physical acceptance.
+
+### Pre-M34 stabilization — recovery, conditional CI and reviewed provider selection
+
+- DT-20261202-CI24-MERGED-PR-READBACK: integrate the recovered historical merged-PR observation repair; require exact original PR/run/source identity, without redispatch.
+- DT-20261202-CI-CONDITIONAL-EARLY-STOP: retain conditional applicability while polling within the existing bounded registration horizon; do not infer check success from absence.
+- DT-20261130-RECOVERY-BRANCH-PROTECTION / DT-20261201-RECOVERY-PROTECTION-COVERAGE: separate exact publisher comparison from REST write representation and reconcile the independent required-signatures endpoint; refuse unexpected weakening or identity drift.
+- DT-20261130-RECOVERY-HTTP-DIAGNOSTICS / DT-20261201-RECOVERY-APP-AUTH / DT-20261201-RECOVERY-APP-DIAGNOSTICS: use separate explicitly named App-user discovery and classic-PAT repository grant credentials; verify installation, account, permission, replacement numeric repository identity, complete inventory and exact post-write readback. Durable uncertain intents refuse replay. Bounded diagnostic categories and allowlisted request shape never disclose credential values or raw provider messages.
+- DT-20261128-02/03 / DT-20261130-RECOVERY-POLICY-DISCOVERY: native `recovery credentials --review-plan` exposes exact source occurrences, immutable original binding and revision template without remote writes or policy mutation. The original policy is preserved; reviewed App discovery metadata may be added without altering grant authority. Actual owner classifications/credentials remain owner decisions.
+- DT-20261201-CI24-TARGET-PROFILE: optional committed `config/delivery-ci24.json` with `schema: 1`, `repository` and `provider` selects a reviewed repository-specific verifier. No consumer-supplied executable verifier, changed pins, unknown repository or working-tree configuration can grant qualification. Historical sources without a declaration retain their reviewed mapping. General admission of further repository-specific verifiers remains separately reviewed, not self-authorizing.
+
+Private source stabilization only; owner Termux, hosted checks, production credential grants, detailed historic CI24 receipt readback, generic provider admission and final Batch I package are not claimed. M34 has not started.
+
+### Pre-M34 stabilization — consume recreated workflow identity during CI qualification
+
+DT-20261130-RECOVERY-WORKFLOW-REGISTRY / DT-20261202-WORKFLOW-REGISTRATION-RECREATION: recovery qualification consumes the committed required-CI name/ID policy rather than matching by name alone. A changed workflow ID requires exact original registration/path/name, verified original base Git blob, current replacement repository and consistent durable mapping where present. Ambiguous registries, reused old IDs, source drift, invalid policy and registration drift refuse. Exact run/attempt job inventories use the attempt-specific endpoint and require complete unique job identities. New retrigger receipts bind the registration and base blob; earlier receipts retain their existing PR/path guard, with no policy rewrite or implicit retrigger. Controlled six-workflow recreation uses real Git source blobs; actual owner restored registrations and hosted run archives remain separate acceptance evidence.
+
+Existing default reconciliation before PR restore, markerless transaction inventory and rollback guards are retained and independently regressed; do not replay or reinterpret completed owner transactions. This is a private cumulative pre-M34 source repair, not a new Launcher delivery or promotion.
+
+### M34 — canonical EXO lifecycle observations
+
+Native lifecycle execution now publishes real boundary, process and verified-receipt observations through the existing EXO store/subscriber. The grouped apply route attaches the same canonical projection as its legacy alias. Source/attempt-bound child journals, configured validation receipts and provider identity remain distinct from native authorization and successful process exits. Overlay callbacks coalesce one row per attempt and preserve failed integrity outcomes rather than earlier successful hook exit. Replay mismatch remains explicitly degraded; no missing work is synthesized. See `docs/launcher-v4/tlo/M34_EVENTS.md`. Private milestone only; final Batch I integration/delivery remains M35.

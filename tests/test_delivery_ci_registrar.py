@@ -210,7 +210,7 @@ def test_conditional_paths_without_run_block_but_exact_registered_run_qualifies(
         return doc
     monkeypatch.setattr(reg,'_workflow_yaml',filtered)
     result=strict(ctx,cli)
-    assert result['state']=='BLOCKED_CONDITIONAL'
+    assert result['state']=='WAITING_REGISTRATION'
     assert result['registration']['indeterminate']==['Required Test Workflow']
     assert result['missing']==['Required Test Workflow']
     assert not result['checks_qualified']
@@ -265,7 +265,7 @@ def test_conditional_filter_never_accepts_uncorrelated_run(ctx,monkeypatch,inval
     elif invalid=='future': candidate['created_at']=(reg._date(item['created_at'])+timedelta(hours=3)).isoformat()
     cli=Client(item,[candidate])
     result=strict(ctx,cli)
-    assert result['state']=='BLOCKED_CONDITIONAL'
+    assert result['state']=='WAITING_REGISTRATION'
     assert result['registration']['indeterminate']==['Required Test Workflow']
     assert result['missing']==['Required Test Workflow']
     assert result['checks_qualified'] is False
@@ -829,3 +829,56 @@ def test_invalid_verified_pr_timestamps_fail_closed(ctx):
     with pytest.raises(DeliverySessionError, match='lacks creation'):
         reg.registration_window(item, 1800, now=created + timedelta(hours=2),
             verified_pr_times=(None, created.isoformat()))
+
+
+@pytest.mark.parametrize('field, values', [
+    ('types', ['opened', 'synchronize', 'reopened']),
+    ('types', ['synchronize']),
+    ('paths', ['src/**']),
+])
+def test_conditional_registration_waits_for_exact_delayed_run(ctx, monkeypatch, field, values):
+    item, state, _ = ctx
+    cli = Client(item)
+    original = reg._workflow_yaml
+    def filtered(*args):
+        doc = deepcopy(original(*args))
+        doc.get('on', doc.get(True))['pull_request'][field] = values
+        return doc
+    monkeypatch.setattr(reg, '_workflow_yaml', filtered)
+    sequence = [[], [row(item, workflow_id=99)], [row(item)]]
+    observed = []
+    def pages(*args, **kwargs):
+        cli.rows = sequence.pop(0)
+        return deepcopy(cli.rows)
+    cli._paged = pages
+    result = github.observe_ci(item['id'], client=cli, state_root=state,
+        required=('Required Test Workflow',), workflow_ids={'Required Test Workflow': 77},
+        required_event='pull_request', policy_sha256='b'*64, strict_registration=True,
+        checks=3, interval=1, sleep=lambda *_: None, progress=observed.append)
+    assert [x['state'] for x in result['history']] == [
+        'WAITING_REGISTRATION', 'WAITING_REGISTRATION', 'REQUIRED_CHECKS_PASSED']
+    assert observed[0]['registration']['indeterminate'] == ['Required Test Workflow']
+    assert observed[1]['checks_qualified'] is False
+    assert result['exact_run_evidence']['verified'] is True
+    assert result['release_qualified'] is False
+
+
+def test_conditional_registration_expires_without_qualifying(ctx, monkeypatch):
+    item, state, _ = ctx
+    cli = Client(item)
+    original = reg._workflow_yaml
+    def filtered(*args):
+        doc = deepcopy(original(*args))
+        doc.get('on', doc.get(True))['pull_request']['types'] = ['closed']
+        return doc
+    monkeypatch.setattr(reg, '_workflow_yaml', filtered)
+    began = reg._date(item['created_at'])
+    now = iter([began + timedelta(seconds=1), began + timedelta(seconds=1801)])
+    result = github.observe_ci(item['id'], client=cli, state_root=state,
+        required=('Required Test Workflow',), workflow_ids={'Required Test Workflow': 77},
+        required_event='pull_request', policy_sha256='b'*64, strict_registration=True,
+        checks=4, interval=1, sleep=lambda *_: None, clock=lambda: next(now))
+    assert [x['state'] for x in result['history']] == ['WAITING_REGISTRATION', 'BLOCKED_CONDITIONAL']
+    assert result['registration']['expired'] is True
+    assert not result['checks_qualified']
+    assert cli.calls == 2

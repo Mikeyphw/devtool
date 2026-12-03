@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 
 from .models import CommandSpec, ProjectConfig
 

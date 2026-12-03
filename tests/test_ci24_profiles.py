@@ -120,3 +120,31 @@ def test_iceraven_independent_evidence(tmp_path,fault):
     else:
         with ZipFile(paths[p.ICERAVEN.summary_artifact],'w') as z:z.writestr('summary.json','{"status":"PASS"}')
     with pytest.raises(GitHubActionsError):p.verify_iceraven(root,source,99,paths)
+
+
+def test_committed_profile_selection_and_historical_source(tmp_path):
+    root=tmp_path/'repo';init(root)
+    wf=root/'.github/workflows/ci24.yml';wf.parent.mkdir(parents=True);wf.write_text('name: CI24\n')
+    historic=commit(root)
+    declaration=root/p.DECLARATION_PATH;declaration.parent.mkdir()
+    declaration.write_text(json.dumps({'schema':1,'repository':p.DEVTOOL.repository,'provider':p.DEVTOOL.id}))
+    approved=commit(root)
+    assert p.select(root,approved,p.DEVTOOL.repository)==p.DEVTOOL
+    declaration.write_text(json.dumps({'schema':1,'repository':p.DEVTOOL.repository,'provider':p.HOOKLAB.id}))
+    assert p.select(root,approved,p.DEVTOOL.repository)==p.DEVTOOL # working-tree drift not authority
+    rejected=commit(root)
+    with pytest.raises(GitHubActionsError,match='not reviewed'):p.select(root,rejected,p.DEVTOOL.repository)
+    assert p.select(root,historic,p.DEVTOOL.repository)==p.DEVTOOL
+    declaration.write_text('{"schema":1,"schema":1,"repository":"mikeyphw/devtool","provider":"devtool-ci24-v1"}')
+    duplicate=commit(root)
+    with pytest.raises(GitHubActionsError,match='invalid committed'):p.select(root,duplicate,p.DEVTOOL.repository)
+    declaration.unlink();declaration.symlink_to('../.github/workflows/ci24.yml');unsafe=commit(root)
+    with pytest.raises(GitHubActionsError,match='unsafe committed'):p.select(root,unsafe,p.DEVTOOL.repository)
+
+
+def test_unknown_repository_cannot_self_authorize_reviewed_verifier(tmp_path):
+    root=tmp_path/'repo';init(root)
+    declaration=root/p.DECLARATION_PATH;declaration.parent.mkdir()
+    declaration.write_text(json.dumps({'schema':1,'repository':'owner/unknown','provider':p.DEVTOOL.id}))
+    source=commit(root)
+    with pytest.raises(GitHubActionsError,match='no reviewed provider'):p.select(root,source,'owner/unknown')

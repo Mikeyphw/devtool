@@ -134,8 +134,11 @@ def test_pr_observation_no_dispatch(monkeypatch,tmp_path):
     from argparse import Namespace
     from devtool import qualification_workflows
     calls=[];head='a'*40
-    monkeypatch.setattr(native,'bound_session',lambda *a:{'head_sha':head,'pr':{'number':12,'head_sha':head}})
-    monkeypatch.setattr(qualification_workflows,'ci24_track',lambda *a,**k:calls.append(k) or {'ci_verified':True})
+    record={'head_sha':head,'head':'feature','repository':'Mikeyphw/devtool','source_binding':'matching','pr':{'number':12,'head_sha':head}}
+    monkeypatch.setattr(native,'bound_session',lambda *a:record)
+    monkeypatch.setattr(native,'identity',lambda *a,**k:{'source_sha':head,'branch':'feature','repository':'Mikeyphw/devtool'})
+    receipt={'ci_verified':True,'state':'PASS_CI24_VERIFIED','qualification_scope':'exact-source','tested_source_sha':head,'source_sha':head,'pr_number':12,'repository':'Mikeyphw/devtool','event':'pull_request','run_id':42,'qualification_complete':True}
+    monkeypatch.setattr(qualification_workflows,'ci24_track',lambda *a,**k:calls.append(k) or receipt)
     assert native._ci24(tmp_path,'b'*32,Namespace(ci24_checks=2,interval=1))[0]==0
     assert calls==[{'approved':False,'pr_number':12,'checks':2,'interval':1}]
     monkeypatch.setattr(native,'bound_session',lambda *a:{'head_sha':head,'pr':{'number':12,'head_sha':'c'*40}})
@@ -178,7 +181,7 @@ def test_real_native_package_apply_resume_and_replay(tmp_path,executables):
     # Native precommit validation may precede indexing reviewed additions.
     runtime=tmp_path/'runtime';runtime.mkdir();git(runtime,'init','-b','main');git(runtime,'config','user.email','test@example.invalid');git(runtime,'config','user.name','Fixture');git(runtime,'remote','add','origin','https://github.com/Mikeyphw/devtool.git')
     names=set(git(ROOT,'ls-files','devtool').splitlines())|{'devtool/'+n+'.py' for n in ('launcher_v4','launcher_v4_package','launcher_v4_install','launcher_v4_native',
-                    'launcher_v4_author','launcher_v4_recovery','launcher_v4_migrate','launcher_v4_lifecycle',
+                    'launcher_v4_author','launcher_v4_recovery','launcher_v4_migrate','launcher_v4_lifecycle','launcher_v4_lifecycle_graph',
                     'launcher_v4_plan','ci24_profiles','ci24_hooklab')}
     for name in sorted(names):
         path=runtime/name;path.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,path)

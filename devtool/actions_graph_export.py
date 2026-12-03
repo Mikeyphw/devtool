@@ -633,6 +633,7 @@ def workflow_yaml(graph: dict[str, Any]) -> str:
         venv_python='"$RUNNER_TEMP/devtool-venv/Scripts/python.exe"' if is_windows else '"$RUNNER_TEMP/devtool-venv/bin/python"'
         # Runtime downloads pinned commit before any handoff touches the workspace.
         py_exec=('Scripts/python.exe' if job['profile_id']=='windows-2022-x64' else 'bin/python')
+        pinned_python = job["toolchain_version"] if job["provider"]=="python-shell" else (job["node_python_version"] if job["provider"]=="node" else "3.12")
         entry=(f'  {jid}:\n{dep_str}'
                f'    runs-on: {job["runner"]}\n    timeout-minutes: {job["timeout_minutes"]}\n'
                '    env:\n'
@@ -653,7 +654,7 @@ def workflow_yaml(graph: dict[str, Any]) -> str:
                '          printf "PIP_CACHE_DIR=%s\\n" "$RUNNER_TEMP/devtool-python-wheel-store" >> "$GITHUB_ENV"\n'
                '      - name: Pinned Python interpreter\n'
                f'        uses: actions/setup-python@{SETUP_PYTHON_SHA}\n'
-               f"        with:\n          python-version: '{job["toolchain_version"] if job["provider"]=="python-shell" else (job["node_python_version"] if job["provider"]=="node" else "3.12")}'\n"
+               f"        with:\n          python-version: '{pinned_python}'\n"
                f'{setup_go}{android_setup}{dotnet_setup}{dotnet_legacy_setup}{node_setup}{bun_setup}{node_manager_setup}{rust_setup}{jvm_setup}{shell_setup}{cpp_setup}{cache_step}{py_verify}'
                '      - name: Acquire immutable Devtool runtime\n'
                '        shell: bash\n        run: |\n'

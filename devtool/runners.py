@@ -42,7 +42,7 @@ from .artifacts import (
 from .artifact_validation import run_artifact_preflight_script
 from .config import ensure_artifact_target_config, generate_template
 from .console_utils import create_console, is_termux_environment, resolve_cli_path
-from .diagnostics import classify_failure, parse_issues
+from .diagnostics import classify_failure, parse_issues, relativize
 from .dotnet_progress import DotnetProgressTracker, dotnet_progress_plan
 from .generic_progress import GenericProgressTracker
 from .npm_progress import NpmProgressTracker, npm_progress_plan
@@ -392,8 +392,6 @@ def _run_required_preflight(
         render_progress=render_hook_progress,
         stream_output=stream_hook_output,
     )
-    if result is not None and lifecycle_progress is not None:
-        lifecycle_progress("preflight", phase, result)
     artifact_sha_after = sha256_file(artifact_path) if artifact_path.is_file() else ""
     integrity_errors: list[str] = []
     if not ignore_checksum:
@@ -426,12 +424,22 @@ def _run_required_preflight(
     )
     if integrity_errors:
         integrity_errors = list(dict.fromkeys(integrity_errors))
-        raise _preflight_integrity_failure(
+        failure = _preflight_integrity_failure(
             artifact_path,
             phase=phase,
             messages=integrity_errors,
             log_path=log_path,
         )
+        if lifecycle_progress is not None:
+            failure.result.metadata["integrity_failure"] = True
+            if result is not None:
+                for key in ('execution_run_id', 'execution_node_id', 'hook_event'):
+                    if key in (result.metadata or {}):
+                        failure.result.metadata[key] = result.metadata[key]
+            lifecycle_progress("preflight", phase, failure.result)
+        raise failure
+    if result is not None and lifecycle_progress is not None:
+        lifecycle_progress("preflight", phase, result)
     if result is not None and result.returncode != 0:
         raise _ArtifactPreflightFailure(result, phase)
     return result

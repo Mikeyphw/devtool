@@ -183,3 +183,62 @@ def test_canonical_cli_commands_and_no_dispatch(capsys):
         parser.parse_args(["actions","run","ci.yaml"])  # --ref is required
     assert main(["actions","baseline"]) == 0
     assert '"remote_execution": false' in capsys.readouterr().out.lower()
+
+
+def test_commit_pr_association_is_authenticated_exact_read():
+    sha = 'a'*40
+    opener = FakeOpener([Response([{'number': 64}])])
+    client = GitHubActionsClient('test-token', opener=opener)
+    assert client.commit_pull_requests('Owner/repo', sha) == [{'number': 64}]
+    request, = opener.requests
+    assert request.get_method() == 'GET'
+    assert request.full_url == f'https://api.github.com/repos/Owner/repo/commits/{sha}/pulls?per_page=2&page=1'
+    assert request.get_header('Authorization') == 'Bearer test-token'
+
+
+@pytest.mark.parametrize('payload,headers', [
+    ([{}, {}], {}), ([None], {}), ({'number': 64}, {}),
+    ([{'number': 64}], {'Link': '<https://api.github.com/next>; rel="next"'}),
+    ([{'number': 64}], {'link': 'malformed pagination'}),
+])
+def test_commit_pr_association_refuses_partial_or_ambiguous_response(payload, headers):
+    opener = FakeOpener([Response(payload, headers)])
+    client = GitHubActionsClient('test-token', opener=opener)
+    with pytest.raises(GitHubActionsError):
+        client.commit_pull_requests('Owner/repo', 'a'*40)
+    assert len(opener.requests) == 1
+
+
+@pytest.mark.parametrize('slug,sha,token', [
+    ('Owner/repo', 'main', 'token'), ('Owner/repo', 'a'*40, None),
+    ('Owner/../repo', 'a'*40, 'token'),
+])
+def test_commit_pr_association_invalid_selector_never_reads(slug, sha, token):
+    opener = FakeOpener([])
+    with pytest.raises(GitHubActionsError):
+        GitHubActionsClient(token, opener=opener).commit_pull_requests(slug, sha)
+    assert opener.requests == []
+
+
+@pytest.mark.parametrize("authentication,viewer_denied", [
+    ("anonymous",False),("environment",False),("github-cli",False),
+    ("github-app",False),("github-app",True),
+])
+def test_status_preserves_resolved_client_authority(tmp_path,monkeypatch,authentication,viewer_denied):
+    from devtool import github_actions as actions
+    from types import SimpleNamespace
+    class Client:
+        calls=[]
+        def repository(self,slug):
+            self.calls.append(('repository',slug));return {'id':1}
+        def viewer(self):
+            self.calls.append(('viewer',))
+            if viewer_denied:raise GitHubActionsError('viewer denied')
+            return {'login':'fixture'}
+    client=Client()
+    monkeypatch.setattr(actions,'_actions_client',lambda args,repo:(client,authentication))
+    result=actions.actions_cli(SimpleNamespace(actions_command='status',github_repo='o/r'),tmp_path)
+    assert result['read_only'] and result['authentication']==authentication
+    assert client.calls==[('repository','o/r')]+([] if authentication=='anonymous' else [('viewer',)])
+    assert result['viewer_status']==('anonymous' if authentication=='anonymous' else 'not-authorized-or-unavailable' if viewer_denied else 'available')
+    assert result['viewer']==(None if authentication=='anonymous' or viewer_denied else {'login':'fixture'})

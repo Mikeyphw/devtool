@@ -1,10 +1,10 @@
 {
   "schema": "devtool.tlo.roadmap-progress.v1",
-  "scope": "M30\u2013M50; previous A\u2013G historical statuses unchanged",
+  "scope": "M30–M50; previous A–G historical statuses unchanged",
   "roadmap_sha256": "cba005f082514b1d291d32f826a5a7d5b85bfc29a9fdc288119e2ea0ecd0971b",
-  "source_implemented": 3,
+  "source_implemented": 6,
   "independently_accepted": 0,
-  "next": "Batch H consolidated qualification and package automatically authorized after M32; M33 only on subsequent instruction and verified baseline",
+  "next": "Resolve Batch I exact-package carrier capacity and qualify the complete native/outer artifact before delivery; M36 remains gated.",
   "milestones": [
     {
       "id": "M30",
@@ -13,7 +13,9 @@
       "dependencies": "Reconcile actual current owner/source state",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED"
+      "delivery": "MERGED",
+      "merged_evidence": "PR #66; exact merged tree; 31/31 checks; CI24 run 46949406185 24/24 + aggregate PASS",
+      "pending": "Physical device/release/promotion and detailed owner native session / binary CI24 receipt reconciliation remain separate. Future roadmap gates unchanged."
     },
     {
       "id": "M31",
@@ -22,9 +24,10 @@
       "dependencies": "M30",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M31_INPUT.md; m31-final-regression.log; m31-evidence-summary.json",
-      "pending": "Physical Termux input trace; shared viewport/frame convergence and final package qualification remain separate"
+      "pending": "Physical device/release/promotion and detailed owner native session / binary CI24 receipt reconciliation remain separate. Future roadmap gates unchanged.",
+      "merged_evidence": "PR #66; exact merged tree; 31/31 checks; CI24 run 46949406185 24/24 + aggregate PASS"
     },
     {
       "id": "M32",
@@ -33,36 +36,43 @@
       "dependencies": "M30",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M32_INTERFACE.md; M32_ROUTES.json; tests/test_tlo_m32_contract.py",
-      "pending": "Future M33\u2013M50 runtime realization, independent owner/hosted/physical acceptance"
+      "pending": "Physical device/release/promotion and detailed owner native session / binary CI24 receipt reconciliation remain separate. Future roadmap gates unchanged.",
+      "merged_evidence": "PR #66; exact merged tree; 31/31 checks; CI24 run 46949406185 24/24 + aggregate PASS"
     },
     {
       "id": "M33",
       "batch": "I",
       "name": "Native lifecycle plan and execution graph",
       "dependencies": "M32",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M33_PLAN.md; tests/test_tlo_m33_lifecycle_plan.py; tests/test_tlo_m33_lifecycle_routes.py; 416 broad + 4 route tests",
+      "pending": "Consolidated Batch I exact-package qualification and independent owner/hosted acceptance."
     },
     {
       "id": "M34",
       "batch": "I",
       "name": "EXO node, event and process convergence",
       "dependencies": "M33",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M34_EVENTS.md; test_tlo_m34_execution_events.py; canonical child journal and native route regressions",
+      "pending": "Consolidated Batch I exact-package qualification and independent owner/hosted acceptance."
     },
     {
       "id": "M35",
       "batch": "I",
       "name": "Native dependency, recovery and external observation integration",
       "dependencies": "M33, M34",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M35_NATIVE_INTEGRATION.md; tests/test_tlo_m35_native_integration.py; recovery record retains exact regression and authoring results",
+      "pending": "Exact native and outer package qualification; actual owner and hosted evidence. Expanded source capacity implemented; common foundation admission and compatible runtime remain independently gated."
     },
     {
       "id": "M36",
@@ -176,7 +186,7 @@
       "id": "M48",
       "batch": "N",
       "name": "Exact final source/package and fault qualification",
-      "dependencies": "M31\u2013M47",
+      "dependencies": "M31–M47",
       "implementation": "PLANNED",
       "acceptance": "PENDING",
       "delivery": "NOT_DELIVERED"
@@ -199,5 +209,15 @@
       "acceptance": "PENDING",
       "delivery": "NOT_DELIVERED"
     }
-  ]
+  ],
+  "batch_h_acceptance": {
+    "pr": 66,
+    "merge_commit": "6067309b1815add2eca8ca53a12264d008c403aa",
+    "pr_head": "e1438bdc1a29ff1096ce2cc76a0814169c40564c",
+    "ci24_run": 46949406185,
+    "ci24": "24/24 shards and aggregate PASS",
+    "all_checks": "31/31 PASS",
+    "binary_receipt_readback": "PENDING",
+    "device_release_promotion": "PENDING"
+  }
 }

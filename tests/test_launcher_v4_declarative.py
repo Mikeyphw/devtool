@@ -117,7 +117,7 @@ def runtime(tmp_path_factory):
     # Include the reviewed Batch E/F runtime additions explicitly; do not copy
     # arbitrary untracked files or silently omit required native interfaces.
     added_modules=('launcher_v4_author','launcher_v4_recovery','launcher_v4_migrate',
-                   'launcher_v4_lifecycle','launcher_v4_plan','ci24_profiles','ci24_hooklab')
+                   'launcher_v4_lifecycle','launcher_v4_lifecycle_graph','launcher_v4_plan','ci24_profiles','ci24_hooklab','native_lifecycle_events')
     names=set(git(ROOT,'ls-files','devtool').splitlines())|{'devtool/'+name+'.py' for name in added_modules}
     for name in sorted(names):
         path=rt/name;path.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,path)
@@ -325,13 +325,21 @@ def test_single_command_prepares_and_continues(reference,runtime,tmp_path,forwar
         return json.loads(result.stdout)
     diagnosis=run('diagnose')['native']['data']
     assert diagnosis['preparation']['disposition']=='CREATE_FEATURE_BRANCH' and not target.exists()
+    assert diagnosis['lifecycle_plan']['selection']['operation']=='apply'
+    assert diagnosis['lifecycle_plan']['identity']['expected_post_tree']==config['post_tree']
+    assert diagnosis['lifecycle_plan']['permissions']['ci24_dispatch'] is False
     run('apply','--approve-apply',expected=2);assert not target.exists()
     data=run('apply','--approve-prepare','--approve-apply')['native']['data']
     assert data['operation']=='applied';session=data['session'];head=git(target,'rev-parse','HEAD')
+    assert data['lifecycle_plan']['selection']['operation']=='apply'
+    assert data['lifecycle_plan']['permissions']['application'] is True
     assert head==session['head_sha'] and git(target,'rev-parse','HEAD^{tree}')==config['post_tree']
     assert git(primary,'rev-parse','HEAD')==config['base_commit']
     again=run('apply')['native']['data']
     assert again['operation']=='continued' and again['session']['id']==session['id'] and again['operation_replayed'] is False
+    assert again['lifecycle_plan']['selection']['operation']=='continue'
+    assert again['lifecycle_plan']['selection']['committed_evidence']['session_id']==session['id']
+    assert [n['key'] for n in again['lifecycle_plan']['graph']['nodes']]==[n['key'] for n in diagnosis['lifecycle_plan']['graph']['nodes']]
     assert git(target,'rev-parse','HEAD')==head
 
 @pytest.mark.parametrize('count',[60,256,257])

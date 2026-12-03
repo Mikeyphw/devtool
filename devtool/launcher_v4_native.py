@@ -147,11 +147,26 @@ def current_source(repo: Path, m: dict, *, clean: bool) -> dict:
 
 
 def _watch(repo: Path, runtime: Path, m: dict, sid: str, args) -> tuple[int,dict]:
+    from .native_lifecycle_events import boundary, active_observation, required_ci_metadata, ci24_metadata
     policy=v3.required_ci_preflight(repo,runtime,m)
-    required_rc=3 if policy is None else v3.observe_delivery_ci(repo,runtime,sid,checks=args.checks,interval=args.interval)
+    if policy is None:
+        required_rc=3
+    else:
+        with boundary('required-ci') as complete:
+            required_rc=v3.observe_delivery_ci(repo,runtime,sid,checks=args.checks,interval=args.interval)
+            metadata={'session_id':sid, 'provider_observation':True}
+            if active_observation() is not None:
+                try:
+                    metadata=required_ci_metadata(bound_session(repo,sid),sid)
+                except (ValueError, RuntimeError, OSError):
+                    active_observation().degraded=True
+            complete(status='succeeded' if required_rc==0 else 'blocked', rc=required_rc,metadata=metadata)
     data={'required_ci_exit':required_rc,'required_ci_selected':policy is not None,'ci24_selected':args.ci24}
     if args.ci24:
-        ci24_rc, receipt = _ci24(repo,sid,args)
+        with boundary('ci24') as complete:
+            ci24_rc, receipt = _ci24(repo,sid,args)
+            metadata=ci24_metadata(receipt,sid)
+            complete(status='succeeded' if ci24_rc==0 else 'blocked',rc=ci24_rc,metadata=metadata)
         data.update(ci24_exit=ci24_rc,ci24=receipt)
         return required_rc or ci24_rc,data
     return required_rc,data
@@ -161,8 +176,29 @@ def _ci24(repo: Path, sid: str, args) -> tuple[int,dict]:
     from .qualification_workflows import ci24_track
     record=bound_session(repo,sid)
     pr=record.get('pr') or {}; number=pr.get('number')
-    require(type(number) is int and number>0 and pr.get('head_sha')==record['head_sha'], 'CI24 requires exact native PR evidence')
+    head=record['head_sha']
+    require(record.get('source_binding')=='matching' and type(number) is int and number>0
+            and pr.get('head_sha')==head, 'CI24 requires exact native PR evidence')
+    before=identity(repo,clean=True)
+    require(before['source_sha']==head and before['branch']==record['head']
+            and before['repository'].casefold()==record['repository'].casefold(),
+            'CI24 native session source drift')
     result=ci24_track(repo,approved=False,pr_number=number,checks=args.ci24_checks,interval=args.interval)
+    after_record=bound_session(repo,sid)
+    after_pr=after_record.get('pr') or {}
+    require(identity(repo,clean=True)==before and after_record.get('source_binding')=='matching'
+            and after_record.get('head_sha')==head and after_record.get('head')==record['head']
+            and after_record.get('repository')==record['repository']
+            and after_pr.get('number')==number and after_pr.get('head_sha')==head,
+            'CI24 native session source drift during observation')
+    require(result.get('source_sha')==head and result.get('pr_number')==number
+            and str(result.get('repository') or '').casefold()==record['repository'].casefold()
+            and result.get('event')=='pull_request', 'CI24 receipt does not bind native PR source')
+    if result.get('ci_verified') is True:
+        require(result.get('state')=='PASS_CI24_VERIFIED' and result.get('qualification_scope')=='exact-source'
+                and result.get('tested_source_sha')==head and type(result.get('run_id')) is int
+                and result['run_id']>0 and result.get('qualification_complete') is True,
+                'CI24 receipt lacks exact native qualification')
     return (0 if result.get('ci_verified') is True else 3), result
 
 
@@ -368,9 +404,14 @@ def execute(args, package: Package) -> tuple[int,dict]:
     v3.runtime_probe(repo,runtime,m)
     if action=='deliver':
         require(profile is None or profile['hosted_provider']!=CI24_PROVIDER or args.ci24,'deferred tests require explicit CI24 tracking on approved delivery')
-        v3.required_ci_preflight(repo,runtime,m)
-        v3.push_pr(repo,runtime,m,args.session_id)
-        verify_remote_session(repo,args.session_id)
+        from .native_lifecycle_events import boundary
+        with boundary('remote-policy') as complete:
+            policy = v3.required_ci_preflight(repo,runtime,m)
+            complete(metadata={'policy_present':policy is not None})
+        with boundary('deliver') as complete:
+            v3.push_pr(repo,runtime,m,args.session_id)
+            verify_remote_session(repo,args.session_id)
+            complete(metadata={'session_id':args.session_id,'head_sha':record['head_sha']})
         rc,observed=_watch(repo,runtime,m,args.session_id,args)
         return rc,{'session':session_for(repo,package,entry,args.session_id),'observation':observed}
     if action=='ci24': return _ci24(repo,args.session_id,args)
@@ -411,10 +452,12 @@ def main(argv=None) -> int:
         data={'error_type':'NativeCommandRefused','native_exit':rc,'recovery_required':True,
               **refusal_details(exc,'native-child')}
         data.update(refusal_code='NATIVE_CHILD_FAILED', remediation='Inspect the original native child receipt before retrying.')
+        if getattr(exc,'execution_ref',None) is not None: data['execution_ref']=exc.execution_ref
         print(refusal_line(data),file=sys.stderr)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as exc:
         data={'error_type':type(exc).__name__,'recovery_required':args.action in MUTATING,
               **refusal_details(exc,'native-preflight')}
+        if getattr(exc,'execution_ref',None) is not None: data['execution_ref']=exc.execution_ref
         print(refusal_line(data),file=sys.stderr)
     result={'schema':PROTOCOL,'action':args.action,'package_sha256':args.sha256,'exit_code':rc,
             'ok':rc==0,'data':data,'release_qualified':False,'device_qualified':False}

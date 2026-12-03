@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -153,20 +154,6 @@ def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
     head, branch = _identity(root)
     if client is None or slug is None:
         client, slug = _client(root)
-    provider = ci24_profiles.profile_for(slug)
-    workflow = provider.workflow
-    # The new PR lane must be adopted even while its registration is pending.
-    # Historical source and explicit main qualification retain manual dispatch.
-    if branch != 'main' and provider.pr_workflow:
-        raise GitHubActionsError('CI24 reusable PR source; use ci24-track --pr-number, no manual dispatch')
-    workflow_path = root / '.github/workflows' / workflow
-    if branch != 'main' and workflow_path.is_file():
-        from .host_capabilities import canonical_host_path
-        if workflow_path.is_symlink() or canonical_host_path(workflow_path).resolve() != canonical_host_path(workflow_path):
-            raise GitHubActionsError('Unsafe CI24 workflow source')
-        text = workflow_path.read_text(encoding='utf-8')
-        if re.search(r'^  pull_request:', text, re.MULTILINE):
-            raise GitHubActionsError('CI24 automatic PR source; use ci24-track --pr-number, no manual dispatch')
     with _lock(root, head, 'ci24'):
         path = _state_path(root, head, 'ci24')
         previous_failures: list[dict[str, str]] = []
@@ -183,6 +170,20 @@ def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
                                       'source_sha': head})
         if client is None or slug is None:
             client, slug = _client(root)
+        provider = ci24_profiles.select(root,head,slug)
+        workflow = provider.workflow
+        # The new PR lane must be adopted even while its registration is pending.
+        # Historical source and explicit main qualification retain manual dispatch.
+        if branch != 'main' and provider.pr_workflow:
+            raise GitHubActionsError('CI24 reusable PR source; use ci24-track --pr-number, no manual dispatch')
+        workflow_path = root / '.github/workflows' / workflow
+        if branch != 'main' and workflow_path.is_file():
+            from .host_capabilities import canonical_host_path
+            if workflow_path.is_symlink() or canonical_host_path(workflow_path).resolve() != canonical_host_path(workflow_path):
+                raise GitHubActionsError('Unsafe CI24 workflow source')
+            text = workflow_path.read_text(encoding='utf-8')
+            if re.search(r'^  pull_request:', text, re.MULTILINE):
+                raise GitHubActionsError('CI24 automatic PR source; use ci24-track --pr-number, no manual dispatch')
         ci24_profiles.bind(root,head,provider)
         # Read-only GitHub and workflow validation first: errors here cannot
         # have dispatched anything. Avoid poisoning a source with a fake receipt.
@@ -233,34 +234,110 @@ def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
         return _public_ci(record)
 
 
+def _ci24_object(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _ci24_pr_identity(pr, slug, number, head, branch):
+    h, b = _ci24_object(pr.get('head')), _ci24_object(pr.get('base'))
+    hr, br = _ci24_object(h.get('repo')), _ci24_object(b.get('repo'))
+    return (type(pr.get('number')) is int and pr['number'] == number
+            and str(hr.get('full_name', '')).casefold() == slug.casefold()
+            and str(br.get('full_name', '')).casefold() == slug.casefold()
+            and h.get('sha') == head and h.get('ref') == branch and b.get('ref') == 'main')
+
+
+def _ci24_timestamp(value):
+    if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', value):
+        raise GitHubActionsError('CI24 historical PR timestamp missing or malformed')
+    try:
+        return datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except ValueError as exc:
+        raise GitHubActionsError('CI24 historical PR timestamp missing or malformed') from exc
+
+
 def _ci24_pr_binding(client, slug, number, head, branch):
-    """Require independently observed same-repository PR, not a merge SHA."""
+    """Read-only PR identity for automatic adoption or historical observation."""
     if type(number) is not int or number <= 0:
         raise GitHubActionsError('CI24 PR identity must be a positive integer')
     pr = client._get(f'/repos/{slug}/pulls/{number}')
     if not isinstance(pr, dict):
         raise GitHubActionsError('CI24 PR identity unavailable')
-    h, b = pr.get('head') or {}, pr.get('base') or {}
-    if (pr.get('number') != number or pr.get('state') != 'open'
-            or (h.get('repo') or {}).get('full_name', '').casefold() != slug.casefold()
-            or (b.get('repo') or {}).get('full_name', '').casefold() != slug.casefold()
-            or h.get('sha') != head or h.get('ref') != branch or b.get('ref') != 'main'):
+    if not _ci24_pr_identity(pr, slug, number, head, branch):
         raise GitHubActionsError('CI24 PR source/repository/base identity mismatch')
+    if pr.get('state') == 'open' and pr.get('merged') is not True:
+        return pr
+    if (pr.get('state') != 'closed' or pr.get('merged') is not True
+            or not isinstance(pr.get('merge_commit_sha'), str)
+            or not SHA.fullmatch(pr['merge_commit_sha'])
+            or not SHA.fullmatch(str(_ci24_object(pr.get('base')).get('sha', '')))
+            or type(pr.get('id')) is not int or pr['id'] <= 0):
+        raise GitHubActionsError('CI24 PR source is neither open nor verified merged')
+    if _ci24_timestamp(pr.get('created_at')) > _ci24_timestamp(pr.get('merged_at')):
+        raise GitHubActionsError('CI24 historical PR chronology mismatch')
+    return pr
 
 
-def _ci24_pr_run(raw, record):
+def _ci24_pr_run(client, raw, record, pr):
+    """Empty embedded associations require independent historical proof."""
     prs = raw.get('pull_requests')
-    if (raw.get('run_attempt') != 1 or raw.get('event') != 'pull_request' or raw.get('head_sha') != record['source_sha']
+    if (type(raw.get('run_attempt')) is not int or raw['run_attempt'] != 1
+            or raw.get('event') != 'pull_request' or raw.get('head_sha') != record['source_sha']
             or raw.get('head_branch') != record['branch']
             or raw.get('workflow_id') != record['workflow_id']
             or raw.get('path') != f".github/workflows/{record['workflow']}"
-            or (raw.get('repository') or {}).get('full_name', '').casefold() != record['repository'].casefold()
-            or not isinstance(prs, list) or len(prs) != 1
-            or not isinstance(prs[0], dict) or prs[0].get('number') != record['pr_number']
-            or (prs[0].get('head') or {}).get('sha') != record['source_sha']
-            or (prs[0].get('head') or {}).get('ref') != record['branch']
-            or (prs[0].get('base') or {}).get('ref') != 'main'):
+            or str(_ci24_object(raw.get('repository')).get('full_name', '')).casefold() != record['repository'].casefold()
+            or not isinstance(prs, list) or len(prs) > 1):
         raise GitHubActionsError('CI24 PR run provenance mismatch')
+    merged = pr.get('state') == 'closed' and pr.get('merged') is True
+    if merged:
+        # Require run creation before merge and exact repository identity.
+        h, b = _ci24_object(pr.get('head')), _ci24_object(pr.get('base'))
+        hr, br = _ci24_object(h.get('repo')), _ci24_object(b.get('repo'))
+        repo_id = hr.get('id')
+        remote, head_remote = _ci24_object(raw.get('repository')), _ci24_object(raw.get('head_repository'))
+        if (type(repo_id) is not int or repo_id <= 0
+                or any(type(value) is not int or value != repo_id for value in
+                       (br.get('id'), remote.get('id'), head_remote.get('id')))
+                or str(head_remote.get('full_name', '')).casefold() != record['repository'].casefold()
+                or not (_ci24_timestamp(pr.get('created_at')) <= _ci24_timestamp(raw.get('created_at'))
+                        <= _ci24_timestamp(pr.get('merged_at')))):
+            raise GitHubActionsError('CI24 historical PR run provenance mismatch')
+    proof = {'pr_number': record['pr_number'], 'source_sha': record['source_sha'],
+             'branch': record['branch'], 'state': pr['state'], 'method': 'embedded-pr'}
+    if merged:
+        proof.update(pr_id=pr['id'], repository_id=repo_id, merge_commit_sha=pr['merge_commit_sha'],
+                     base_sha=_ci24_object(pr.get('base')).get('sha'), merged_at=pr['merged_at'],
+                     pr_created_at=pr['created_at'], run_created_at=raw['created_at'])
+    if prs:
+        embedded = _ci24_object(prs[0])
+        if (type(embedded.get('number')) is not int or embedded['number'] != record['pr_number']
+                or _ci24_object(embedded.get('head')).get('sha') != record['source_sha']
+                or _ci24_object(embedded.get('head')).get('ref') != record['branch']
+                or _ci24_object(embedded.get('base')).get('ref') != 'main'
+                or ('id' in embedded and 'id' in pr and embedded['id'] != pr['id'])):
+            raise GitHubActionsError('CI24 PR run provenance mismatch')
+        return proof
+    # Never repair contradictory nonempty lists or relax open-PR adoption.
+    if not merged:
+        raise GitHubActionsError('CI24 PR run provenance mismatch')
+    associated = client.commit_pull_requests(record['repository'], record['source_sha'])
+    if (not isinstance(associated, list) or len(associated) != 1
+            or not isinstance(associated[0], dict)):
+        raise GitHubActionsError('CI24 historical commit PR association not unique')
+    match = associated[0]
+    if (not _ci24_pr_identity(match, record['repository'], record['pr_number'],
+                              record['source_sha'], record['branch'])
+            or match.get('id') != pr['id'] or match.get('state') != 'closed'
+            or match.get('merge_commit_sha') != pr['merge_commit_sha']
+            or match.get('merged_at') != pr['merged_at']
+            or match.get('created_at') != pr['created_at']
+            or _ci24_object(match.get('base')).get('sha') != _ci24_object(pr.get('base')).get('sha')
+            or any(_ci24_object(_ci24_object(match.get(side)).get('repo')).get('id') != repo_id
+                   for side in ('head', 'base'))):
+        raise GitHubActionsError('CI24 historical commit PR association mismatch')
+    proof['method'] = 'unique-merged-commit-association'
+    return proof
 
 
 def ci24_adopt_pr(root: Path, *, pr_number: int, client=None, slug=None):
@@ -268,7 +345,7 @@ def ci24_adopt_pr(root: Path, *, pr_number: int, client=None, slug=None):
     head, branch = _identity(root)
     if client is None or slug is None:
         client, slug = _client(root)
-    provider=ci24_profiles.profile_for(slug)
+    provider=ci24_profiles.select(root,head,slug)
     workflow_name=provider.workflow_for('pull_request')
     with _lock(root, head, 'ci24'):
         path = _state_path(root, head, 'ci24')
@@ -278,7 +355,7 @@ def ci24_adopt_pr(root: Path, *, pr_number: int, client=None, slug=None):
                     or record.get('branch') != branch or record.get('repository','').casefold() != slug.casefold()):
                 raise GitHubActionsError('Existing CI24 receipt contradicts requested PR; no rebind')
             return _public_ci(record)
-        _ci24_pr_binding(client, slug, pr_number, head, branch)
+        pr = _ci24_pr_binding(client, slug, pr_number, head, branch)
         ci24_profiles.bind(root,head,provider)
         workflow = client.workflow(slug, workflow_name)
         wid = workflow.get('id')
@@ -301,11 +378,12 @@ def ci24_adopt_pr(root: Path, *, pr_number: int, client=None, slug=None):
         rid = rows[0].get('id')
         if type(rid) is not int or rid <= 0:
             raise GitHubActionsError('CI24 PR run lacks exact identity')
-        _ci24_pr_run(rows[0], record)
+        initial_pr_proof = _ci24_pr_run(client, rows[0], record, pr)
         observed = client.get_run(slug, rid)
         _normalize_run(observed, slug, rid)
-        _ci24_pr_run(observed, record)
-        _ci24_pr_binding(client, slug, pr_number, head, branch)
+        pr = _ci24_pr_binding(client, slug, pr_number, head, branch)
+        if _ci24_pr_run(client, observed, record, pr) != initial_pr_proof:
+            raise GitHubActionsError('CI24 PR provenance changed during adoption')
         if _identity(root) != (head, branch):
             raise GitHubActionsError('CI24 source drift during PR adoption')
         record.update(state='PR_RUN_ADOPTED', run_id=rid, run_correlated=True)
@@ -494,7 +572,7 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
                    identity: int) -> dict[str, Any]:
     if type(identity) is not int or identity <= 0:
         raise GitHubActionsError('An explicit positive GitHub run ID is required')
-    provider=ci24_profiles.profile_for(slug)
+    provider=ci24_profiles.select(root,record['source_sha'],slug)
     event=record.get('event','workflow_dispatch')
     expected_workflow=provider.workflow_for(event)
     if record.get('workflow',expected_workflow)!=expected_workflow or record.get('provider',provider.id)!=provider.id:
@@ -514,9 +592,10 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
     if (run.get('event') != record.get('event', 'workflow_dispatch') or type(record.get('workflow_id')) is not int
         or run.get('workflow_id') != record['workflow_id']):
         raise GitHubActionsError('GitHub workflow/event identity mismatch')
+    pr_proof = None
     if record.get('event') == 'pull_request':
-        _ci24_pr_binding(client, slug, record.get('pr_number'), record['source_sha'], record['branch'])
-        _ci24_pr_run(raw_run, record)
+        pr = _ci24_pr_binding(client, slug, record.get('pr_number'), record['source_sha'], record['branch'])
+        pr_proof = _ci24_pr_run(client, raw_run, record, pr)
     checkpoint('remote-run')
     if run['status'] != 'completed':
         return {'status': 'WAITING_REMOTE', 'run_id': identity, 'complete': False}
@@ -639,8 +718,9 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
     final_raw = client.get_run(slug, identity)
     final_remote = _normalize_run(final_raw, slug, identity)
     if record.get('event') == 'pull_request':
-        _ci24_pr_run(final_raw, record)
-        _ci24_pr_binding(client, slug, record.get('pr_number'), record['source_sha'], record['branch'])
+        pr = _ci24_pr_binding(client, slug, record.get('pr_number'), record['source_sha'], record['branch'])
+        if _ci24_pr_run(client, final_raw, record, pr) != pr_proof:
+            raise GitHubActionsError('CI24 PR provenance changed during verification')
     _ci24_assert_same_remote_run(run, final_remote)
     checkpoint('final-remote')
     return {'status': 'PASS_CI24_VERIFIED', 'run_id': identity,
@@ -650,6 +730,7 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
             'artifact_archive_sha256': verified_archives,
             'summary_archives_verified': 1,
             'summary_archive_sha256': registered['sha256'],
+            **({'pr_provenance': pr_proof} if pr_proof is not None else {}),
             **evidence, 'complete': True}
 
 
@@ -673,6 +754,11 @@ def _ci24_failure_code(exc: BaseException) -> str:
         'CI24 shard archive byte/digest verification failed': 'CI24_ARTIFACT_DIGEST_MISMATCH',
         'CI summary is not a complete exact-source 24-shard PASS': 'CI24_SUMMARY_REFUSED',
         'CI24 24 shard receipts disagree with complete summary': 'CI24_SUMMARY_REFUSED',
+        'CI24 PR provenance changed during verification': 'CI24_PR_PROVENANCE_CHANGED',
+        'CI24 historical commit PR association mismatch': 'CI24_PR_PROVENANCE_MISMATCH',
+        'CI24 historical commit PR association not unique': 'CI24_PR_PROVENANCE_MISMATCH',
+        'CI24 historical PR run provenance mismatch': 'CI24_PR_PROVENANCE_MISMATCH',
+        'CI24 PR run provenance mismatch': 'CI24_PR_PROVENANCE_MISMATCH',
         'CI receipt repository changed': 'CI24_REPOSITORY_MISMATCH',
         'Run ID contradicts correlated dispatch receipt': 'CI24_RUN_ID_CONFLICT',
         'GitHub 204 dispatch was uncorrelated; specify DEVTOOL_CI24_RUN_ID explicitly; do not guess or redispatch': 'CI24_EXPLICIT_RUN_ID_REQUIRED',

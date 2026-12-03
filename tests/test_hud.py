@@ -659,3 +659,24 @@ def test_notification_snapshot_contains_authoritative_sequence(tmp_path: Path) -
     assert notification["run_id"] == "android-sequence"
     assert notification["sequence"] == state["sequence"]
     assert notification["updated_at"] == state["updated_at"]
+
+
+def test_web_dashboard_actual_http_root_and_state(tmp_path):
+    from devtool.hud import WebDashboardHud
+    from http.server import ThreadingHTTPServer
+    from threading import Thread
+    from urllib.request import urlopen
+    (tmp_path/'notification.json').write_text(json.dumps({'title':'Fixture','current':1,'total':2}))
+    dashboard=WebDashboardHud(port=0)
+    with ThreadingHTTPServer(('127.0.0.1',0),dashboard._make_handler(tmp_path)) as server:
+        thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            base=f'http://127.0.0.1:{server.server_port}'
+            for route in ('/','/index.html'):
+                with urlopen(base+route,timeout=5) as response:
+                    assert response.status==200 and response.headers.get_content_type()=='text/html'
+                    assert b'<!doctype html>' in response.read()
+            with urlopen(base+'/api/state',timeout=5) as response:
+                assert json.load(response)['state']['title']=='Fixture'
+        finally:
+            server.shutdown();thread.join(timeout=5)

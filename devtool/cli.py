@@ -23,7 +23,7 @@ from contextlib import contextmanager, redirect_stdout
 import io
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from rich.console import Console
 from rich.prompt import Confirm
@@ -3099,7 +3099,8 @@ def _required_artifact_validation_execution_guard(
     if artifact_check_ran and artifact_validation_result.metadata.get("lifecycle_steps_replace_parent"):
         artifact_check_ran = any(
             isinstance(row, dict) and not row.get("skipped", True)
-            and str(row.get("name", "")).startswith(("artifact-valid", "artifact-test:"))
+            and (str(row.get("name", "")).startswith(("artifact-valid", "artifact-test:"))
+                 or bool(row.get("artifact_validation_ref")))
             for row in artifact_validation_result.metadata.get("lifecycle_steps", [])
         )
     if repository_check_ran or artifact_check_ran:
@@ -4771,6 +4772,7 @@ def _run_specs_for_args(
     supervisor_probe=None,
     heartbeat_callback=None,
     progress_callback=None,
+    require_complete_graph: bool = False,
 ) -> tuple[list[OperationResult], str]:
     prepared_specs = _prepare_specs_for_execution(config, specs, args)
     if progress_callback is None and bool(getattr(args, "_devtool_apply_terminal_stream", False)):
@@ -4790,6 +4792,8 @@ def _run_specs_for_args(
     try:
         with termux_wake_lock(wake_mode):
             workflow_graph = any(bool(spec.metadata.get("workflow_graph")) for spec in prepared_specs)
+            if require_complete_graph and not workflow_graph:
+                raise ValueError("Required validation workflow lost its graph during preparation")
             if workflow_graph:
                 requested = getattr(args, "workflow_parallel", None)
                 # Validation's established --parallel flag keeps its Gradle
@@ -4814,6 +4818,7 @@ def _run_specs_for_args(
                     progress_callback=progress_callback,
                     parallel_requested=requested,
                     max_parallel_nodes=max_workers,
+                    require_complete_graph=require_complete_graph,
                 )
                 if workflow_plan is not None:
                     args._devtool_workflow_execution_plan = workflow_plan
@@ -9972,16 +9977,24 @@ def _artifact_script_result(
             raw_sections.append(_raw(validator))
 
     validation_test_results: list[OperationResult] = []
-    if validation_tests and (validator is None or validator.returncode == 0):
+    if (validation_tests or validation_refs) and (validator is None or validator.returncode == 0):
         from .artifact_tests import run_artifact_tests
-        test_results, test_raw = run_artifact_tests(
-            config.repo_root,
-            manifest,
-            verbose=bool(getattr(args, "verbose", False)),
-            dry_run=bool(getattr(args, "dry_run", False)),
-            log_path=log_path,
-            tasker_progress=tasker_progress,
-        )
+        try:
+            test_results, test_raw = run_artifact_tests(
+                config.repo_root, manifest,
+                verbose=bool(getattr(args, "verbose", False)),
+                dry_run=bool(getattr(args, "dry_run", False)),
+                log_path=log_path, tasker_progress=tasker_progress,
+                execution_args=args,
+            )
+        except (ValueError, RuntimeError, OSError, SystemExit) as exc:
+            message = f"Artifact validation refused: {exc}"
+            test_results = [OperationResult(
+                "artifact-test:plan", [], 2, 0.0, message,
+                [Issue("error", "artifact-test:plan", "validation", "VALIDATION_PLAN_REFUSED", message)],
+                failure_kind="artifact_validation_plan_refused", metadata={"required": True},
+            )]
+            test_raw = message
         validation_test_results.extend(test_results)
         executed.extend(test_results)
         if test_raw:
@@ -10050,6 +10063,7 @@ def _artifact_script_result(
             "skipped": bool(item.skipped),
             "duration_seconds": float(item.duration_seconds or 0.0),
             "hook_kind": str((item.metadata or {}).get("hook_kind") or ""),
+            "artifact_validation_ref": str((item.metadata or {}).get("artifact_validation_ref") or ""),
             "hook_phase": str((item.metadata or {}).get("hook_phase") or ""),
             "warnings": sum(1 for issue in item.issues if str(issue.severity).lower() == "warning"),
             "failure_kind": item.failure_kind or "",
@@ -13628,7 +13642,7 @@ def _main_impl(argv: list[str] | None = None) -> int:
 
     def _invoke() -> int:
         command = str(getattr(args, "command", "") or "devtool")
-        emit_build = command in PROGRESS_CAPABLE_COMMANDS or (
+        emit_build = _effective_apply_command(args) in PROGRESS_CAPABLE_COMMANDS or (
             command == 'workflow' and getattr(args,'workflow_command','') == 'retry'
             and bool(getattr(args,'yes',False)))
         event_run_id = _ensure_run_id(args)

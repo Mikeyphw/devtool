@@ -608,7 +608,10 @@ def _specs_from_graph(
     ordered = graph.topological_order()
     specs: list[CommandSpec] = []
     for node in ordered:
-        specs.extend(_node_specs(config, node, validation_skip=validation_skip))
+        node_specs = _node_specs(config, node, validation_skip=validation_skip)
+        if not node_specs and not (any(validation_skip) and node.metadata.get("workspace_fallback")):
+            raise WorkflowRuntimeError(f"Workflow node {node.key!r} produced no executable commands.")
+        specs.extend(node_specs)
     if not specs:
         scope = ",".join(graph.targets) if graph.targets else graph.target
         raise WorkflowRuntimeError(f"Workflow {scope}.{graph.workflow} produced no executable commands.")

@@ -879,8 +879,6 @@ def observe_ci(session_id: str, *, required: tuple[str,...] = (),
         unfinished = [r for r in records if r['name'] in required and r['status'] != 'completed']
         if ambiguous or mismatched_ids:
             state='BLOCKED_AMBIGUOUS'
-        elif registration and registration['indeterminate']:
-            state='BLOCKED_CONDITIONAL'
         elif registration and registration['not_expected']:
             # Policy says *required*, but definition excludes this event/ref.
             # A future policy may explicitly label optional checks; do not
@@ -892,6 +890,10 @@ def observe_ci(session_id: str, *, required: tuple[str,...] = (),
             state='OBSERVED_ONLY'
         elif failures:
             state='CHECKS_FAILED'
+        elif registration and registration['indeterminate'] and registration['expired']:
+            # Conditional applicability remains unproven, but an exact run may
+            # register during the bounded window. Do not terminate early.
+            state='BLOCKED_CONDITIONAL'
         elif missing and registration and registration['expired']:
             state='REGISTRATION_TIMED_OUT'
         elif missing:

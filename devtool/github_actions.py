@@ -459,6 +459,20 @@ class GitHubActionsClient:
             raise GitHubActionsError("Invalid workflow run ID")
         return self._get(f"/repos/{slug}/actions/runs/{identity}")
 
+    def commit_pull_requests(self, slug: str, source: str) -> list[dict[str, Any]]:
+        """Bounded authenticated GET; two associations already make proof ambiguous."""
+        slug = _slug(slug)
+        if (not isinstance(source, str) or not re.fullmatch(r'[a-f0-9]{40}', source)
+                or not self._token):
+            raise GitHubActionsError('Authenticated exact commit PR association required')
+        rows, headers = self._request(
+            f'{API_ORIGIN}/repos/{slug}/commits/{source}/pulls?per_page=2&page=1',
+            expect_list=True)
+        if (len(rows) > 1 or any(not isinstance(row, dict) for row in rows)
+                or any(key.casefold() == 'link' and value for key, value in headers.items())):
+            raise GitHubActionsError('CI24 commit PR association ambiguous or malformed')
+        return rows
+
     def _paged(self, slug: str, path: str, key: str, *, max_results: int = 100, complete: bool = False, filters: Mapping[str,str] | None = None) -> list[dict[str, Any]]:
         slug = _slug(slug)
         if not path.startswith(f"/repos/{slug}/actions/"):
@@ -1087,8 +1101,8 @@ def actions_cli(args: Any, local_root: Path, *, observation_callback: Any = None
     if action == "status":
         repo = client.repository(slug)
         viewer = None
-        viewer_status = "anonymous" if not token else "available"
-        if token:
+        viewer_status = "anonymous" if authentication == "anonymous" else "available"
+        if authentication != "anonymous":
             try:
                 viewer = client.viewer()
             except GitHubActionsError:
