@@ -27,7 +27,11 @@ from .execution_state import (
 )
 if TYPE_CHECKING:
     from ..workflow_graph import ExecutionGraph
-    from .events.events import DevtoolEvent
+    from .events.events import (
+        ArtifactProduced, DevtoolEvent, DiagnosticEmitted, GraphSealed, MetricChanged,
+        NodeBlocked, NodeDiscovered, NodeFinished, NodeProgressChanged, NodeStarted,
+        ProcessExited, ProcessOutputReceived, ProcessStarted, RunFinished, RunStarted,
+    )
 
 
 class ExecutionStoreError(RuntimeError):
@@ -243,6 +247,8 @@ class ExecutionReducer:
 
     def _node_discovered(self, run: ExecutionRunState, event: "NodeDiscovered") -> None:
         node = self._ensure_event_node(run, event, label=event.label, kind=event.kind)
+        if node.kind in {'native-lifecycle-stage', 'native-command', 'artifact-hook', 'native-validation-receipt'} and node.status.terminal:
+            return
         if event.parent_id:
             node.parent_id = str(event.parent_id)
         if event.label:
@@ -282,6 +288,8 @@ class ExecutionReducer:
 
     def _node_progress(self, run: ExecutionRunState, event: "NodeProgressChanged") -> None:
         node = self._ensure_event_node(run, event, kind="operation", allow_active_match=True)
+        if node.kind in {'native-lifecycle-stage', 'native-command', 'artifact-hook', 'native-validation-receipt'} and node.status.terminal:
+            return
         if not node.status.terminal:
             node.status = ExecutionStatus.RUNNING
             node.started_at = node.started_at or event.timestamp
@@ -326,6 +334,10 @@ class ExecutionReducer:
     def _node_finished(self, run: ExecutionRunState, event: "NodeFinished") -> None:
         node = self._ensure_event_node(run, event, label=self._event_label(event), allow_active_match=True)
         status = canonical_execution_status(event.status)
+        if node.kind in {'native-lifecycle-stage', 'native-command', 'artifact-hook', 'native-validation-receipt'} and node.status.terminal:
+            if node.status is not status or node.exit_code != int(event.exit_code):
+                raise ExecutionTransitionError(f"conflicting terminal observation for {node.node_id!r}")
+            return
         incoming_metadata = dict(event.metadata or {})
         incoming_output = incoming_metadata.get("reuse_output_manifest")
         if isinstance(incoming_output, dict):
@@ -450,6 +462,11 @@ class ExecutionReducer:
         if process is None:
             process = ExecutionProcessState(process_id=process_id)
             run.processes[process_id] = process
+        elif node_id and node_id in run.nodes and run.nodes[node_id].kind in {'native-command', 'artifact-hook'}:
+            if process.node_id != node_id or (process.pid is not None and process.pid != event.pid):
+                raise ExecutionTransitionError(f"conflicting process identity for {process_id!r}")
+            if process.finished_at or process.started_at:
+                return
         process.node_id = node_id
         process.pid = event.pid
         process.argv = tuple(str(value) for value in event.argv)
@@ -487,6 +504,13 @@ class ExecutionReducer:
         if process is None:
             process = ExecutionProcessState(process_id=process_id, node_id=str(event.node_id or ""))
             run.processes[process_id] = process
+        elif process.node_id in run.nodes and run.nodes[process.node_id].kind in {'native-command', 'artifact-hook'}:
+            if event.node_id and event.node_id != process.node_id:
+                raise ExecutionTransitionError(f"conflicting process owner for {process_id!r}")
+            if process.finished_at:
+                if process.exit_code != int(event.exit_code):
+                    raise ExecutionTransitionError(f"conflicting process outcome for {process_id!r}")
+                return
         process.exit_code = int(event.exit_code)
         process.duration_seconds = float(event.duration_seconds or 0.0)
         process.failure_kind = str(event.failure_kind or process.failure_kind or "")

@@ -2553,6 +2553,37 @@ StartupWMClass={DESKTOP_HUD_WM_CLASS}
 
 
 
+DASHBOARD_HTML = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>devtool HUD v5</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0f14;--card:#121923;--muted:#8ea0b4;--text:#e8eef6;--line:#243244;--ok:#5ee49b;--bad:#ff6978;--warn:#ffd166}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;padding:16px}.wrap{max-width:980px;margin:0 auto;display:grid;gap:14px}.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:0 16px 40px rgba(0,0,0,.25)}.top{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.title{font-size:22px;font-weight:800}.pill{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 9px}.bar{height:18px;background:#071018;border:1px solid var(--line);border-radius:999px;overflow:hidden}.fill{height:100%;width:0;background:linear-gradient(90deg,var(--ok),#68d8ff);transition:width .18s ease}.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.kv{background:#0c131c;border:1px solid var(--line);border-radius:14px;padding:10px}.k{color:var(--muted);font-size:12px}.v{font-weight:700;overflow-wrap:anywhere}.events{display:grid;gap:8px;max-height:50vh;overflow:auto}.event{border:1px solid var(--line);border-radius:14px;padding:10px;background:#0c131c}.event .meta{color:var(--muted);font-size:12px;margin-bottom:4px}pre{white-space:pre-wrap;word-break:break-word;margin:0;color:#cfe3ff}.bad{color:var(--bad)}.ok{color:var(--ok)}@media(max-width:720px){body{padding:10px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.title{font-size:18px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section class="card top"><div><div class="title" id="title">devtool HUD</div><div id="text" class="pill">waiting</div></div><div class="pill" id="connected">connecting</div></section>
+  <section class="card"><div class="bar"><div class="fill" id="fill"></div></div><p><b id="pct">0%</b> <span id="count" class="pill">-/-</span></p></section>
+  <section class="grid"><div class="kv"><div class="k">State</div><div class="v" id="status">idle</div></div><div class="kv"><div class="k">Update</div><div class="v" id="event">idle</div></div><div class="kv"><div class="k">Phase</div><div class="v" id="phase">-</div></div><div class="kv"><div class="k">Project</div><div class="v" id="repo">-</div></div></section>
+  <section class="card"><h3>Recent events</h3><div id="events" class="events"></div></section>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+function esc(s){return String(s ?? '').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function eventMsg(e){const p=e.progress||{}; return e.message || p.detail || e.text || '';}
+function render(data){const s=data.state||{}; const pct=s.percent ?? 0; $('title').textContent=s.display_title||s.title||'devtool HUD'; $('text').textContent=s.display_text||s.text||'waiting'; $('fill').style.width=Math.max(0,Math.min(100,pct))+'%'; $('pct').textContent=pct+'%'; $('count').textContent=(s.current ?? '-')+'/'+(s.total ?? '-'); $('status').textContent=s.human_status||s.status||'Waiting'; $('event').textContent=s.human_event_type||s.event_type||'Update'; $('phase').textContent=s.human_phase_name||s.phase_name||'-'; $('repo').textContent=s.repo_name||'-'; const events=(data.events||[]).slice().reverse(); $('events').innerHTML=events.map(e=>`<div class="event"><div class="meta">${esc(e.event_type||e.type||'event')} ${esc(e.current??((e.progress||{}).completed)??'')}/${esc(e.total??((e.progress||{}).total)??'')}</div><pre>${esc(eventMsg(e))}</pre></div>`).join('')||'<div class="pill">No events yet</div>';}
+async function poll(){try{const r=await fetch('/api/state',{cache:'no-store'}); render(await r.json()); $('connected').textContent='connected'; $('connected').className='pill ok';}catch(e){$('connected').textContent='offline'; $('connected').className='pill bad';}}
+if (!!window.EventSource){const es=new EventSource('/stream'); es.onmessage=ev=>{render(JSON.parse(ev.data)); $('connected').textContent='live'; $('connected').className='pill ok';}; es.onerror=()=>{ $('connected').textContent='reconnecting'; $('connected').className='pill';};} else {setInterval(poll,500);} poll();
+</script>
+</body>
+</html>
+"""
+
+
 class WebDashboardHud:
     def __init__(self, *, host: str = DEFAULT_HUD_HOST, port: int = DEFAULT_HUD_PORT, recent_events: int = DEFAULT_RECENT_EVENTS, interval_s: float = DEFAULT_HUD_POLL_INTERVAL, follow_active: bool = False) -> None:
         self.host = host

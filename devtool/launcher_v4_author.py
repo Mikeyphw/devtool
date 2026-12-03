@@ -45,18 +45,19 @@ def committed_delta(repo: Path, base: str, post: str) -> tuple[list[dict], dict[
     p.token(base,p.GIT,'base commit'); p.token(post,p.GIT,'post commit')
     p.require(_git(repo,'rev-list','--parents','-n','1',post)==post+' '+base,
               'authoring requires one exact direct-child source commit')
-    names = _git_bytes(repo,'diff-tree','--no-commit-id','--no-renames','--name-only','-r','-z',base,post,limit=32*1024)
+    names = _git_bytes(repo,'diff-tree','--no-commit-id','--no-renames','--name-only','-r','-z',base,post,limit=p.MAX_NATIVE_FILES*221)
     paths = sorted(p.safe_name(x.decode('ascii')) for x in names.split(b'\0') if x)
+    p.require(all(len(path)<=220 for path in paths),'invalid native change path length')
     p.require(0<len(paths)<=p.MAX_NATIVE_FILES and len(set(paths))==len(paths),'invalid native change count')
     inventory=[]; payload={}; total=0
     for path in paths:
         before=_tree_entry(repo,base,path); after=_tree_entry(repo,post,path)
         p.require(after is not None and (after[0]=='100644' if before is None else before[0]==after[0]),
                   'native authoring cannot represent deletion or mode transition')
-        size=_git(repo,'cat-file','-s',after[1]); p.require(size.isdigit() and int(size)<=5*1024*1024,'payload size limit')
-        raw=_git_bytes(repo,'cat-file','blob',after[1],limit=5*1024*1024)
+        size=_git(repo,'cat-file','-s',after[1]); p.require(size.isdigit() and int(size)<=p.MAX_NATIVE_FILE_BYTES,'payload size limit')
+        raw=_git_bytes(repo,'cat-file','blob',after[1],limit=p.MAX_NATIVE_FILE_BYTES)
         p.require(len(raw)==int(size),'Git object size mismatch');total+=len(raw)
-        p.require(total<=6*1024*1024,'native payload limit')
+        p.require(total<=p.MAX_NATIVE_PAYLOAD_BYTES,'native payload limit')
         inventory.append({'path':path,'action':'modify' if before else 'add',
                           'source_blob_sha':before[1] if before else '', 'payload_sha256':p.sha(raw)})
         payload[path]=raw
@@ -80,6 +81,9 @@ def _author_inventory(repo: Path, runtime: Path, config: dict, inventory: list[d
     p.require(_git(repo,'rev-parse',base+'^{tree}')==config['base_tree'],'reviewed base tree differs')
     rt=attest_runtime(runtime,{'major':3,'minimum':'3.2.1'})
     p.require(rt.commit==config['runtime_commit'] and rt.tree==config['runtime_tree'],'reviewed runtime differs')
+    payload_bytes = sum(len(payload[item['path']]) for item in inventory)
+    if len(inventory) > 48 or payload_bytes > 6 * 1024 * 1024:
+        p.require_inventory_runtime(_git(runtime, 'show', rt.commit+':devtool/launcher_v4_package.py'), len(inventory), payload_bytes)
     if config['validation'].get('schema')==p.FORWARD_SCHEMA:
         p.require_forward_runtime(_git(runtime,'show',rt.commit+':devtool/launcher_v4_package.py'))
     source={'repository':repository,'branch':config['branch'],'source_sha':base,'source_tree':config['base_tree']}

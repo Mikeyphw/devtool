@@ -71,7 +71,10 @@ _VALIDATION_FIELDS = frozenset({'required_status_checks', 'contexts', 'checks', 
     'context', 'strict', 'required_pull_request_reviews', 'restrictions', 'enforce_admins',
     'base', 'head', 'name', 'new_name', 'default_branch', 'ref', 'sha', 'enabled',
     'allowed_actions', 'sha_pinning_required', 'required_approving_review_count',
-    'users', 'teams', 'apps', 'bypass_pull_request_allowances'})
+    'users', 'teams', 'apps', 'bypass_pull_request_allowances', 'required_signatures',
+    'required_conversation_resolution', 'required_linear_history', 'allow_force_pushes',
+    'allow_deletions', 'block_creations', 'lock_branch', 'allow_fork_syncing',
+    'dismiss_stale_reviews', 'require_code_owner_reviews', 'require_last_push_approval'})
 _VALIDATION_CODES = frozenset({'missing', 'missing_field', 'invalid', 'already_exists',
     'unprocessable', 'custom', 'not_found', 'required', 'too_large'})
 
@@ -81,6 +84,8 @@ def _resource(path: str) -> str:
     if len(parts) >= 3 and parts[0] == 'repos':
         tail = parts[3:]
         if tail[:1] == ['branches']:
+            if len(tail)==4 and tail[2:]==['protection','required_signatures']:
+                return 'repository/branches/<branch>/protection/required_signatures'
             return 'repository/branches/<branch>/' + (tail[2] if len(tail) == 3 and tail[2] in ('protection','rename') else 'metadata')
         if tail[:1] == ['actions']:
             return 'repository/actions/' + (tail[1] if len(tail)>1 and tail[1] in ('permissions','runs','workflows','artifacts','secrets','variables') else 'resource')
@@ -90,32 +95,83 @@ def _resource(path: str) -> str:
     return parts[0] if parts[0] in _ALLOWED_ROOTS else 'resource'
 
 
-def _http_diagnostic(exc: HTTPError, method: str, path: str) -> str:
+def _validation_diagnostic(body: Any) -> tuple[str, list[str]]:
+    """Bounded traversal of known provider error containers, never free text."""
+    if not isinstance(body,dict):return 'unavailable',[]
+    if 'errors' not in body and 'details' not in body:return 'absent',[]
+    pending=[(body.get(k),0) for k in ('errors','details') if k in body]
+    details=set(); count=0; saw_structure=False
+    while pending and count<64:
+        row,depth=pending.pop(0);count+=1
+        if depth>3:continue
+        if isinstance(row,list):
+            pending.extend((x,depth+1) for x in row[:16])
+        elif isinstance(row,dict):
+            saw_structure=True
+            field,code=row.get('field'),row.get('code')
+            if isinstance(field,str) and field in _VALIDATION_FIELDS:
+                details.add(field+':'+(code if isinstance(code,str) and code in _VALIDATION_CODES else 'rejected'))
+            # Only documented error-shaped containers and exact known field
+            # names are traversed; no arbitrary message keys are surfaced.
+            for k in ('errors','details'):
+                if k in row:pending.append((row[k],depth+1))
+            for k in sorted(_VALIDATION_FIELDS.intersection(row)):
+                value=row[k]
+                if isinstance(value,dict):
+                    code=value.get('code')
+                    if isinstance(code,str) and code in _VALIDATION_CODES:
+                        details.add(k+':'+code)
+                    pending.append((value,depth+1))
+    return ('structured' if details else 'structured-unclassified' if saw_structure else 'unstructured'),sorted(details)
+
+
+def _request_shape(payload: Any) -> str:
+    """Only known schema keys and JSON types; never values, counts or arbitrary keys."""
+    if not isinstance(payload,dict):return 'non-object' if payload is not None else 'none'
+    def kind(value):
+        if value is None:return 'null'
+        if type(value) is bool:return 'boolean'
+        if type(value) is int:return 'integer'
+        if isinstance(value,list):return 'array'
+        if isinstance(value,dict):return 'object'
+        if isinstance(value,str):return 'string'
+        return 'other'
+    fields=[]
+    for key in sorted(_VALIDATION_FIELDS.intersection(payload)):
+        value=payload[key];fields.append(key+':'+kind(value))
+        if isinstance(value,dict):
+            for subkey in sorted(_VALIDATION_FIELDS.intersection(value)):
+                fields.append(key+'.'+subkey+':'+kind(value[subkey]))
+    return ','.join(fields[:32]) or 'object-no-known-fields'
+
+
+def _http_diagnostic(exc: HTTPError, method: str, path: str, payload: Any=None) -> str:
     status = int(exc.code)
+    headers=exc.headers or {}
     category = {401:'UNAUTHORIZED',403:'FORBIDDEN_OR_UNVERIFIED',404:'NOT_FOUND_OR_INACCESSIBLE'}.get(status,'HTTP_ERROR')
     result = f'RECOVERY_GITHUB_{category}_{status} method={method} resource={_resource(path)}'
-    request_id = (exc.headers or {}).get('X-GitHub-Request-Id','')
+    request_id = headers.get('X-GitHub-Request-Id','')
     if isinstance(request_id,str) and re.fullmatch(r'[0-9A-Fa-f:]{4,100}', request_id):
         result += ' request_id=' + request_id
     if status == 422:
-        # GitHub's message is free text and may contain secrets; only exact
-        # allowlisted schema field and code tokens are safe to retain.
+        # The provider may omit the rejected field entirely. Report that
+        # honestly and include a bounded type-only projection of known keys.
+        shape='unavailable';details=[]
         try:
             raw = exc.read(16385)
-            body = json.loads(raw) if len(raw) <= 16384 else None
-            errors = body.get('errors', []) if isinstance(body, dict) else []
-            details = []
-            for row in errors[:16] if isinstance(errors, list) else []:
-                if not isinstance(row, dict): continue
-                field, code = row.get('field'), row.get('code')
-                if isinstance(field,str) and field in _VALIDATION_FIELDS:
-                    details.append(field+':'+(code if isinstance(code,str) and code in _VALIDATION_CODES else 'rejected'))
-            if details: result += ' validation=' + ','.join(sorted(set(details)))
+            if len(raw)<=16384:
+                shape,details=_validation_diagnostic(json.loads(raw))
         except (OSError, ValueError, TypeError, AttributeError):
             pass
+        result += ' validation_shape='+shape
+        if details:result += ' validation=' + ','.join(details[:16])
+        if payload is not None:result += ' request_shape='+_request_shape(payload)
         result += ' remediation=review-supported-fields-and-live-resource-before-retry'
     elif status in (401,403):
-        result += ' remediation=verify-scoped-credential-and-admin-permission'
+        rate_limited=status==403 and (headers.get('X-RateLimit-Remaining')=='0' or
+                                      bool(re.fullmatch(r'[0-9]{1,8}',str(headers.get('Retry-After','')))))
+        if rate_limited:result += ' cause=provider-rate-limit remediation=rate-limited-read-again-after-provider-window'
+        else:result += ' remediation=verify-scoped-credential-and-admin-permission'
     elif status == 429:
         result += ' remediation=rate-limited-read-again-after-provider-window'
     if method != 'GET' and (status >= 500 or status in (408,429) or 300 <= status < 400):
@@ -141,7 +197,7 @@ def _call(path: str, *, method: str, token: str | None, payload: Any,
             data=response.read(_MAX_BODY+1)
     except HTTPError as exc:
         if exc.code==404 and missing_ok and method=='GET':return None
-        raise RecoveryTransportError(_http_diagnostic(exc, method, path)) from None
+        raise RecoveryTransportError(_http_diagnostic(exc, method, path, payload)) from None
     except (URLError,TimeoutError,OSError):
         raise RecoveryTransportError('RECOVERY_GITHUB_UNAVAILABLE_OUTCOME_UNCERTAIN method='+method+' resource='+_resource(path)) from None
     if len(data)>_MAX_BODY:raise RecoveryTransportError('RECOVERY_GITHUB_BODY_OVERSIZE')

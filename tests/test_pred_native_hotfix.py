@@ -37,6 +37,9 @@ def test_branch_protection_exact_payload_and_verified_readback(tmp_path):
     calls=[];current=None
     def api(path,method='GET',payload=None,**kw):
         nonlocal current
+        if path.endswith('/required_signatures'):
+            assert method=='GET'
+            return None
         assert path=='repos/x/y/branches/main/protection'
         if method=='PUT':
             assert payload==expected

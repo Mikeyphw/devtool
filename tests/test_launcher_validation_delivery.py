@@ -175,7 +175,7 @@ class ValidationAwareDeliveryContractTests(unittest.TestCase):
 
     def test_zipapp_budget_includes_chained_native_hook_metadata(self):
         # Native package ceiling must account for metadata-only hook bytes,
-        # not just the 6MiB source inventory. This previously refused valid
+        # not just the full source inventory. This previously refused valid
         # archives despite the per-hook and aggregate contracts passing.
         from devtool.launcher_validation_contract import MAX_TOTAL_HOOK_BYTES
         hook_bytes = {'.devtool-artifact/'+part+'.py':b'#'+b'x'*119999
@@ -183,7 +183,8 @@ class ValidationAwareDeliveryContractTests(unittest.TestCase):
         assert sum(map(len,hook_bytes.values())) > 300000
         assert sum(map(len,hook_bytes.values())) <= MAX_TOTAL_HOOK_BYTES
         payload = {'payload/src/file'+str(i)+'.txt':bytes([65+i])*(2*1024*1024)
-                   for i in range(3)}
+                   for i in range(launcher.MAX_TOTAL // (2*1024*1024))}
+        self.assertEqual(sum(map(len,payload.values())),launcher.MAX_TOTAL)
         inventory = [{'path':p.removeprefix('payload/'),'action':'add','source_blob_sha':'',
                       'payload_sha256':hashlib.sha256(b).hexdigest()} for p,b in payload.items()]
         target = {'repository':'Mikeyphw/devtool','branch':'feature/size-budget',
@@ -328,7 +329,22 @@ class ValidationAwareDeliveryContractTests(unittest.TestCase):
     def test_tty_monitor_only_for_native_ci(self):
         import inspect
         self.assertIn('tty_live=True',inspect.getsource(launcher.observe_delivery_ci))
-        self.assertIn('isatty',inspect.getsource(launcher.exec_cmd))
+        # Exercise the real delegation path rather than require a particular
+        # implementation location for the terminal predicate.
+        from types import SimpleNamespace
+        for requested, descriptors in ((True,(True,True,True)),
+                                        (False,(True,True,True)),
+                                        (True,(False,True,True)),
+                                        (True,(True,False,True)),
+                                        (True,(True,True,False))):
+            with self.subTest(requested=requested, descriptors=descriptors):
+                streams=[SimpleNamespace(isatty=lambda value=value:value) for value in descriptors]
+                with patch.object(launcher.sys,'stdin',streams[0]), \
+                     patch.object(launcher.sys,'stdout',streams[1]), \
+                     patch.object(launcher.sys,'stderr',streams[2]), \
+                     patch.object(launcher,'_exec_with_env',return_value='native') as run:
+                    self.assertEqual(launcher.exec_cmd(['python3','-V'],stage='fixture',live=True,tty_live=requested),'native')
+                    self.assertEqual(run.call_args.kwargs['tty_live'],requested and all(descriptors))
 
     def test_existing_launcher_legacy_abi_preserved(self):
         self.assertEqual(launcher.SCHEMA,'devtool.launcher-contract.v3')

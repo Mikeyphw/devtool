@@ -736,6 +736,8 @@ class _NodeProgressProxy:
 
 
 def _node_terminal_state(results: Sequence[OperationResult]) -> str:
+    if not results:
+        return "failed"
     states = [str(result.metadata.get("workflow_node_state") or "") for result in results]
     for state in ("cancelled", "failed", "blocked", "skipped"):
         if state in states:
@@ -765,6 +767,7 @@ def run_workflow_specs(
     node_observer: Callable[[str, str, Sequence[OperationResult]], None] | None = None,
     write_audit_mode: str | None = None,
     scratch_isolation_mode: str | None = None,
+    require_complete_graph: bool = False,
 ) -> tuple[list[OperationResult], str, WorkflowExecutionPlan | None]:
     """Execute workflow specs with resource-safe dependency-ready admission.
 
@@ -775,6 +778,15 @@ def run_workflow_specs(
     """
     from .runners import _publish_workflow_plan_events, run_specs
 
+    plan = build_execution_plan_from_specs(
+        config, specs, parallel_requested=parallel_requested, max_parallel_nodes=max_parallel_nodes,
+    )
+    if require_complete_graph and (plan is None or not specs):
+        raise WorkflowScheduleError("Required validation workflow lacks complete node identities")
+    # A serial policy must remain serial even when a subscriber or strict
+    # validation requires the dependency-ready execution path.
+    if plan is not None and not plan.parallel_requested:
+        plan = replace(plan, max_parallel_nodes=1, parallel_effective=False)
     workflow_run_id = str(RunId.current(create=False) or RunId.new(prefix="workflow"))
     _publish_workflow_plan_events(specs, workflow_run_id)
     # RM-04: freeze the native graph/source/input identities before spawn.
@@ -788,12 +800,6 @@ def run_workflow_specs(
                 retry_record = capture_start(config.repo_root, workflow_run_id, specs)
         except (Exception, OSError):
             retry_record = None
-    plan = build_execution_plan_from_specs(
-        config,
-        specs,
-        parallel_requested=parallel_requested,
-        max_parallel_nodes=max_parallel_nodes,
-    )
     # R39-R1: one pure preflight owner for R38 execution modes. Validate both
     # modes and every command environment before touching ANY spec metadata or
     # provisioning a node temp lease. This avoids partial mutation on refusal.
@@ -889,7 +895,7 @@ def run_workflow_specs(
                     "reason": "" if cleaned else "ownership_or_concurrent_mutation",
                 }
 
-    if plan is None or (not plan.parallel_requested and node_observer is None and not audit_enabled and not scratch_enabled) or (len(plan.nodes) < 2 and node_observer is None and not audit_enabled and not scratch_enabled) or dry_run:
+    if plan is None or (not require_complete_graph and ((not plan.parallel_requested and node_observer is None and not audit_enabled and not scratch_enabled) or (len(plan.nodes) < 2 and node_observer is None and not audit_enabled and not scratch_enabled))) or dry_run:
         try:
             results, raw = run_specs(
             config,
@@ -1046,6 +1052,17 @@ def run_workflow_specs(
                         item.metadata["workflow_node_state"] = "failed"
                 if proof["status"] != "pass" and not local_results:
                     raise WorkflowScheduleError(str(proof["code"]))
+            if require_complete_graph and len(local_results) != len(local_specs):
+                message = "Required workflow node returned incomplete result inventory"
+                # Keep completed subprocess evidence; add a distinct failed gate.
+                metadata = {**local_specs[0].metadata, "workflow_node_state": "failed",
+                            "required": True, "expected_results": len(local_specs),
+                            "observed_results": len(local_results)}
+                local_results = [*local_results, OperationResult(
+                    f"workflow:{key}:inventory", [], 2, 0.0, message, [],
+                    failure_kind="required_validation_not_executed", metadata=metadata,
+                )]
+                local_raw = "\n\n".join(filter(None, (local_raw, message)))
             return key, local_results, local_raw
         except BaseException as exc:
             metadata = dict(local_specs[0].metadata) if local_specs else {}

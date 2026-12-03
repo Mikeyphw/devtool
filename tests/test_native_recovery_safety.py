@@ -55,8 +55,7 @@ class InventoryTests(unittest.TestCase):
              'required_pull_request_reviews':{'required_approving_review_count':2},
              'restrictions':None, 'allow_force_pushes':{'enabled':False}}
         expected=rr.normalized_protection_payload(old)
-        self.assertEqual(expected['required_status_checks']['contexts'],[])
-        self.assertEqual(expected['required_status_checks']['checks'],[{'context':'build','app_id':-1}])
+        self.assertEqual(expected['required_status_checks'],{'strict':True,'contexts':['build']})
         self.assertTrue(expected['enforce_admins'])
         self.assertFalse(expected['allow_force_pushes'])
         rr.verify_protection(old,old)

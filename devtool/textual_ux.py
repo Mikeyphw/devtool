@@ -9,7 +9,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
+
+if TYPE_CHECKING:
+    from rich.text import Text
 
 TEXTUAL_COMPACT_WIDTH = 72
 TEXTUAL_ULTRA_COMPACT_WIDTH = 52

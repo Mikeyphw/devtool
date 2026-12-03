@@ -134,8 +134,11 @@ def test_pr_observation_no_dispatch(monkeypatch,tmp_path):
     from argparse import Namespace
     from devtool import qualification_workflows
     calls=[];head='a'*40
-    monkeypatch.setattr(native,'bound_session',lambda *a:{'head_sha':head,'pr':{'number':12,'head_sha':head}})
-    monkeypatch.setattr(qualification_workflows,'ci24_track',lambda *a,**k:calls.append(k) or {'ci_verified':True})
+    record={'head_sha':head,'head':'feature','repository':'Mikeyphw/devtool','source_binding':'matching','pr':{'number':12,'head_sha':head}}
+    monkeypatch.setattr(native,'bound_session',lambda *a:record)
+    monkeypatch.setattr(native,'identity',lambda *a,**k:{'source_sha':head,'branch':'feature','repository':'Mikeyphw/devtool'})
+    receipt={'ci_verified':True,'state':'PASS_CI24_VERIFIED','qualification_scope':'exact-source','tested_source_sha':head,'source_sha':head,'pr_number':12,'repository':'Mikeyphw/devtool','event':'pull_request','run_id':42,'qualification_complete':True}
+    monkeypatch.setattr(qualification_workflows,'ci24_track',lambda *a,**k:calls.append(k) or receipt)
     assert native._ci24(tmp_path,'b'*32,Namespace(ci24_checks=2,interval=1))[0]==0
     assert calls==[{'approved':False,'pr_number':12,'checks':2,'interval':1}]
     monkeypatch.setattr(native,'bound_session',lambda *a:{'head_sha':head,'pr':{'number':12,'head_sha':'c'*40}})
@@ -178,7 +181,7 @@ def test_real_native_package_apply_resume_and_replay(tmp_path,executables):
     # Native precommit validation may precede indexing reviewed additions.
     runtime=tmp_path/'runtime';runtime.mkdir();git(runtime,'init','-b','main');git(runtime,'config','user.email','test@example.invalid');git(runtime,'config','user.name','Fixture');git(runtime,'remote','add','origin','https://github.com/Mikeyphw/devtool.git')
     names=set(git(ROOT,'ls-files','devtool').splitlines())|{'devtool/'+n+'.py' for n in ('launcher_v4','launcher_v4_package','launcher_v4_install','launcher_v4_native',
-                    'launcher_v4_author','launcher_v4_recovery','launcher_v4_migrate','launcher_v4_lifecycle',
+                    'launcher_v4_author','launcher_v4_recovery','launcher_v4_migrate','launcher_v4_lifecycle','launcher_v4_lifecycle_graph',
                     'launcher_v4_plan','ci24_profiles','ci24_hooklab')}
     for name in sorted(names):
         path=runtime/name;path.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,path)
@@ -337,3 +340,53 @@ def test_captured_large_output_and_final_bytes(tmp_path,capsys,monkeypatch):
     rows=[json.loads(x) for x in tr.path.read_text().splitlines()];total=next(x for x in rows if x['event']=='native-stream-total')
     assert total['bytes']==len(line+tail) and total['sha256']==hashlib.sha256(line+tail).hexdigest()
     assert secret not in tr.path.read_text() and rows[-1]['exit_code']==7
+
+@pytest.mark.parametrize('count',[48,60,256,257])
+def test_shared_capacity_boundary(tmp_path,count):
+    from devtool import launcher_contract_v3 as v3
+    m=manifest()
+    payload={f'capacity/file{i:03}.txt':b'new\n' for i in range(count)}
+    m['inventory']=[{'path':name,'action':'add','source_blob_sha':'','payload_sha256':p.sha(raw)} for name,raw in payload.items()]
+    m['plan']['changes']=[{'path':name,'action':'add'} for name in payload]
+    data=members(m);del data['payloads/one/files/value.txt']
+    data.update({'payloads/one/files/'+name:raw for name,raw in payload.items()})
+    if count>256:
+        with pytest.raises(ValueError,match='native file count limit'):p.build_data(data)
+        with pytest.raises(v3.Refused,match='INVENTORY_INVALID'):v3.verify_manifest(m)
+        return
+    v3.verify_manifest(m)
+    raw=p.build_data(data);package=tmp_path/'data.zip';package.write_bytes(raw)
+    shared=tmp_path/'launcher.pyz';shared.write_bytes(installer.build(ROOT))
+    result=subprocess.run([sys.executable,'-I','-B',str(shared),'inspect','--package',str(package),'--sha256',p.sha(raw),'--json'],capture_output=True,text=True,timeout=20)
+    assert result.returncode==0,(result.stdout,result.stderr)
+    assert p.load_bytes(raw,p.sha(raw)).native()[0]['inventory']==m['inventory']
+
+
+def test_expanded_inventory_requires_capable_runtime():
+    p.require_inventory_runtime("VERSION = '4.4.0'",48)
+    p.require_inventory_runtime("VERSION = '4.4.2'",256)
+    with pytest.raises(ValueError):p.require_inventory_runtime("VERSION = '4.4.1'",60)
+    with pytest.raises(ValueError):p.require_inventory_runtime('',60)
+
+
+@pytest.mark.parametrize('extra',[0,1])
+def test_shared_payload_budget(tmp_path,extra):
+    m=manifest()
+    payload={f'capacity/file{i}.bin':b'x'*size for i,size in enumerate([5*1024*1024]*3+[1024*1024+extra])}
+    m['inventory']=[{'path':name,'action':'add','source_blob_sha':'','payload_sha256':p.sha(raw)} for name,raw in payload.items()]
+    m['plan']['changes']=[{'path':name,'action':'add'} for name in payload]
+    data=members(m);del data['payloads/one/files/value.txt']
+    data.update({'payloads/one/files/'+name:raw for name,raw in payload.items()})
+    if extra:
+        with pytest.raises(ValueError,match='native payload inventory/size mismatch'):p.build_data(data)
+        return
+    raw=p.build_data(data);package=tmp_path/'data.zip';package.write_bytes(raw)
+    shared=tmp_path/'launcher.pyz';shared.write_bytes(installer.build(ROOT))
+    result=subprocess.run([sys.executable,'-I','-B',str(shared),'inspect','--package',str(package),'--sha256',p.sha(raw),'--json'],capture_output=True,text=True,timeout=30)
+    assert result.returncode==0,(result.stdout,result.stderr)
+    assert sum(map(len,p.load_bytes(raw,p.sha(raw)).native()[1].values()))==16*1024*1024
+
+def test_expanded_payload_requires_capable_runtime():
+    p.require_inventory_runtime("VERSION = '4.4.2'",48,6*1024*1024)
+    p.require_inventory_runtime("VERSION = '4.4.3'",256,16*1024*1024)
+    with pytest.raises(ValueError):p.require_inventory_runtime("VERSION = '4.4.2'",4,6*1024*1024+1)

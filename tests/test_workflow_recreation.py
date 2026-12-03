@@ -138,7 +138,8 @@ def registry_fixture(tmp_path):
 def test_registration_waits_for_concurrent_recreation_and_records_identity(registry_fixture):
     root,state,sha,blob,api=registry_fixture
     registered={'path':PATH,'id':17,'state':'active','name':'CI'}
-    with patch.object(rr,'get_new_repo',return_value={'id':42,'default_branch':'main'}),patch.object(rr,'live_refs',return_value={'refs/heads/main':sha}),patch.object(rr,'api',side_effect=api),patch.object(rr,'collect',side_effect=[[],[],[registered]]) as collect,patch.object(rr.time,'sleep') as sleep:
+    with patch.object(rr,'get_new_repo',return_value={'id':42,'default_branch':'main'}),patch.object(rr,'live_refs',return_value={'refs/heads/main':sha}),patch.object(rr,'api',side_effect=api),patch.object(rr,'collect',side_effect=[[],[],[registered]]) as collect,patch.object(rr,'time') as recovery_time:
+        sleep=recovery_time.sleep
         assert rr.refresh_workflow_registry(root,state,enabled=True)=={PATH:registered}
         assert collect.call_count==3 and sleep.call_count==2
     assert state['unregistered_workflows'][OTHER]['original_git_blob'] is None
@@ -149,7 +150,8 @@ def test_registration_waits_for_concurrent_recreation_and_records_identity(regis
 
 def test_registration_disabled_and_exhaustion_remain_unqualified(registry_fixture):
     root,state,sha,blob,api=registry_fixture
-    with patch.object(rr,'get_new_repo',return_value={'id':42,'default_branch':'main'}),patch.object(rr,'live_refs',return_value={'refs/heads/main':sha}),patch.object(rr,'api',side_effect=api),patch.object(rr,'collect',return_value=[]) as collect,patch.object(rr.time,'sleep') as sleep:
+    with patch.object(rr,'get_new_repo',return_value={'id':42,'default_branch':'main'}),patch.object(rr,'live_refs',return_value={'refs/heads/main':sha}),patch.object(rr,'api',side_effect=api),patch.object(rr,'collect',return_value=[]) as collect,patch.object(rr,'time') as recovery_time:
+        sleep=recovery_time.sleep
         rr.refresh_workflow_registry(root,state,enabled=False);assert collect.call_count==1 and sleep.call_count==0
         rr.refresh_workflow_registry(root,state,enabled=True);assert collect.call_count==5 and sleep.call_count==3
     assert state['unregistered_workflows'][PATH]['reason']=='source-present-identical-but-not-registered'

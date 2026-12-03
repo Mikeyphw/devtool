@@ -350,14 +350,11 @@ def capture_configuration(repo,info):
     for b in collect(base+'/branches'):
         if b.get('protected'):
             name=b['name']
-            protected=api(base+'/branches/'+endpoint_env(name)+'/protection',missing_ok=True)
+            protected=read_branch_protection(base+'/branches/'+endpoint_env(name)+'/protection',missing_ok=True)
             if protected is None:
                 # Branch may be protected *only* by a repository ruleset.
                 require(ruleset_details,'protected branch cannot be explained by classic protection or ruleset: '+name)
                 continue
-            signatures=api(base+'/branches/'+endpoint_env(name)+
-                           '/protection/required_signatures',missing_ok=True)
-            if signatures is not None:protected['required_signatures']=signatures
             protections[name]=protected
     return {'schema':1,'repo':repo,'repo_id':info['id'],'secrets':{
           'actions':actions,'dependabot':dependabot,'codespaces':codespaces or []},
@@ -564,8 +561,8 @@ def prepare_security(session,state,*,vault_file=None,age_identity=None,
     save_state(session,state)
     require(not blockers,'pre-deletion readiness BLOCKED: '+', '.join(blockers)+'; see readiness.json')
 
-def _protection_checks(checks):
-    """Convert GET to PUT without nullable app_id or duplicate contexts.
+def _protection_checks(checks, *, semantic=False):
+    """Project required checks without losing exact publisher semantics.
 
     GitHub returns app_id=null for an unbound check. PUT -1 explicitly selects
     any app; omission may auto-select a recent publisher. Preserve positive App
@@ -590,12 +587,19 @@ def _protection_checks(checks):
         ctx=row['context']
         require(ctx not in mapped or mapped[ctx]==app,'ambiguous required status check App binding')
         mapped[ctx]=app
-    # PUT requires contexts even when the finer-grained checks are supplied.
-    # Keep the deprecated array empty: it must not auto-select a publisher or
-    # duplicate a positive App binding. GET legacy names map to explicit -1.
     for ctx in contexts: mapped.setdefault(ctx,-1)
-    return {'strict':bool(checks.get('strict')),'contexts':[],'checks':[
-        {'context':ctx,'app_id':app} for ctx,app in sorted(mapped.items())]}
+    # The provider rejected the all-unbound explicit checks representation on
+    # a recreated repository; the context-only representation round-tripped
+    # there. Positive or mixed publisher constraints must retain explicit IDs.
+    # The independent GET comparison always uses canonical publisher identity,
+    # so automatic provider selection of a specific App is not accepted.
+    strict=bool(checks.get('strict'))
+    rows=[{'context':ctx,'app_id':app} for ctx,app in sorted(mapped.items())]
+    if semantic:
+        return {'strict':strict,'checks':rows}
+    if all(app == -1 for app in mapped.values()):
+        return {'strict':strict,'contexts':sorted(mapped)}
+    return {'strict':strict,'contexts':[],'checks':rows}
 
 
 def normalized_protection_payload(old):
@@ -638,20 +642,75 @@ def normalized_protection_payload(old):
             payload[name]=bool(obj.get('enabled')) if isinstance(obj,dict) else bool(obj)
     return payload
 
-def _protection_identity(old):
+def _signature_required(protection):
+    """Canonical signature policy; historical snapshots omit a GET 404."""
+    if 'required_signatures' not in protection:
+        return False
+    value=protection['required_signatures']
+    require(isinstance(value,dict) and type(value.get('enabled')) is bool,
+            'required signature policy unavailable or malformed')
+    return value['enabled']
+
+
+def read_branch_protection(uri, *, missing_ok=False):
+    protection=api(uri,missing_ok=missing_ok)
+    if protection is None and missing_ok:
+        return None
+    require(isinstance(protection,dict),'branch protection unavailable or malformed')
+    signatures=api(uri+'/required_signatures',missing_ok=True)
+    result=dict(protection)
+    # The dedicated endpoint is authoritative; a contradictory inline value
+    # must not be silently overwritten.
+    observed={'enabled':False} if signatures is None else signatures
+    if 'required_signatures' in result:
+        require(_signature_required(result)==_signature_required({'required_signatures':observed}),
+                'branch signature policy observation differs')
+    result['required_signatures']=observed
+    _signature_required(result)
+    return result
+
+
+def _classic_protection_identity(old):
     payload=normalized_protection_payload(old)
-    checks=payload.get('required_status_checks')
-    if checks is not None:
-        # A legacy unbound context and an explicit any-app check have the same
-        # enforcement meaning, but a positive App ID never equals either.
-        checks['checks']=checks.get('checks',[{'context':c,'app_id':-1} for c in checks.get('contexts',[])])
-        checks.pop('contexts',None)
+    # Compare original provider semantics rather than the chosen PUT encoding.
+    payload['required_status_checks']=_protection_checks(
+        old.get('required_status_checks'),semantic=True)
     return payload
 
 
+def _protection_identity(old):
+    return {**_classic_protection_identity(old), 'required_signatures':_signature_required(old)}
+
+
 def verify_protection(old,actual):
+    require(not old.get('required_deployments') and isinstance(actual,dict) and not actual.get('required_deployments'),
+            'required deployment protection needs explicit supported migration')
     require(isinstance(actual,dict) and _protection_identity(old)==_protection_identity(actual),
             'restored branch protection differs')
+
+def restore_branch_protection(uri, old, *, allow_existing_classic_update=True):
+    expected=normalized_protection_payload(old)
+    signatures=_signature_required(old)
+    require(not old.get('required_deployments'),
+            'required deployment protection needs explicit supported migration')
+    current=read_branch_protection(uri,missing_ok=True)
+    if current is not None:
+        require(not current.get('required_deployments'),
+                'unexpected required deployment protection; manual review required')
+        require(signatures or not _signature_required(current),
+                'unexpected required signature protection; refusing to weaken policy')
+    if current is not None and not allow_existing_classic_update:
+        require(_classic_protection_identity(current)==_classic_protection_identity(old),
+                'restored branch protection differs')
+    if current is None or _classic_protection_identity(current)!=_classic_protection_identity(old):
+        api(uri,method='PUT',payload=expected)
+        current=read_branch_protection(uri)
+    require(_classic_protection_identity(current)==_classic_protection_identity(old),
+            'restored branch protection differs')
+    if signatures and not _signature_required(current):
+        api(uri+'/required_signatures',method='POST')
+    verify_protection(old,read_branch_protection(uri))
+
 
 def restore_repository_rules_and_keys(repo,config,state,session):
     base='repos/'+repo
@@ -667,11 +726,7 @@ def restore_repository_rules_and_keys(repo,config,state,session):
                     for x in collect(base+'/keys')),'deploy key not restored')
     for name,old in sorted(config.get('branch_protections',{}).items()):
         uri=base+'/branches/'+endpoint_env(name)+'/protection'
-        expected=normalized_protection_payload(old)
-        current=api(uri,missing_ok=True)
-        if current is None or _protection_identity(current)!=_protection_identity(old):
-            api(uri,method='PUT',payload=expected)
-        verify_protection(old,api(uri))
+        restore_branch_protection(uri,old)
     for old in config.get('rulesets',[]):
         target=old['target'];name=old['name']
         payload={k:old[k] for k in ('name','target','enforcement','conditions',
@@ -2314,7 +2369,7 @@ def verify_recovery_configuration(session,state,*,require_all_secrets=False):
         require(any(x['key']==original['key'] and bool(x['read_only'])==bool(original['read_only'])
                     for x in current_keys),'deploy key missing after restoration')
     for name,original in config.get('branch_protections',{}).items():
-        current=api(base+'/branches/'+endpoint_env(name)+'/protection',missing_ok=True)
+        current=read_branch_protection(base+'/branches/'+endpoint_env(name)+'/protection',missing_ok=True)
         require(current is not None,'branch protection missing: '+name)
         verify_protection(original,current)
     for old_id,new_id in state.get('ruleset_ids',{}).items():

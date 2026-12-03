@@ -164,7 +164,7 @@ def _authorize(args, p: package.Package) -> tuple[dict, bytes|None]:
     package.require(bool(args.recovery_artifact)==bool(args.recovery_sha256) and (not explicit_artifact or action in ('recover','adopt')),'invalid original artifact binding')
     package.require(action not in ('recover','adopt') or explicit_artifact or p.protocol==package.PROJECT_SCHEMA,'original native artifact and independent digest required')
     package.require(bool(args.preallocation_proof)==bool(args.preallocation_sha256) and (args.preallocation_proof is None or action=='recover'),'invalid preallocation proof route')
-    if args.recovery_artifact: package.pinned_read(args.recovery_artifact,args.recovery_sha256,limit=10*1024*1024)
+    if args.recovery_artifact: package.pinned_read(args.recovery_artifact,args.recovery_sha256,limit=package.MAX_NATIVE_RECOVERY_ARCHIVE_BYTES)
     if args.preallocation_proof: package.pinned_read(args.preallocation_proof,args.preallocation_sha256,limit=1024*1024)
     package.require(not args.approve_apply or action in ('apply','lifecycle'),'unexpected apply approval')
     package.require(not args.approve_remote or action in ('apply','deliver','lifecycle'),'unexpected remote approval')
@@ -323,6 +323,10 @@ def run_native(args, p: package.Package, raw: bytes) -> dict:
     package.require(attested.commit==args.runtime_commit and attested.tree==args.runtime_tree,'authorized runtime commit/tree mismatch')
     blobs=runtime_inventory(runtime,attested.commit,mutation=args.action in EXECUTION)
     package.require('devtool/launcher_v4_native.py' in blobs and 'devtool/launcher_v4_package.py' in blobs,'native v4 interface unavailable; no fallback/repin')
+    _, payload = p.native(args.entry)
+    payload_bytes = sum(len(payload[item['path']]) for item in m['inventory'])
+    if len(m['inventory']) > 48 or payload_bytes > 6 * 1024 * 1024:
+        package.require_inventory_runtime(_git(runtime, 'show', attested.commit+':devtool/launcher_v4_package.py'), len(m['inventory']), payload_bytes)
     if args.action in ('diagnose','lifecycle'):
         package.require('devtool/launcher_v4_lifecycle.py' in blobs,'runtime does not support lifecycle v1; no silent upgrade')
     if p.protocol==package.PROJECT_SCHEMA:

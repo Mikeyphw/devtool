@@ -19,7 +19,8 @@ PAT={'name':'MMRL_FEDERATION_TOKEN','kind':'fine_grained_pat',
      'repositories':[REPO,OTHER], 'token_env':'REPO_REBUILD_FEDERATION_TEST_TOKEN',
      'probe':'actions-secrets','secret_hosts':[OTHER]}
 APP={'name':'MMRL_APP','kind':'github_app','installation_id':321,
-     'repositories':[REPO,OTHER],'admin_token_env':'REPO_REBUILD_APP_TEST_TOKEN',
+     'repositories':[REPO,OTHER],'app_user_token_env':'REPO_REBUILD_APP_TEST_TOKEN',
+     'admin_token_env':'REPO_REBUILD_APP_GRANT_TEST_TOKEN',
      'auto_repair':True,'required_permissions':{'contents':'read'}}
 
 
@@ -122,7 +123,7 @@ class CredentialTests(unittest.TestCase):
             cr.preflight(self.session,self.state,path,accept_manual=True)
 
     def test_app_verified_with_correct_existing_installation(self):
-        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy'}),\
+        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy','REPO_REBUILD_APP_GRANT_TEST_TOKEN':'grant-dummy'}),\
              patch.object(rr,'repo_info',side_effect=lambda x:{'id':999 if x==REPO else 222,'permissions':{'admin':True}}),\
              patch.object(cr,'_app_inventory',side_effect=lambda *a,**kw:{
                  'selection':'selected','current_repo_selected':True}):
@@ -135,11 +136,15 @@ class CredentialTests(unittest.TestCase):
         def inventory(item, *, expected_repo,expected_id):
             return {'selection':'selected','current_repo_selected':expected_id in grants}
         def api(endpoint,var,*,method='GET'):
+            self.assertEqual(var,APP['admin_token_env'])
+            if method=='GET':
+                self.assertEqual(endpoint,'repos/'+REPO)
+                return {'id':999,'permissions':{'admin':True}}
             self.assertEqual(method,'PUT')
             self.assertEqual(endpoint,'user/installations/321/repositories/999')
             writes.append(endpoint);grants.add(999)
             return {}
-        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy'}),\
+        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy','REPO_REBUILD_APP_GRANT_TEST_TOKEN':'grant-dummy'}),\
              patch.object(rr,'repo_info',side_effect=lambda x:{'id':999 if x==REPO else 222,'permissions':{'admin':True}}),\
              patch.object(cr,'_app_inventory',side_effect=inventory),\
              patch.object(cr,'_token_api',side_effect=api):
@@ -152,9 +157,10 @@ class CredentialTests(unittest.TestCase):
     def test_app_lost_response_recovers_by_verifying_prior_put(self):
         grants={222};writes=[]
         def lost(endpoint,env,*,method='GET'):
+            if method=='GET':return {'id':999,'permissions':{'admin':True}}
             writes.append(endpoint);grants.add(999)
             raise rr.Refused('lost GitHub API response')
-        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy'}),\
+        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy','REPO_REBUILD_APP_GRANT_TEST_TOKEN':'grant-dummy'}),\
              patch.object(rr,'repo_info',side_effect=lambda x:{'id':999 if x==REPO else 222,'permissions':{'admin':True}}),\
              patch.object(cr,'_app_inventory',side_effect=lambda *a,**kw:{'selection':'selected',
                             'current_repo_selected':kw['expected_id'] in grants}),\
@@ -169,7 +175,7 @@ class CredentialTests(unittest.TestCase):
     def test_app_refuses_different_repository_id_after_intent(self):
         self.state['app_intents']={'MMRL_APP':{'repository':REPO,'repository_id':123,
                                                   'installation_id':321,'state':'intent'}}
-        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy'}),\
+        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy','REPO_REBUILD_APP_GRANT_TEST_TOKEN':'grant-dummy'}),\
              patch.object(rr,'repo_info',return_value={'id':999,'permissions':{'admin':True}}),\
              patch.object(cr,'_app_inventory') as inventory:
             with self.assertRaisesRegex(rr.Refused,'journal'):
@@ -181,13 +187,13 @@ class CredentialTests(unittest.TestCase):
             if key=='installations':return [{'id':321,'account':{'login':'WrongOwner'},
                    'repository_selection':'selected','permissions':{'contents':'read'},'suspended_at':None}]
             raise AssertionError(path)
-        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy'}),\
+        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy','REPO_REBUILD_APP_GRANT_TEST_TOKEN':'grant-dummy'}),\
              patch.object(cr,'_pages',side_effect=fake_pages):
             with self.assertRaisesRegex(rr.Refused,'account mismatch'):
                 cr._app_inventory(APP,expected_repo=REPO,expected_id=999)
 
     def test_app_missing_authorization_stays_unverified_without_mutation(self):
-        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy'}),\
+        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy','REPO_REBUILD_APP_GRANT_TEST_TOKEN':'grant-dummy'}),\
              patch.object(rr,'repo_info',side_effect=lambda x:{'id':999 if x==REPO else 222,'permissions':{'admin':True}}),\
              patch.object(cr,'_app_inventory',return_value={'selection':'selected',
                      'current_repo_selected':False}),\
@@ -295,7 +301,7 @@ class CredentialTests(unittest.TestCase):
                          ['MMRL_FEDERATION_TOKEN'])
 
     def test_app_cannot_apply_without_current_repository_admin_rights(self):
-        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy'}),\
+        with patch.dict(os.environ,{'REPO_REBUILD_APP_TEST_TOKEN':'dummy','REPO_REBUILD_APP_GRANT_TEST_TOKEN':'grant-dummy'}),\
              patch.object(rr,'repo_info',return_value={'id':999,'permissions':{'admin':False}}),\
              patch.object(cr,'_app_inventory') as inventory:
             result=cr._app_verify(APP,REPO,apply=True)

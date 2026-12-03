@@ -10,6 +10,11 @@ process. Rendering remains a projection of the execution stream.
 
 from dataclasses import dataclass, field
 from typing import Any, Iterable
+from threading import RLock
+
+from ..logstore import redact_sensitive_value, redact_sensitive_text
+
+_ATTEMPT_LOCK = RLock()
 
 from ..core.events import NodeDiscovered, NodeFinished, NodeProgressChanged, NodeStarted, get_execution_store, publish_event
 from ..core.execution_contract import ExecutionStatus, NodeId
@@ -33,8 +38,11 @@ class HookExecutionAdapter:
 
     def __post_init__(self) -> None:
         self.run_id = str(self.run_id or "").strip()
-        if not self.run_id:
-            return
+        self.metadata = redact_sensitive_value(dict(self.metadata or {}))
+        self.argv = tuple(redact_sensitive_value(list(self.argv)))
+        self.label = redact_sensitive_text(self.label)
+
+    def _allocate(self) -> None:
         # Lifecycle nodes are top-level children of the current run.  The
         # deterministic id keeps validation/finalize phases stable across UI
         # projections without pretending they belong to a workflow DAG node.
@@ -50,7 +58,7 @@ class HookExecutionAdapter:
                 and node.metadata.get("operation_name") == self.operation_name
             )
         attempt = prior_attempts + 1
-        self.metadata.setdefault("hook_attempt", attempt)
+        self.metadata["hook_attempt"] = attempt
         self.node_id = str(NodeId.dynamic(
             parent_id="execution-lifecycle",
             kind="artifact-hook",
@@ -71,11 +79,16 @@ class HookExecutionAdapter:
 
     @property
     def enabled(self) -> bool:
-        return bool(self.run_id and self.node_id and self._runner is not None)
+        return bool(self.run_id)
 
     def start(self) -> None:
-        if not self.enabled or self._started:
-            return
+        with _ATTEMPT_LOCK:
+            if not self.enabled or self._started:
+                return
+            self._allocate()
+            self._publish_start()
+
+    def _publish_start(self) -> None:
         metadata = {
             "hook_kind": self.kind,
             "hook_phase": self.phase,
@@ -127,19 +140,20 @@ class HookExecutionAdapter:
             run_id=self.run_id,
             node_id=self.node_id,
             indeterminate=bool(indeterminate),
-            detail=str(detail or ""),
+            detail=redact_sensitive_text(str(detail or "")),
             source=self.source,
             metadata={"hook_kind": self.kind, "hook_phase": self.phase},
         ))
 
     def diagnostic(self, *, severity: str, code: str, message: str, failure_kind: str = "", log_path: str = "") -> str:
-        if not self.enabled or self._runner is None:
+        if not self.enabled:
             return ""
         self.start()
+        assert self._runner is not None
         return self._runner.diagnostic(
             severity=severity,
             code=code,
-            message=message,
+            message=redact_sensitive_text(message),
             node_id=self.node_id,
             failure_kind=failure_kind,
             log_path=log_path,

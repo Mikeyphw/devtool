@@ -144,7 +144,7 @@ def _protection_preflight(session, state, plan, *, recorded=None):
         cfg=session/'primary'/'configuration.json'
         old=(rr.read_json(cfg).get('branch_protections') or {}).get(branch) if cfg.is_file() else None
         rr.require(isinstance(old,dict),'current default branch is protected by unreviewed policy')
-        rr.verify_protection(old,rr.api(f'repos/{repo}/branches/{q}/protection'))
+        rr.verify_protection(old,rr.read_branch_protection(f'repos/{repo}/branches/{q}/protection'))
         protection=old
     affected=_legacy_imports(session,state,plan,recorded=recorded.get('legacy_open_prs',[]) if recorded is not None else None)
     if recorded is not None:
@@ -164,10 +164,7 @@ def _restore_legacy_imports(session,state,plan,recorded):
     protection=recorded.get('legacy_protection')
     if protection is not None:
         url=f'repos/{repo}/branches/{urllib.parse.quote(plan["original_branch"],safe="")}/protection'
-        actual=rr.api(url,missing_ok=True)
-        if actual is None:
-            rr.api(url,method='PUT',payload=rr.normalized_protection_payload(protection))
-        rr.verify_protection(protection,rr.api(url))
+        rr.restore_branch_protection(url,protection,allow_existing_classic_update=False)
     for row in rows:
         url=f'repos/{repo}/pulls/{row["number"]}'
         current=rr.api(url)

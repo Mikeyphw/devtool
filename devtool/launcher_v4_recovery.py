@@ -14,7 +14,7 @@ from .native_interruption import recover, manifest_scope, _catalog, _inspect
 from .native_repository import identity
 from .preallocation_recovery import _read, _json, original_scaffold
 from .run_recovery import plan
-from .launcher_validation_contract import validation_execution_mode
+from .launcher_validation_contract import validation_execution_mode, MAX_NATIVE_RECOVERY_ARCHIVE_BYTES
 from .host_capabilities import canonical_host_path
 
 
@@ -23,10 +23,10 @@ def _scaffold_for_run(repo: Path, manifest: dict, payload: dict[str,bytes], oper
     path=original_scaffold(repo,launcher_name=manifest['name'],source_sha=source['source_sha'],
                            commit_message=manifest['delivery']['commit_message'],
                            validation_mode=validation_execution_mode(manifest['plan']),operation_id=operation)
-    raw=_read(path,10*1024*1024); digest=sha(raw)
+    raw=_read(path,MAX_NATIVE_RECOVERY_ARCHIVE_BYTES); digest=sha(raw)
     meta=verify_native_artifact(path,digest,manifest,payload)
     from .artifacts import validate_artifact
-    require(validate_artifact(repo,path,check_source_state=False).ok and _read(path,10*1024*1024)==raw,
+    require(validate_artifact(repo,path,check_source_state=False).ok and _read(path,MAX_NATIVE_RECOVERY_ARCHIVE_BYTES)==raw,
             'original native scaffold integrity refused')
     return path,digest,meta
 

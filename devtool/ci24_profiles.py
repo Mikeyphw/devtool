@@ -106,6 +106,36 @@ def profile_for(repository: str) -> Profile:
     return p
 
 
+# A committed consumer declaration selects a reviewed verifier; it cannot
+# introduce executable verifier code or override the reviewed roster/pins.
+DECLARATION_PATH = 'config/delivery-ci24.json'
+
+
+def _declared_profile(root: Path, source: str, repository: str):
+    rows=tree_entries(root,source,DECLARATION_PATH)
+    if not rows:
+        return None
+    row=rows.get(DECLARATION_PATH)
+    require(row is not None and len(rows)==1 and row[0]=='100644' and
+            row[1]=='blob' and 0<row[3]<=65536,'unsafe committed CI24 declaration')
+    try:
+        value=strict_json(git_bytes(root,'cat-file','blob',row[2]))
+    except (ValueError,TypeError,RuntimeError,NativePreflightError):
+        raise GitHubActionsError('CI24 provider: invalid committed CI24 declaration') from None
+    require(isinstance(value,dict) and set(value)=={'schema','repository','provider'} and
+            type(value['schema']) is int and value['schema']==1 and
+            isinstance(value['repository'],str) and value['repository'].casefold()==repository.casefold(),
+            'invalid committed CI24 declaration identity')
+    selected=profile_for(repository)
+    require(value['provider']==selected.id,'declared CI24 verifier is not reviewed for this repository')
+    return selected
+
+
+def select(root: Path, source: str, repository: str) -> Profile:
+    """Source-bound reviewed selection, with historical implicit selection."""
+    return _declared_profile(root,source,repository) or profile_for(repository)
+
+
 def tree_entries(root: Path, source: str, *paths: str):
     require(isinstance(source,str) and re.fullmatch('[a-f0-9]{40}',source),'invalid source identity')
     rows={}
@@ -119,6 +149,8 @@ def tree_entries(root: Path, source: str, *paths: str):
 
 
 def bind(root: Path, source: str, profile: Profile) -> None:
+    declared=_declared_profile(root,source,profile.repository)
+    require(declared is None or declared==profile,'committed CI24 declaration differs from reviewed verifier')
     rows=tree_entries(root,source,*(path for path,_ in profile.pins))
     for path,expected in profile.pins:
         row=rows.get(path)

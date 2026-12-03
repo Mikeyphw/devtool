@@ -55,6 +55,9 @@ class RunnerExecutionAdapter:
     active_process_id: str = ""
     diagnostic_ids: list[str] = field(default_factory=list)
     provenance: dict[str, Any] = field(default_factory=dict)
+    _process_attempt: int = 0
+    _active_pid: int | None = None
+    _exited_process_ids: set[str] = field(default_factory=set)
 
     def _child_id(self, *, kind: str, key: str, instance: object = "") -> str:
         identity_key = (kind, f"{key}\x1f{instance}")
@@ -139,7 +142,14 @@ class RunnerExecutionAdapter:
         self._states[child] = status
 
     def process_started(self, *, pid: int, argv: Iterable[object], cwd: str = "") -> str:
-        process_id = str(ProcessId.for_pid(self.run_id, int(pid)))
+        if self.tool == 'artifact-hook':
+            if self.active_process_id and self.active_process_id not in self._exited_process_ids and self._active_pid == int(pid):
+                return self.active_process_id
+            self._active_pid = int(pid)
+            self._process_attempt += 1
+            process_id = f'{self.parent_node_id}:pid:{int(pid)}:{self._process_attempt}'
+        else:
+            process_id = str(ProcessId.for_pid(self.run_id, int(pid)))
         safe_argv = tuple(str(value) for value in redact_sensitive_value(list(argv)))
         safe_provenance = redact_sensitive_value(dict(self.provenance or {}))
         publish_event(ProcessStarted(
@@ -164,8 +174,9 @@ class RunnerExecutionAdapter:
         log_path: str = "",
         evidence: Iterable[object] = (),
     ) -> None:
-        if not self.active_process_id:
+        if not self.active_process_id or self.active_process_id in self._exited_process_ids:
             return
+        self._exited_process_ids.add(self.active_process_id)
         publish_event(ProcessExited(
             run_id=self.run_id,
             node_id=self.parent_node_id,

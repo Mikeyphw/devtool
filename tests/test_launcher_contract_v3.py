@@ -185,7 +185,7 @@ class ContractTests(unittest.TestCase):
         inventory,payload=lc.payload_contract(plan,folder,root)
         self.assertGreater(len(schema),2*1024*1024)
         self.assertLessEqual(len(schema),lc.MAX_ONE)
-        self.assertEqual(lc.MAX_TOTAL,6*1024*1024)
+        self.assertEqual(lc.MAX_TOTAL,16*1024*1024)
         runtime={'repository':'Mikeyphw/devtool','source_sha':'a'*40,
                  'source_tree':'b'*40,'module_blob':'c'*40,
                  'launcher_version':'3.2.1'}
@@ -206,14 +206,19 @@ class ContractTests(unittest.TestCase):
             lc.payload_contract({'schema_version':1,
                 'changes':[{'path':'oversized.bin','action':'add'}]},folder,root)
 
-    def test_aggregate_payload_budget_remains_six_mebibytes(self):
+    def test_aggregate_payload_budget_is_sixteen_mebibytes(self):
         root=fixture(self.root);folder=self.root/'payload';folder.mkdir()
-        (folder/'a.bin').write_bytes(b'a'*(4*1024*1024))
-        (folder/'b.bin').write_bytes(b'b'*(2*1024*1024+1))
+        changes=[]
+        for name,size in zip(('a.bin','b.bin','c.bin','d.bin'),(lc.MAX_ONE,)*3+(1024*1024,)):
+            (folder/name).write_bytes(b'x'*size)
+            changes.append({'path':name,'action':'add'})
+        plan={'schema_version':1,'changes':changes}
+        inv,payload=lc.payload_contract(plan,folder,root)
+        self.assertEqual(sum(map(len,payload.values())),16*1024*1024)
+        with (folder/'d.bin').open('ab') as stream:
+            stream.write(b'x')
         with self.assertRaisesRegex(lc.Refused,'PAYLOAD_TOTAL_TOO_LARGE'):
-            lc.payload_contract({'schema_version':1,
-                'changes':[{'path':'a.bin','action':'add'},
-                           {'path':'b.bin','action':'add'}]},folder,root)
+            lc.payload_contract(plan,folder,root)
 
     def test_oversized_zip_member_refused_before_decompression(self):
         root=fixture(self.root);g(root,'switch','-c','feature/zip-budget')

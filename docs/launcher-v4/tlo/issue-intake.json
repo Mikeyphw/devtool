@@ -30,7 +30,7 @@
       "closure": "M31/M38/M42; keys select only, page unchanged",
       "status": "SOURCE_FIXED_LOCAL_VERIFIED",
       "baseline_evidence": "characterization.json forced_focus",
-      "m31_evidence": "Actual M6 key dispatcher leaves all 0\u20135 pages unchanged on up/down; explicit right/enter and left/back, page switching with safe invalidation. Unified viewport/selection and frame still M38/M42."
+      "m31_evidence": "Actual M6 key dispatcher leaves all 0–5 pages unchanged on up/down; explicit right/enter and left/back, page switching with safe invalidation. Unified viewport/selection and frame still M38/M42."
     },
     {
       "id": "TLO-04",
@@ -100,7 +100,7 @@
       "classification": "P2 SOURCE",
       "description": "Callback-only redraw, elapsed and resize stale during long operation",
       "owner": "Core `InlineLive` / overlay controller",
-      "closure": "M36\u2013M39; periodic measured render, no fake progress or extra polls",
+      "closure": "M36–M39; periodic measured render, no fake progress or extra polls",
       "status": "OPEN",
       "baseline_evidence": "InlineLive auto_refresh=False and callback-only overlay"
     },
@@ -127,9 +127,10 @@
       "classification": "P1 DESIGN",
       "description": "Lifecycle not unified graph; EXO/DAG only part of path",
       "owner": "Core `launcher_v4_lifecycle`, EXO, scheduler",
-      "closure": "M33\u2013M35; dependency/native receipt alignment, no second mutation engine",
-      "status": "OPEN",
-      "baseline_evidence": "Reviewed route inventory, source-inventory.json"
+      "closure": "M33–M35; dependency/native receipt alignment, no second mutation engine",
+      "status": "PARTIALLY_IMPLEMENTED",
+      "baseline_evidence": "Reviewed route inventory, source-inventory.json",
+      "m33_evidence": "Native lifecycle validated descriptive graph and admission implemented; M34–M35 remain open."
     },
     {
       "id": "TLO-15",
@@ -181,7 +182,7 @@
       "classification": "P1 DESIGN",
       "description": "Two-file delivery and mandatory shared install contrary to desired UX",
       "owner": "Shared Launcher/authoring, v1.129/M27",
-      "closure": "M45\u2013M47/M50; one exact PYZ and one guard, explicit policy revision, no unauthorized format",
+      "closure": "M45–M47/M50; one exact PYZ and one guard, explicit policy revision, no unauthorized format",
       "status": "OPEN",
       "baseline_evidence": "v1.129 policy and exact 4.4.0 archive"
     },
@@ -197,9 +198,9 @@
     {
       "id": "TLO-22",
       "classification": "P1 DESIGN",
-      "description": "A\u2013G backend pass does not establish complete operator parity",
+      "description": "A–G backend pass does not establish complete operator parity",
       "owner": "Core/shared Launcher, M18/M19/M28/M29",
-      "closure": "M30/M48\u2013M50; old/current/new route matrix, exact package behavior, independent device/hosted acceptance",
+      "closure": "M30/M48–M50; old/current/new route matrix, exact package behavior, independent device/hosted acceptance",
       "status": "OPEN",
       "baseline_evidence": "M30 parity matrix; exact future acceptance pending"
     },
@@ -207,7 +208,7 @@
       "id": "TLO-23",
       "classification": "P1 RISK",
       "description": "Cross-process ownership, cancel/detach and interruption could cause replay or orphan child",
-      "owner": "Native Core + Launcher, M03\u2013M08/M17; historical signal incidents",
+      "owner": "Native Core + Launcher, M03–M08/M17; historical signal incidents",
       "closure": "M35/M36/M40/M46/M48; fault matrix, native receipts, exact rc/signal, no replay",
       "status": "OPEN",
       "baseline_evidence": "NativeSignals and separate native receipts; fault matrix pending"
@@ -225,7 +226,7 @@
       "id": "TLO-25",
       "classification": "P1 DESIGN",
       "description": "Compatibility and qualification of embedded shared engine vs historical installed/ZIP routes",
-      "owner": "Shared Launcher/M14\u2013M17/M20/M25\u2013M29",
+      "owner": "Shared Launcher/M14–M17/M20/M25–M29",
       "closure": "M45/M47/M48/M50; negative archive, install, rollback, exact package and representative consumer cases",
       "status": "OPEN",
       "baseline_evidence": "v1.129 admission and compatibility route inventory"

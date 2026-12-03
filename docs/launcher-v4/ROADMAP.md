@@ -69,3 +69,21 @@ sessions, and qualified receipts remain authoritative for their original
 transactions. Batch F's migration gate is representative compatibility plus
 prospective authoring, not a historical conversion campaign. Batch G retains
 independent installation, hosted, device and release promotion gates.
+## Batch G follow-up — M13 historical CI24 reconciliation
+
+The automatic PR observation route accepts an independently verified merged
+PR only at its exact original head and branch. The first-attempt run must
+predate merge and belong to the PR's repository ID. A genuinely empty embedded
+`pull_requests` list is eligible for one authenticated commit-to-PR lookup;
+only a unique association matching the exact PR ID, head, base and merge
+metadata is accepted. An open PR still requires the embedded association.
+Contradictory, malformed, paginated, foreign, stale or closed-unmerged evidence
+is refused. Both initial and final reads must agree; all existing exact-attempt
+job, archive, source and deterministic shard-roster checks remain mandatory.
+
+Use the repaired committed runtime to observe the **original** clean PR
+worktree via `ci24-resume` (saved receipt) or `ci24-track --pr-number N` (unique
+exact-head run). The latter is read-only remote adoption, not permission to
+start, dispatch or rerun CI. Preserve historical worktree, receipts and
+archives. `PASS_CI24_VERIFIED` is not formal release qualification and does not
+transfer the historical run's qualification to the new hotfix source.

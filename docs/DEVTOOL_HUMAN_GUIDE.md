@@ -6291,6 +6291,7 @@ Native GitHub repository backup, recreation and recovery
 | `--ack-pat-provision ACK_PAT_PROVISION` | Exact OWNER/REPO approval for Actions secret replacement |
 | `--ack-app-repair ACK_APP_REPAIR` | Exact OWNER/REPO approval to update App installation |
 | `--record` | Persist audit evidence without exposing secret values |
+| `--review-plan` | Read-only exact-source credential review and revision template |
 
 ### `devtool recovery status`
 

@@ -567,10 +567,33 @@ class OverlayLiveProjection:
         state = ('in_progress' if result is None else
                  'skipped' if bool(getattr(result,'skipped',False)) else
                  'success' if getattr(result,'returncode',1)==0 else 'failure')
-        item={'name':f'{safe(kind)} · {safe(phase)}','status':state}
-        self.stages.append(item)
+        name=f'{safe(kind)} · {safe(phase)}'
+        key=(kind,phase)
+        previous=next((row for row in reversed(self.stages) if row.get('stage_key')==key),None)
         meta=getattr(result,'metadata',None)
-        moment=(meta.get('timestamp') or meta.get('at')) if isinstance(meta,Mapping) else None
+        meta=meta if isinstance(meta,Mapping) else {}
+        node_id=meta.get('execution_node_id')
+        run_id=meta.get('execution_run_id')
+        if node_id and run_id and any(row.get('node_id')==node_id and row.get('run_id')==run_id and row['status']!='in_progress' for row in self.stages):
+            return
+        if previous is not None:
+            if state=='in_progress' and previous['status']=='in_progress':return
+            if state!='in_progress' and previous['status']!='in_progress':
+                if not node_id or previous.get('node_id')==node_id:return
+        if previous is not None and previous['status']=='in_progress':
+            item=previous
+            item['status']=state
+        else:
+            item={'name':name,'status':state,'stage_key':key,'attempt':(previous['attempt']+1 if previous else 1)}
+            self.stages.append(item)
+        if node_id and run_id:
+            from .core.events import get_execution_store
+            snapshot=get_execution_store().snapshot(run_id)
+            node=snapshot.node(node_id) if snapshot is not None else None
+            if node is not None and node.kind=='artifact-hook':
+                item.update(node_id=node_id,run_id=run_id,hook_status=node.status,process_ids=list(node.process_ids)[-60:])
+        hook=meta.get('hook_event')
+        moment=meta.get('timestamp') or meta.get('at') or (hook.get('ended_at') if isinstance(hook,Mapping) and not meta.get('integrity_failure') else None)
         self.events.append({'name':item['name'], 'status':state,
                             **({'at':moment} if moment is not None else {'observed_at':datetime.now(timezone.utc).isoformat()}),
                             'time_origin':'native' if moment is not None else 'observed-callback'})

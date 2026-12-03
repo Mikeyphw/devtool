@@ -16,7 +16,10 @@ import shlex
 import shutil
 import subprocess
 import uuid
-from typing import Iterable, Mapping
+from typing import TYPE_CHECKING, Iterable, Mapping
+
+if TYPE_CHECKING:
+    from .cleanup_lifecycle import GeneratedOutputDescriptor
 
 from .execution_environments import NATIVE_TERMUX, PathMapping, detect_current_environment, translate_host_path
 from .models import CommandSpec, ProjectConfig

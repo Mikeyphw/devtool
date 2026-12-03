@@ -232,11 +232,14 @@ def _required_workflows(state, pr, explicit):
     if policy:
         rr.require(policy.get('base_branch') == pr['base']['ref'],
                    'required-CI policy targets a different base branch')
-        specs = policy['required_workflows']
-        rr.require(all(isinstance(x, dict) and isinstance(x.get('name'), str) and
-                       x['name'] for x in specs),
-                   'required-CI policy must supply stable workflow names')
-        require_names = [x['name'] for x in specs]
+        from ..delivery_ci_policy import _validate, DeliveryCIPolicyError
+        try:
+            verified_policy = _validate(policy, expected_repository=state['repo'],
+                                        expected_base=pr['base']['ref'], digest=policy_sha)
+        except DeliveryCIPolicyError as exc:
+            raise rr.Refused(str(exc)) from exc
+        require_names = list(verified_policy.names)
+        policy_ids = verified_policy.workflow_ids
         # Explicit caller scope cannot silently weaken or replace a repository policy.
         if explicit:
             rr.require(set(require_names) <= set(explicit),
@@ -251,14 +254,67 @@ def _required_workflows(state, pr, explicit):
                    'for each reviewed CI workflow (no automatic guessing)')
         names = list(dict.fromkeys(explicit))
         origin = 'explicit-operator-selection'
+        policy_ids = {}
     rr.require(0 < len(names) <= 30 and all(isinstance(n, str) and 0 < len(n) <= 200 for n in names),
                'expected 1–30 nonempty workflow identifiers')
-    return names, origin, policy_sha
+    return names, origin, policy_sha, policy_ids
 
 
-def _resolve_workflows(repo, specifiers, base_sha):
+def _prove_recreated_workflow(session, state, workflow, original_id, base_blob, base_branch):
+    """A historical ID is not interchangeable with a same-name registration.
+
+    Bind the new registration to the original archived ID/path/name and an
+    unchanged workflow blob from the verified original source.  This is an
+    observation-only migration proof, never a policy edit or run-ID rewrite.
+    """
     rr = _core()
-    all_live = rr.collect(f'repos/{repo}/actions/workflows', key='workflows')
+    backup = session / 'primary'
+    original = rr.read_json(backup / 'actions' / 'workflows.json')
+    rr.require(isinstance(original, list) and all(isinstance(w, dict) for w in original),
+               'original workflow inventory unavailable')
+    rows = [w for w in original if w.get('id') == original_id]
+    rr.require(len(rows) == 1 and rows[0].get('state') != 'deleted' and
+               rows[0].get('name') == workflow['name'] and rows[0].get('path') == workflow['path'],
+               'required workflow ID differs without exact original registration identity')
+    refs = rr.read_json(backup / 'source-refs.json')
+    source_sha = refs.get('refs/heads/' + base_branch)
+    rr.require(isinstance(source_sha, str) and re.fullmatch(r'[0-9a-f]{40}', source_sha),
+               'recreated workflow requires verified original base source')
+    mirror = rr.restored_source(session)
+    tree = rr.run(['git', '--git-dir', mirror, 'ls-tree', source_sha, '--', workflow['path']]).stdout.splitlines()
+    rr.require(len(tree) == 1, 'recreated workflow missing from verified original base')
+    fields, sep, path = tree[0].partition('\t')
+    parts = fields.split()
+    rr.require(sep and path == workflow['path'] and len(parts) == 3 and
+               parts[0] in ('100644', '100755') and parts[1] == 'blob' and parts[2] == base_blob,
+               'recreated workflow source differs from verified original base')
+    # If a prior registry audit bound this path at the original default, it
+    # must agree with the registration identity. The original base may be a
+    # non-default branch with a different workflow blob; that branch has its
+    # own independently verified source proof above.
+    mapping = state.get('workflow_id_mapping', {})
+    rr.require(isinstance(mapping, dict), 'invalid recorded workflow ID mapping')
+    if workflow['path'] in mapping:
+        row = mapping[workflow['path']]
+        rr.require(isinstance(row, dict) and row.get('original_id') == original_id and
+                   row.get('registered_id') == workflow['id'] and row.get('name') == workflow['name'] and
+                   row.get('repository_id') == state['created_new_id'],
+                   'recreated workflow differs from recorded registration identity')
+    return {'original_id': original_id, 'registered_id': workflow['id'],
+            'original_base_sha': source_sha, 'source_blob': base_blob,
+            'repository_id': state['created_new_id'], 'path': workflow['path']}
+
+
+def _resolve_workflows(session, state, specifiers, base_sha, base_branch, policy_ids):
+    rr = _core()
+    repo = state['repo']
+    all_live = rr.collect(f'repos/{repo}/actions/workflows', key='workflows', strict_count=True)
+    rr.require(isinstance(all_live, list) and all(isinstance(w, dict) and
+               type(w.get('id')) is int and w['id'] > 0 and isinstance(w.get('path'), str)
+               for w in all_live), 'invalid live workflow registry')
+    rr.require(len({w['id'] for w in all_live}) == len(all_live) and
+               len({w['path'] for w in all_live}) == len(all_live),
+               'duplicate live workflow registry identity')
     matched = []
     for identifier in specifiers:
         matches = [w for w in all_live if w.get('path') == identifier or
@@ -267,7 +323,8 @@ def _resolve_workflows(repo, specifiers, base_sha):
         wf = matches[0]
         rr.require(wf.get('state') == 'active' and isinstance(wf.get('id'), int),
                    f'required workflow not enabled or missing ID: {identifier}')
-        rr.require(wf.get('path', '').startswith('.github/workflows/'),
+        rr.require(re.fullmatch(r'\.github/workflows/[^/\\]+\.ya?ml', wf['path']) and
+                   wf['path'].split('/')[-1] not in ('.yml', '.yaml'),
                    f'workflow has unexpected source path: {identifier}')
         source_endpoint = (f'repos/{repo}/contents/' +
                            urllib.parse.quote(wf['path'],safe='/') + '?ref=' + base_sha)
@@ -276,8 +333,18 @@ def _resolve_workflows(repo, specifiers, base_sha):
                    source.get('path')==wf['path'] and
                    re.fullmatch(r'[0-9a-f]{40}', source.get('sha') or ''),
                    f'required workflow not source-proven at exact PR base {base_sha}: {identifier}')
-        matched.append({'name':wf['name'], 'path':wf['path'], 'id':wf['id'],
-                        'base_source_blob':source['sha']})
+        entry = {'name':wf['name'], 'path':wf['path'], 'id':wf['id'],
+                 'base_source_blob':source['sha']}
+        if identifier in policy_ids:
+            policy_id = policy_ids[identifier]
+            rr.require(wf.get('name') == identifier, 'required workflow name differs from committed policy')
+            entry['policy_workflow_id'] = policy_id
+            if wf['id'] != policy_id:
+                rr.require(not any(w['id'] == policy_id for w in all_live),
+                           'original policy workflow ID belongs to another live registration')
+                entry['recreated_workflow_proof'] = _prove_recreated_workflow(
+                    session, state, wf, policy_id, source['sha'], base_branch)
+        matched.append(entry)
     rr.require(len({w['id'] for w in matched}) == len(matched),
                'multiple policy entries point to one workflow; remove duplicate selections')
     return matched
@@ -288,18 +355,20 @@ def _runs(repo, workflow_id):
     endpoint = f'repos/{repo}/actions/workflows/{workflow_id}/runs?event=pull_request'
     # A restored repository may have many historical PR runs. Never silently
     # decide from a truncated response; ask for narrower evidence instead.
-    return rr.collect(endpoint, key='workflow_runs', limit_pages=10)
+    return rr.collect(endpoint, key='workflow_runs', limit_pages=10, strict_count=True)
 
 
 def _associated_with_pr(run, pr, workflow, replacement_id, *, not_before=None):
-    if (run.get('workflow_id') != workflow['id'] or
+    if (type(run.get('id')) is not int or run['id'] <= 0 or
+        type(run.get('run_attempt')) is not int or run['run_attempt'] <= 0 or
+        run.get('workflow_id') != workflow['id'] or
         run.get('event') != 'pull_request' or
         run.get('status') not in ('queued','in_progress','completed','requested','waiting','pending')):
         return False
     if (run.get('path') or '').split('@',1)[0] != workflow['path']:
         return False
     repository = run.get('repository') or {}
-    if repository.get('id') is not None and repository.get('id') != replacement_id:
+    if repository.get('id') != replacement_id:
         return False
     if not_before and (not run.get('created_at') or
                        _utc(run['created_at']) < _utc(not_before) - dt.timedelta(seconds=5)):
@@ -311,7 +380,8 @@ def _associated_with_pr(run, pr, workflow, replacement_id, *, not_before=None):
         base = linked.get('base') or {}
         if head.get('sha') != pr['head']['sha']:
             continue
-        if base.get('ref') != pr['base']['ref']:
+        if base.get('ref') != pr['base']['ref'] or (
+                base.get('sha') is not None and base['sha'] != pr['base']['sha']):
             continue
         # run.head_sha may be the synthetic refs/pull/N/merge SHA; do not
         # require it to equal the PR source branch SHA.
@@ -319,10 +389,15 @@ def _associated_with_pr(run, pr, workflow, replacement_id, *, not_before=None):
     return False
 
 
-def _run_jobs(repo, run_id):
+def _run_jobs(repo, run_id, attempt):
     rr = _core()
-    jobs = rr.collect(f'repos/{repo}/actions/runs/{run_id}/jobs', key='jobs')
-    rr.require(isinstance(jobs,list), 'Actions jobs payload is not a list')
+    jobs = rr.collect(f'repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs',
+                      key='jobs', strict_count=True)
+    rr.require(isinstance(jobs, list) and all(isinstance(j, dict) and
+               type(j.get('id')) is int and j['id'] > 0 and
+               j.get('run_id', run_id) == run_id and j.get('run_attempt', attempt) == attempt
+               for j in jobs), 'Actions jobs lack exact run/attempt identity')
+    rr.require(len({j['id'] for j in jobs}) == len(jobs), 'duplicate Actions job identity')
     return [{'id':j.get('id'), 'name':j.get('name'), 'status':j.get('status'),
              'conclusion':j.get('conclusion')} for j in jobs]
 
@@ -336,7 +411,7 @@ def _evaluate(state, pr, expected, *, not_before=None):
         matches.sort(key=lambda x:(x.get('created_at') or '', int(x.get('id') or 0)),
                      reverse=True)
         current = matches[0] if matches else None
-        jobs = (_run_jobs(state['repo'],current['id']) if current and
+        jobs = (_run_jobs(state['repo'],current['id'],current['run_attempt']) if current and
                 current.get('status')=='completed' and
                 current.get('conclusion')=='success' else [])
         jobs_pass = bool(jobs) and all(j['status']=='completed' and
@@ -374,18 +449,22 @@ def _retrigger(session, state, pr, expected, acknowledgement):
     record = state.setdefault('pr_ci_retriggers', {}).get(key)
     identity = _identity(pr)
     desired = sorted(w['path'] for w in expected)
+    workflow_bindings = sorted((w['path'], w['id'], w['base_source_blob']) for w in expected)
+    workflow_bindings = [list(row) for row in workflow_bindings]
     if record is None:
         rr.require(pr['state'] == 'open', 'initial PR retrigger requires an open PR')
         actor = rr.api('user').get('login')
         rr.require(isinstance(actor,str) and actor, 'authenticated GitHub actor missing')
         record = {'schema':1, 'phase':'intent', 'identity':identity,
-                  'required_paths': desired, 'actor':actor, 'started_at':rr.now(),
+                  'required_paths': desired, 'workflow_bindings':workflow_bindings,
+                  'actor':actor, 'started_at':rr.now(),
                   'approver': acknowledgement}
         state['pr_ci_retriggers'][key] = record
         rr.save_state(session,state)
     else:
         rr.require(record.get('identity') == identity and record.get('required_paths') == desired and
-                   record.get('approver') == acknowledgement,
+                   record.get('approver') == acknowledgement and
+                   ('workflow_bindings' not in record or record['workflow_bindings'] == workflow_bindings),
                    'PR head/base or approved required-CI policy changed during retrigger')
         rr.require(rr.api('user').get('login', '').lower() == record.get('actor', '').lower(),
                    'authenticated GitHub account differs from original retrigger actor')
@@ -491,8 +570,8 @@ def qualify_pr(session, *, number, required=(), ack_retrigger=None, watch=False,
             rr.require(pr['state'] == 'open' or bool(ack_retrigger),
                        'qualification requires an open PR')
         identity = _identity(pr)
-        names,origin,policy_sha = _required_workflows(state,pr,tuple(required))
-        expected = _resolve_workflows(state['repo'],names,pr['base']['sha'])
+        names,origin,policy_sha,policy_ids = _required_workflows(state,pr,tuple(required))
+        expected = _resolve_workflows(session,state,names,pr['base']['sha'],pr['base']['ref'],policy_ids)
         existing = state.get('pr_ci_retriggers',{}).get(str(number))
         if ack_retrigger is not None:
             before = _evaluate(state,pr,expected)
@@ -505,13 +584,24 @@ def qualify_pr(session, *, number, required=(), ack_retrigger=None, watch=False,
         else:
             record = existing if existing and existing.get('phase')=='reopened' else None
             if record:
-                rr.require(record.get('identity') == identity,
-                           'PR head/base changed since prior retrigger; refuse stale evidence')
+                rr.require(record.get('identity') == identity and
+                           record.get('required_paths') == sorted(w['path'] for w in expected) and
+                           ('workflow_bindings' not in record or record['workflow_bindings'] ==
+                            [list(row) for row in sorted((w['path'],w['id'],w['base_source_blob']) for w in expected)]),
+                           'PR head/base or workflow identity changed since prior retrigger; refuse stale evidence')
         deadline=time.monotonic()+timeout_seconds
         while True:
             entries=_evaluate(state,pr,expected,
                               not_before=record['started_at'] if record else None)
             live_pr=_current_pr(state['repo'],number)
+            live_registry=rr.collect(f'repos/{state["repo"]}/actions/workflows',key='workflows',strict_count=True)
+            rr.require(all(sum(1 for row in live_registry if row.get('id')==wf['id'] and
+                               row.get('name')==wf['name'] and row.get('path')==wf['path'] and
+                               row.get('state')=='active')==1 and
+                           sum(1 for row in live_registry if row.get('id')==wf['id'] or
+                               row.get('path')==wf['path'] or row.get('name')==wf['name'])==1
+                           for wf in expected), 'workflow registration drifted while qualifying CI')
+            rr.get_new_repo(state)
             rr.require(_same_pr_identity(live_pr,identity) and
                        live_pr.get('merged_at') == merged_at and
                        live_pr['state'] == ('closed' if merged_at is not None else 'open'),

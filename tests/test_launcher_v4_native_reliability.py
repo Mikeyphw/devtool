@@ -1,6 +1,7 @@
 """Real process and catalog regressions for the native reliability work."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -280,6 +281,24 @@ def test_reviewed_policy_revisions_keep_original_and_refuse_source_drift(tmp_pat
     monkeypatch.setattr(ext,'observe',lambda *a,**kw:{'declared_repository_ids':{'owner/project':456}})
     ctx=cr.revision_context(session,state,scan=True);locations=ctx.pop('source_contexts')
     assert {c['path'] for c in locations['OLD_TOKEN']}=={'copy.py','notes.md'}
+    # Exercise the actual installed native dispatcher, not the legacy shim.
+    from argparse import Namespace
+    from devtool.recovery import native_cli
+    from contextlib import redirect_stdout
+    from io import StringIO
+    capture=StringIO()
+    args=Namespace(recovery_command='credentials',session=session,review_plan=True,
+                   policy=None,record=False,apply_app=False,apply_pat=False,
+                   ack_app_repair=None,ack_pat_provision=None)
+    original_bytes=(session/'credential-policy.json').read_bytes()
+    with redirect_stdout(capture):
+        assert native_cli.run_native(args)==0
+    plan=json.loads(capture.getvalue())
+    assert plan['binding']==ctx and plan['contexts']==locations
+    assert plan['unclassified']==['OLD_TOKEN','OPTIONAL_TOKEN']
+    assert plan['remote_mutation_authorized'] is False
+    assert (session/'credential-policy.json').read_bytes()==original_bytes
+    assert not (session/'credential-policy-revision.json').exists()
     rows=[{'name':n,'classification':'owner-reviewed-optional','contexts_sha256':cr._review_digest(c)} for n,c in sorted(locations.items())]
     review={'schema':2,'binding':ctx,'credentials':[],'reviewed_source_only':rows}
     with pytest.raises(rr.Refused,match='explicit'):cr.bind_policy_revision(session,state,review)

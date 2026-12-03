@@ -147,10 +147,20 @@ def test_ci24_verifies_all_25_artifact_bytes(tmp_path,monkeypatch):
     monkeypatch.setattr(q.ci24_profiles,'bind',lambda *args:None)
     monkeypatch.setattr(q.ci24_profiles,'verify_devtool_roster',lambda *args:None)
     root=fixture(tmp_path,monkeypatch)
-    monkeypatch.setattr(q,'_identity',lambda repo:(HEAD,'feature/source'))
+    # The committed provider declaration must be inspected at a real Git
+    # object, even when the remote artifact transport is mocked.
+    import subprocess
+    def git(*args):
+        return subprocess.check_output(['git','-C',str(root),*args],text=True).strip()
+    git('init','-b','feature/source')
+    git('config','user.name','CI24 fixture')
+    git('config','user.email','fixture@example.invalid')
+    git('commit','--allow-empty','-m','CI24 source')
+    source=git('rev-parse','HEAD')
+    monkeypatch.setattr(q,'_identity',lambda repo:(source,'feature/source'))
     api=Api()
     api.get_run=lambda slug,rid:{'id':rid,'repository':{'full_name':slug},
-        'head_sha':HEAD,'head_branch':'feature/source','event':'workflow_dispatch',
+        'head_sha':source,'head_branch':'feature/source','event':'workflow_dispatch',
         'workflow_id':41,'run_attempt':1,'status':'completed','conclusion':'success'}
     api.run_attempt_jobs=lambda slug,rid,attempt:[
         {'id':i,'run_id':rid,'name':f'Python 3.13 / shard {i}/24','status':'completed','conclusion':'success','run_attempt':1}
@@ -159,7 +169,7 @@ def test_ci24_verifies_all_25_artifact_bytes(tmp_path,monkeypatch):
     names=sorted(q.EXPECTED_ARTIFACTS)
     monkeypatch.setattr(q,'artifact_list',lambda *a,**k:{'artifacts':[
         {'id':i+1,'name':name,'digest':'sha256:'+'b'*64} for i,name in enumerate(names)]})
-    summary={'schema_version':1,'source_sha':HEAD,'status':'PASS',
+    summary={'schema_version':1,'source_sha':source,'status':'PASS',
              'expected_shards':24,'present_shards':24,'total_modules':24,
              'covered_modules':24,'tests':24,'failures':0,'errors':0,'issues':[],
              'failed_modules':[],'formal_release_qualified':False}
@@ -173,7 +183,7 @@ def test_ci24_verifies_all_25_artifact_bytes(tmp_path,monkeypatch):
     monkeypatch.setattr(q,'_ci24_verified_shard_receipt',lambda path,shard,source,slug: {
         'shard':shard,'modules':[f'tests/test_{shard:02d}.py'], 'tests':1,
         'inventory_count':24,'inventory_sha256':'c'*64})
-    record={'source_sha':HEAD,'branch':'feature/source','workflow_id':41}
+    record={'source_sha':source,'branch':'feature/source','workflow_id':41}
     passed=q._ci24_evaluate(api,SLUG,root,record,123)
     assert passed['artifact_archives_verified']==25
     assert sorted(visited)==list(range(1,26))

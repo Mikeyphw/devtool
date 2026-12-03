@@ -42160,6 +42160,18 @@
           "spellings": [
             "--record"
           ]
+        },
+        {
+          "choices": [],
+          "dest": "review_plan",
+          "help": "Read-only exact-source credential review and revision template",
+          "hidden": false,
+          "id": "cli.option.recovery.credentials.review_plan.review_plan",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--review-plan"
+          ]
         }
       ],
       "path": [
@@ -42958,7 +42970,7 @@
       "summary": "M7 credential health and guided recovery"
     }
   ],
-  "digest": "0ee0af79ad40c5c3a9cdfb924aa9eff82cb7bb5e3ec64874d915df903574f3c0",
+  "digest": "b352457d9444213b8f8f34c07b080e7423e2401c5352bb9982c052b44f4a3481",
   "kind": "devtool.machine-help",
   "parser_parity": {
     "covered": [
@@ -43542,7 +43554,7 @@
     "registry_command_count": 438
   },
   "performance_budget_ms": 5000,
-  "registry_digest": "ac4738f5a80f6be8595b10086fef8c22cd596061e58751c74f9380e5d6781f6b",
+  "registry_digest": "fb3c51ea9155e8b92464e0645b676bbc52e1765904ca6d32e8260a2021ce8df5",
   "registry_schema_version": 1,
   "schema_version": 1
 }

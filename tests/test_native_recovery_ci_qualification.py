@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -44,6 +45,8 @@ class FakeGitHub:
         self.lost_reopen=False
         self.mutation_count=0
         self.jobs={}
+        self.job_requests=[]
+        self.source_blobs={w['path']:'1'*40 for w in WORKFLOWS}
         self.branch_source={'refs/heads/next':[
             {'path':w['path'],'name':w['path'].split('/')[-1],
              'sha':str(w['id']),'type':'file'} for w in WORKFLOWS]}
@@ -87,8 +90,7 @@ class FakeGitHub:
                     'content':base64.b64encode(json.dumps(self.policy).encode()).decode()}
         if endpoint.startswith(f'repos/{REPO}/contents/.github/workflows/') and '?ref=' in endpoint:
             path=endpoint.split('/contents/',1)[1].split('?',1)[0]
-            return {'type':'file','path':path,'sha':'1'*40} if any(
-                x['path']==path for x in WORKFLOWS) else None
+            return {'type':'file','path':path,'sha':self.source_blobs[path]} if path in self.source_blobs else None
         if endpoint.startswith(f'repos/{REPO}/contents/.github/workflows?ref='):
             sha=endpoint.rsplit('=',1)[1]
             match=[r for r in self.refs if self.refs[r]==sha]
@@ -104,8 +106,10 @@ class FakeGitHub:
             return list(self.runs.get(workflow_id,[]))
         if endpoint==f'repos/{REPO}/issues/2/events':return list(self.events)
         if endpoint.startswith(f'repos/{REPO}/actions/runs/') and endpoint.endswith('/jobs'):
-            run_id=int(endpoint.split('/actions/runs/')[1].split('/')[0])
-            return self.jobs.get(run_id,[])
+            run, marker, attempt, tail=endpoint.split('/actions/runs/')[1].split('/')
+            assert marker=='attempts' and tail=='jobs'
+            run_id=int(run);self.job_requests.append((run_id,int(attempt)))
+            return self.jobs.get((run_id,int(attempt)),self.jobs.get(run_id,[]))
         raise AssertionError(endpoint)
 
 
@@ -140,8 +144,8 @@ class QualificationTests(unittest.TestCase):
     def policy(self):
         self.gh.policy={'schema_version':1,'repository':REPO,'base_branch':'next',
                         'event':'pull_request','release_qualification':'separate',
-                        'required_workflows':[{'name':w['name'],'workflow_id':100+i}
-                                              for i,w in enumerate(WORKFLOWS)]}
+                        'required_workflows':[{'name':w['name'],'workflow_id':w['id']}
+                                              for w in WORKFLOWS]}
 
     def qualified(self,**kwargs):
         return q.qualify_pr(self.session,number=2,
@@ -208,7 +212,7 @@ class QualificationTests(unittest.TestCase):
             with self.assertRaisesRegex(rr.Refused,'not source-proven'):
                 self.qualified()
 
-    def test_base_policy_is_enforced_and_old_workflow_ids_ignored(self):
+    def test_base_policy_is_enforced_with_current_workflow_ids(self):
         self.policy()
         self.gh.linked_run(WORKFLOWS[0]);self.gh.linked_run(WORKFLOWS[1],run_id=8)
         result=q.qualify_pr(self.session,number=2)
@@ -216,6 +220,109 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(result['source'],'verified-base-policy')
         self.assertTrue(result['policy_sha256'])
         self.assertEqual(result['workflows'][0]['workflow']['id'],9001)
+
+    def _recreated_policy(self, count=2):
+        # Real Git source for the original repository: policy IDs predate
+        # recreation, workflow paths are identical, and the branch is not the
+        # default. Provider responses are isolated; no live mutations.
+        self.policy()
+        workflows=[dict(w) for w in WORKFLOWS]
+        workflows.extend({'id':9001+i,'name':f'CI {i}',
+                          'path':f'.github/workflows/ci-{i}.yml','state':'active'}
+                         for i in range(2,count))
+        self.gh.active=workflows
+        original=[{**w,'id':100+i} for i,w in enumerate(workflows)]
+        self.gh.policy['required_workflows']=[{'name':w['name'],'workflow_id':w['id']} for w in original]
+        rr.write_json(self.session/'primary'/'actions'/'workflows.json',original)
+        source=self.session/'source'
+        source.mkdir()
+        def git(*args):
+            return subprocess.check_output(['git','-C',str(source),*args],text=True).strip()
+        git('init','-q','-b','next');git('config','user.name','Fixture');git('config','user.email','fixture@example.invalid')
+        for w in workflows:
+            path=source/w['path'];path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_text('name: '+w['name']+'\non: pull_request\n')
+        git('add','.');git('commit','-qm','original source');sha=git('rev-parse','HEAD')
+        self.gh.source_blobs={w['path']:git('rev-parse','HEAD:'+w['path']) for w in workflows}
+        refs=rr.read_json(self.session/'primary'/'source-refs.json');refs['refs/heads/next']=sha
+        rr.write_json(self.session/'primary'/'source-refs.json',refs)
+        self.gh.refs['refs/heads/next']=sha;self.gh.pr['base']['sha']=sha
+        patcher=patch.object(rr,'restored_source',return_value=source/'.git');patcher.start();self.addCleanup(patcher.stop)
+        return workflows,original,sha
+
+    def test_six_recreated_ids_require_exact_original_blob_and_registry(self):
+        workflows,original,sha=self._recreated_policy(6)
+        for i,w in enumerate(workflows):self.gh.linked_run(w,run_id=1000+i)
+        result=q.qualify_pr(self.session,number=2)
+        self.assertTrue(result['verified_success'])
+        for row,old,new in zip(result['workflows'],original,workflows):
+            proof=row['workflow']['recreated_workflow_proof']
+            self.assertEqual(proof['original_id'],old['id']);self.assertEqual(proof['registered_id'],new['id'])
+            self.assertEqual(proof['original_base_sha'],sha)
+        self.assertEqual(self.gh.mutation_count,0)
+
+    def test_same_name_new_id_without_original_registration_refused(self):
+        self.policy();self.gh.policy['required_workflows'][0]['workflow_id']=100
+        with self.assertRaisesRegex(rr.Refused,'without exact original registration'):
+            q.qualify_pr(self.session,number=2)
+        self.assertEqual(self.gh.mutation_count,0)
+
+    def test_recreated_id_wrong_source_blob_refused(self):
+        workflows,_,_=self._recreated_policy()
+        self.gh.source_blobs[workflows[0]['path']]='f'*40
+        with self.assertRaisesRegex(rr.Refused,'source differs'):
+            q.qualify_pr(self.session,number=2)
+
+    def test_recreated_id_wrong_path_refused(self):
+        workflows,_,_=self._recreated_policy()
+        old_path=workflows[0]['path']
+        self.gh.active[0]={**workflows[0],'path':'.github/workflows/different.yml'}
+        self.gh.source_blobs['.github/workflows/different.yml']=self.gh.source_blobs[old_path]
+        with self.assertRaisesRegex(rr.Refused,'without exact original registration'):
+            q.qualify_pr(self.session,number=2)
+
+    def test_recreated_id_conflicting_journal_mapping_refused(self):
+        workflows,original,_=self._recreated_policy()
+        self.state['workflow_id_mapping']={workflows[0]['path']:{
+            'original_id':original[0]['id'],'registered_id':workflows[0]['id'],
+            'name':workflows[0]['name'],'repository_id':998}}
+        rr.save_state(self.session,self.state)
+        with self.assertRaisesRegex(rr.Refused,'recorded registration identity'):
+            q.qualify_pr(self.session,number=2)
+
+    def test_policy_duplicate_id_refused(self):
+        self.policy();self.gh.policy['required_workflows'][1]['workflow_id']=WORKFLOWS[0]['id']
+        with self.assertRaisesRegex(rr.Refused,'Duplicate required workflow'):
+            q.qualify_pr(self.session,number=2)
+
+    def test_exact_attempt_jobs_never_accept_a_previous_success(self):
+        a=self.gh.linked_run(WORKFLOWS[0]);self.gh.linked_run(WORKFLOWS[1],run_id=8)
+        a['run_attempt']=2
+        self.gh.jobs[(a['id'],2)]=[{**self.gh.jobs[a['id']][0],'conclusion':'failure'}]
+        self.assertFalse(self.qualified()['verified_success'])
+        self.assertIn((a['id'],2),self.gh.job_requests)
+        self.assertNotIn((a['id'],1),self.gh.job_requests)
+
+    def test_wrong_attempt_metadata_and_missing_run_attempt_refused(self):
+        a=self.gh.linked_run(WORKFLOWS[0]);self.gh.linked_run(WORKFLOWS[1],run_id=8)
+        a['run_attempt']=2
+        self.gh.jobs[a['id']][0]['run_attempt']=1
+        with self.assertRaisesRegex(rr.Refused,'exact run/attempt identity'):self.qualified()
+        del a['run_attempt']
+        self.assertFalse(self.qualified()['verified_success'])
+
+    def test_registry_drift_while_observing_cannot_qualify(self):
+        self.gh.linked_run(WORKFLOWS[0]);self.gh.linked_run(WORKFLOWS[1],run_id=8)
+        old=self.gh.collect;reads=0
+        def collect(endpoint,**kwargs):
+            nonlocal reads
+            if endpoint.endswith('/actions/workflows'):
+                reads+=1
+                if reads==2:self.gh.active[0]={**WORKFLOWS[0],'id':9998}
+            return old(endpoint,**kwargs)
+        with patch.object(rr,'collect',side_effect=collect):
+            with self.assertRaisesRegex(rr.Refused,'registration drifted'):self.qualified()
+        self.assertEqual(self.gh.mutation_count,0)
 
     def test_duplicate_registered_workflow_names_refused(self):
         self.gh.active.append({'id':9111,'name':WORKFLOWS[0]['name'],

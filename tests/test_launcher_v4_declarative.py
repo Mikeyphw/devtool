@@ -117,7 +117,7 @@ def runtime(tmp_path_factory):
     # Include the reviewed Batch E/F runtime additions explicitly; do not copy
     # arbitrary untracked files or silently omit required native interfaces.
     added_modules=('launcher_v4_author','launcher_v4_recovery','launcher_v4_migrate',
-                   'launcher_v4_lifecycle','launcher_v4_plan','ci24_profiles','ci24_hooklab')
+                   'launcher_v4_lifecycle','launcher_v4_lifecycle_graph','launcher_v4_plan','ci24_profiles','ci24_hooklab','native_lifecycle_events')
     names=set(git(ROOT,'ls-files','devtool').splitlines())|{'devtool/'+name+'.py' for name in added_modules}
     for name in sorted(names):
         path=rt/name;path.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,path)
@@ -245,9 +245,24 @@ def test_scoped_recovery_rejects_different_plan(interrupted):
     assert plan(target,RID)['classification']=='review_required'
 
 
-def test_real_private_showcase_native_lifecycle(reference,runtime,tmp_path):
+@pytest.mark.parametrize('count,large',[(1,False),(256,False),(256,True)])
+def test_real_private_showcase_native_lifecycle(reference,runtime,tmp_path,count,large):
     """Hosted/agent integration only: actual exact data package and shared executable."""
-    repo,config=reference;raw=author.author(repo,runtime,config);archive=tmp_path/'private-showcase-v3.zip';archive.write_bytes(raw)
+    repo,config=reference
+    if count>1:
+        for i in range(count-1):
+            (repo/f'capacity-{i:03}.txt').write_text('new\n')
+        if large:
+            # Incompressible data proves ZIP framing can exceed the source budget.
+            import random
+            rng=random.Random(35)
+            remaining=16*1024*1024-4*(count-4)
+            for i in range(4):
+                size=min(5*1024*1024,remaining);remaining-=size
+                (repo/f'capacity-{i:03}.txt').write_bytes(rng.randbytes(size))
+        git(repo,'add','.');git(repo,'commit','--amend','--no-edit')
+        config.update(post_commit=git(repo,'rev-parse','HEAD'),post_tree=git(repo,'rev-parse','HEAD^{tree}'))
+    raw=author.author(repo,runtime,config);archive=tmp_path/'private-showcase-v3.zip';archive.write_bytes(raw)
     executable=tmp_path/'launcher.pyz';executable.write_bytes(build(ROOT));target=target_for(tmp_path,repo,config)
     env=dict(os.environ,DEVTOOL_XDG_DIR=str(tmp_path/'native-state'),XDG_STATE_HOME=str(tmp_path/'state'),XDG_DATA_HOME=str(tmp_path/'data'),PATH=str(Path(sys.executable).parent)+os.pathsep+os.environ['PATH'])
     common=['--package',str(archive),'--sha256',p.sha(raw),'--repo',str(target),'--runtime',str(runtime),'--runtime-commit',config['runtime_commit'],'--runtime-tree',config['runtime_tree'],'--json']
@@ -310,11 +325,32 @@ def test_single_command_prepares_and_continues(reference,runtime,tmp_path,forwar
         return json.loads(result.stdout)
     diagnosis=run('diagnose')['native']['data']
     assert diagnosis['preparation']['disposition']=='CREATE_FEATURE_BRANCH' and not target.exists()
+    assert diagnosis['lifecycle_plan']['selection']['operation']=='apply'
+    assert diagnosis['lifecycle_plan']['identity']['expected_post_tree']==config['post_tree']
+    assert diagnosis['lifecycle_plan']['permissions']['ci24_dispatch'] is False
     run('apply','--approve-apply',expected=2);assert not target.exists()
     data=run('apply','--approve-prepare','--approve-apply')['native']['data']
     assert data['operation']=='applied';session=data['session'];head=git(target,'rev-parse','HEAD')
+    assert data['lifecycle_plan']['selection']['operation']=='apply'
+    assert data['lifecycle_plan']['permissions']['application'] is True
     assert head==session['head_sha'] and git(target,'rev-parse','HEAD^{tree}')==config['post_tree']
     assert git(primary,'rev-parse','HEAD')==config['base_commit']
     again=run('apply')['native']['data']
     assert again['operation']=='continued' and again['session']['id']==session['id'] and again['operation_replayed'] is False
+    assert again['lifecycle_plan']['selection']['operation']=='continue'
+    assert again['lifecycle_plan']['selection']['committed_evidence']['session_id']==session['id']
+    assert [n['key'] for n in again['lifecycle_plan']['graph']['nodes']]==[n['key'] for n in diagnosis['lifecycle_plan']['graph']['nodes']]
     assert git(target,'rev-parse','HEAD')==head
+
+@pytest.mark.parametrize('count',[60,256,257])
+def test_committed_delta_capacity(tmp_path,count):
+    repo=tmp_path/'source';init(repo);(repo/'base').write_text('base');git(repo,'add','.');git(repo,'commit','-m','base')
+    base=git(repo,'rev-parse','HEAD')
+    for i in range(count):
+        path=repo/('long-'+str(i).zfill(3)+'-'+('x'*150)+'.txt');path.write_text('new\n')
+    git(repo,'add','.');git(repo,'commit','-m','capacity')
+    post=git(repo,'rev-parse','HEAD')
+    if count>256:
+        with pytest.raises(ValueError,match='invalid native change count'):author.committed_delta(repo,base,post)
+    else:
+        inventory,payload=author.committed_delta(repo,base,post);assert len(inventory)==len(payload)==count

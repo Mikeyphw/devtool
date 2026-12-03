@@ -22,6 +22,16 @@ def fixture_source(tmp_path, monkeypatch):
     root.mkdir()
     monkeypatch.setenv('XDG_STATE_HOME',str(tmp_path/'state'))
     monkeypatch.setattr(q,'_identity',lambda r:(SHA,'feature/source'))
+    # This wrapper fixture intentionally models a synthetic source with no
+    # committed provider declaration. All actual declaration/source validation
+    # remains exercised by tests/test_ci24_profiles.py using real Git objects.
+    real_tree_entries = q.ci24_profiles.tree_entries
+    def fixture_tree_entries(repo, source, *paths):
+        if repo == root and paths == (q.ci24_profiles.DECLARATION_PATH,):
+            assert source == SHA
+            return {}
+        return real_tree_entries(repo, source, *paths)
+    monkeypatch.setattr(q.ci24_profiles, 'tree_entries', fixture_tree_entries)
     monkeypatch.setattr(q.ci24_profiles,'bind',lambda *args:None)
     monkeypatch.setattr(q.ci24_profiles,'verify_devtool_roster',lambda *args:None)
     return root
@@ -709,3 +719,167 @@ def test_pred_hf02_consolidated_ci_preserves_manual_inventory():
     policy = json.loads((root/'config/delivery-required-ci.json').read_text())
     assert {'name':'Devtool Full Python Regression (24 Shards)','workflow_id':383977915} in policy['required_workflows']
     assert len(policy['required_workflows']) == 7
+
+
+class HistoricalPrApi(PrApi):
+    """GitHub API shapes from merged PR readback (the list omits merged flag)."""
+    def __init__(self):
+        super().__init__()
+        self.merged = True
+        self.embedded = []
+        self.pr = {'id': 123, 'number': 9, 'state': 'closed', 'merged': True,
+                   'created_at': '2026-12-02T00:12:59Z',
+                   'merged_at': '2026-12-02T00:20:01Z', 'merge_commit_sha': 'd'*40,
+                   'head': {'sha': SHA, 'ref': 'feature/source', 'repo': {'full_name': SLUG, 'id': 88}},
+                   'base': {'sha': 'c'*40, 'ref': 'main', 'repo': {'full_name': SLUG, 'id': 88}}}
+        self.associations = None
+        self.association_reads = 0
+        self.created = '2026-12-02T00:13:03Z'
+        self.repository_id = 88
+
+    def _get(self, path):
+        assert path == f'/repos/{SLUG}/pulls/9'
+        if not self.merged:
+            return {**self.pr, 'state': 'open', 'merged': False}
+        return self.pr
+
+    def commit_pull_requests(self, slug, source):
+        assert (slug, source) == (SLUG, SHA)
+        self.association_reads += 1
+        if self.associations is not None:
+            return self.associations
+        return [{k: v for k, v in self.pr.items() if k != 'merged'}]
+
+    def get_run(self, slug, rid):
+        raw = super().get_run(slug, rid)
+        return {**raw, 'repository': {'full_name': SLUG, 'id': 88},
+                'head_repository': {'full_name': SLUG, 'id': self.repository_id},
+                'created_at': self.created, 'pull_requests': self.embedded}
+
+
+def test_ci24_historical_pr_readback_reuses_saved_run(tmp_path, monkeypatch):
+    root = fixture_source(tmp_path, monkeypatch)
+    api = HistoricalPrApi()
+    api.merged = False
+    api.embedded = PrApi().get_run(SLUG, 1234)['pull_requests']
+    monkeypatch.setattr(q, '_client', lambda _: (api, SLUG))
+    monkeypatch.setattr(q, 'dispatch_workflow', lambda *a, **k: pytest.fail('historical observation may not dispatch'))
+    fake_artifacts(monkeypatch, tmp_path)
+    first = q.ci24_track(root, approved=False, pr_number=9, checks=1)
+    assert first['ci_verified'] and first['run_id'] == 1234 and api.association_reads == 0
+    api.merged = True
+    api.embedded = []
+    api.rows = []  # Saved receipt wins; no rediscovery or new run.
+    result = q.ci24_track(root, approved=False, pr_number=9, checks=1)
+    assert result['ci_verified'] and result['run_id'] == 1234
+    assert result['verification']['artifact_archives_verified'] == 25
+    assert api.association_reads == 2
+    assert result['verification']['pr_provenance']['method'] == 'unique-merged-commit-association'
+    assert result['verification']['pr_provenance']['merge_commit_sha'] == 'd'*40
+    assert result['formal_release_qualified'] is False
+    assert q._load(root, SHA, 'ci24')['last_observation']['status'] == 'VERIFIED'
+
+
+def test_ci24_historical_pr_can_adopt_unique_run_without_dispatch(tmp_path, monkeypatch):
+    root = fixture_source(tmp_path, monkeypatch)
+    api = HistoricalPrApi()
+    monkeypatch.setattr(q, '_client', lambda _: (api, SLUG))
+    monkeypatch.setattr(q, 'dispatch_workflow', lambda *a, **k: pytest.fail('historical observation may not dispatch'))
+    fake_artifacts(monkeypatch, tmp_path)
+    result = q.ci24_track(root, approved=False, pr_number=9, checks=1)
+    assert result['ci_verified'] and result['run_correlated']
+    assert result['request_id'] is None and api.association_reads == 4
+    assert result['verification']['run_attempt'] == 1
+
+
+@pytest.mark.parametrize('flaw', [
+    'closed-unmerged', 'empty-open', 'missing-merge', 'wrong-head', 'foreign-base',
+    'foreign-run', 'wrong-attempt', 'boolean-attempt', 'late-run', 'early-run',
+    'bad-timestamp', 'missing-association', 'ambiguous-association', 'wrong-pr',
+    'wrong-id', 'wrong-merge', 'wrong-associated-base', 'foreign-associated-repo',
+    'contradictory-embedded', 'duplicate-embedded', 'malformed-embedded',
+])
+def test_ci24_historical_pr_refuses_bad_provenance(tmp_path, monkeypatch, flaw):
+    import copy
+    root = fixture_source(tmp_path, monkeypatch)
+    api = HistoricalPrApi()
+    a = copy.deepcopy(api.pr)
+    if flaw == 'closed-unmerged': api.pr['merged'] = False
+    elif flaw == 'empty-open': api.merged = False
+    elif flaw == 'missing-merge': api.pr['merge_commit_sha'] = None
+    elif flaw == 'wrong-head': api.pr['head']['sha'] = 'b'*40
+    elif flaw == 'foreign-base': api.pr['base']['repo']['full_name'] = 'Other/repo'
+    elif flaw == 'foreign-run': api.repository_id = 99
+    elif flaw == 'wrong-attempt': api.attempt = 2
+    elif flaw == 'boolean-attempt': api.attempt = True
+    elif flaw == 'late-run': api.created = '2026-12-02T00:21:03Z'
+    elif flaw == 'early-run': api.created = '2026-12-02T00:11:03Z'
+    elif flaw == 'bad-timestamp': api.created = 'yesterday'
+    elif flaw == 'missing-association': api.associations = []
+    elif flaw == 'ambiguous-association': api.associations = [a, a]
+    elif flaw == 'wrong-pr': a['number'] = 10; api.associations = [a]
+    elif flaw == 'wrong-id': a['id'] = 321; api.associations = [a]
+    elif flaw == 'wrong-merge': a['merge_commit_sha'] = 'e'*40; api.associations = [a]
+    elif flaw == 'wrong-associated-base': a['base']['sha'] = 'e'*40; api.associations = [a]
+    elif flaw == 'foreign-associated-repo': a['head']['repo']['id'] = 99; api.associations = [a]
+    elif flaw == 'contradictory-embedded': api.embedded = [{'number': 10}]
+    elif flaw == 'duplicate-embedded': api.embedded = [{}, {}]
+    elif flaw == 'malformed-embedded': api.embedded = None
+    monkeypatch.setattr(q, 'dispatch_workflow', lambda *a, **k: pytest.fail('historical observation may not dispatch'))
+    with pytest.raises(GitHubActionsError):
+        q.ci24_adopt_pr(root, pr_number=9, client=api, slug=SLUG)
+    assert not q._state_path(root, SHA, 'ci24').exists()
+    if flaw in ('contradictory-embedded', 'duplicate-embedded', 'malformed-embedded'):
+        assert api.association_reads == 0
+
+
+def test_ci24_historical_pr_final_readback_detects_association_drift(tmp_path, monkeypatch):
+    root = fixture_source(tmp_path, monkeypatch)
+    api = HistoricalPrApi()
+    fake_artifacts(monkeypatch, tmp_path)
+    q.ci24_adopt_pr(root, pr_number=9, client=api, slug=SLUG)
+    prior = q.ci24_resume(root, client=api, slug=SLUG)
+    assert prior['ci_verified']
+    original = api.commit_pull_requests
+    def drift(slug, source):
+        result = original(slug, source)
+        if api.association_reads == 6:
+            return []
+        return result
+    api.commit_pull_requests = drift
+    with pytest.raises(GitHubActionsError, match='not unique'):
+        q.ci24_resume(root, client=api, slug=SLUG)
+    record = q._load(root, SHA, 'ci24')
+    assert record['run_id'] == 1234 and record['verification'] == prior['verification']
+    assert record['last_observation']['status'] == 'FAILED'
+
+
+def test_ci24_historical_merged_embedded_pr_stays_supported(tmp_path, monkeypatch):
+    root = fixture_source(tmp_path, monkeypatch)
+    api = HistoricalPrApi()
+    api.embedded = PrApi().get_run(SLUG, 1234)['pull_requests']
+    fake_artifacts(monkeypatch, tmp_path)
+    q.ci24_adopt_pr(root, pr_number=9, client=api, slug=SLUG)
+    result = q.ci24_resume(root, client=api, slug=SLUG)
+    assert result['ci_verified'] and api.association_reads == 0
+    assert result['verification']['pr_provenance']['method'] == 'embedded-pr'
+
+
+def test_ci24_historical_pr_valid_but_changed_merge_refused(tmp_path, monkeypatch):
+    root = fixture_source(tmp_path, monkeypatch)
+    api = HistoricalPrApi()
+    fake_artifacts(monkeypatch, tmp_path)
+    q.ci24_adopt_pr(root, pr_number=9, client=api, slug=SLUG)
+    original = api.commit_pull_requests
+    def changed(slug, source):
+        return original(slug, source)
+    api.commit_pull_requests = changed
+    original_get = api._get
+    def get(path):
+        if api.association_reads == 3:
+            api.pr['merge_commit_sha'] = 'e'*40
+        return original_get(path)
+    api._get = get
+    with pytest.raises(GitHubActionsError, match='provenance changed during verification'):
+        q.ci24_resume(root, client=api, slug=SLUG)
+    assert q._load(root, SHA, 'ci24')['last_observation']['error_code'] == 'CI24_PR_PROVENANCE_CHANGED'

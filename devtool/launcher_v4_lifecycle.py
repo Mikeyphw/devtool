@@ -53,6 +53,7 @@ def operate(args, package):
         require(identity(primary,clean=False,branch_required=False)['repository'].casefold()==source['repository'].casefold(),
                 'primary repository differs')
     exists=destination.exists()
+    candidate_source=None
     if exists:
         destination=_regular_root(destination,'candidate')
         if primary is not None:
@@ -63,6 +64,7 @@ def operate(args, package):
         require((actual['source_sha']==source['source_sha'] and actual['source_tree']==source['source_tree']) or
                 (actual['source_tree']==post and _git(destination,'rev-list','--parents','-n','1','HEAD')==actual['source_sha']+' '+source['source_sha']),
                 'candidate outside exact preimage/postimage; never reset or reapply')
+        candidate_source=actual['source_sha']
         plan={'disposition':'EXISTING_CANDIDATE','mutation_performed':False}
         read_root=destination
     else:
@@ -89,41 +91,124 @@ def operate(args, package):
         if provider.id==ICERAVEN.id:
             require(not any(path.startswith('tests/') and path.endswith('.py') for path in payload),
                     'CI24 unittest roster changes require separate review')
-    diagnostic={'ci24_provider':ci24,'preparation':plan,'recovery':recovery,'test_placement':placement,
+    # Committed candidates have an exclusive continuation/adoption route.
+    # Preview it only when native recovery has proved the checkout ready;
+    # otherwise recovery owns the decision and the final route is rechecked.
+    committed_route=None
+    if exists and candidate_source!=source['source_sha'] and recovery and recovery.get('ready') is True:
+        rows=[r for r in inventory(destination) if r.get('head_sha')==candidate_source]
+        require(len(rows)<=1,'ambiguous existing native sessions')
+        if rows:
+            record=native.session_for(destination,package,entry,rows[0]['id'])
+            committed_route={'operation':'continue','session_id':record['id'],'head_sha':candidate_source}
+        else:
+            from .launcher_v4_recovery import committed_artifact
+            _,digest=committed_artifact(destination,manifest,payload,candidate_source)
+            committed_route={'operation':'adopt','artifact_sha256':digest,'head_sha':candidate_source}
+    from .launcher_v4_lifecycle_graph import build_plan, reviewed_ci_policy
+    policy=reviewed_ci_policy(read_root,manifest,payload,required=args.approve_remote)
+    graph=build_plan(args,package,manifest,post,destination,runtime,primary,plan,recovery,placement,ci24,policy,
+                     candidate_source=candidate_source,committed_route=committed_route)
+    diagnostic={'lifecycle_plan':graph.to_dict(),'ci24_provider':ci24,'preparation':plan,'recovery':recovery,'test_placement':placement,
                 'runtime':{'commit':args.runtime_commit,'tree':args.runtime_tree},
                 'package_protocol':package.protocol,'snapshot_only':args.action=='diagnose'}
     if args.action=='diagnose': return 0,diagnostic
+    graph.preflight_permissions()
+    # Attach only after graph admission; diagnosis and rejected permissions
+    # remain read-only. Use the same existing EXO subscriber as CLI runs.
+    from .native_lifecycle_events import LifecycleObservation
+    from .launcher_contract_v3 import safe_env
+    from .xdg import state_dir
+    obs = LifecycleObservation(graph)
+    try:
+        env = safe_env(devtool_root=runtime, target_root=destination)
+        root = state_dir(env)
+        projection_root = Path(env.get('DEVTOOL_EXECUTION_PROJECTION_DIR') or env.get('DEVTOOL_EXEC_PROJECTION_DIR') or root/'execution').expanduser()
+        history = Path(env.get('DEVTOOL_EXECUTION_HISTORY_DIR') or env.get('DEVTOOL_EXEC_HISTORY_DIR') or root/'history').expanduser()
+        # Never write into a protected source root or follow a symlink.
+        protected = tuple(p for p in (destination, runtime, primary) if p is not None)
+        def safe_directory(path):
+            return (path.is_absolute() and not any(p.is_symlink() for p in (path, *path.parents))
+                    and all(separate(path, p) for p in protected))
+        if safe_directory(projection_root) and safe_directory(history):
+            from .core.execution_subscribers import ExecutionProjectionSubscriber
+            obs.directory = projection_root / obs.run_id
+            obs.subscriber = ExecutionProjectionSubscriber(store=obs.bus.execution_store, run_id=obs.run_id,
+                                                            directory=obs.directory, history_directory=history)
+        else:
+            obs.degraded = True
+    except Exception:
+        obs.degraded = True
+    with obs:
+        for stage in ('startup','runtime','source','preparation-plan','postimage','validation-policy'):
+            obs.observed(stage)
+        if exists:
+            obs.observed('recovery-plan')
+        obs.observed('ci-policy', status='blocked' if policy['status']=='UNVERIFIED' else 'succeeded',
+                     rc=2 if policy['status']=='UNVERIFIED' else 0,
+                     metadata={'policy_status':policy['status'], 'provider_status':ci24['status']})
+        rc, diagnostic = _execute_plan(args, package, manifest, payload, post, destination,
+                                       primary, source, graph, diagnostic, recovery, exists, obs)
+        obs.observed('reconcile', status='succeeded' if rc==0 else 'blocked', rc=rc)
+        obs.finish(rc)
+        diagnostic['execution_ref'] = obs.reference()
+        return rc, diagnostic
+
+
+def _execute_plan(args, package, manifest, payload, post, destination, primary, source, graph,
+                  diagnostic, recovery, exists, obs):
+    from . import launcher_v4_native as native
+    from .launcher_v4_recovery import recover_package
+    from .delivery_session import inventory
     if not exists:
-        require(args.approve_prepare and args.approve_apply,'missing worktree requires preparation and apply approvals')
-        diagnostic['preparation']=candidate_worktree(primary,destination,source,approved=True)
-        recovery=recover_package(destination,manifest,payload,post,approved=False)
+        graph.authorize('prepare')
+        with obs.boundary('prepare') as complete:
+            diagnostic['preparation']=candidate_worktree(primary,destination,source,approved=True)
+            complete()
+        with obs.boundary('prepared-recovery-check') as complete:
+            recovery=recover_package(destination,manifest,payload,post,approved=False)
+            complete()
     if recovery and recovery.get('ready') is not True:
-        require(args.approve_recovery,'native interruption requires explicit recovery approval')
-        diagnostic['recovery']=recover_package(destination,manifest,payload,post,approved=True)
-    actual=native.current_source(destination,manifest,clean=True)
+        graph.authorize('recover')
+        with obs.boundary('recover') as complete:
+            diagnostic['recovery']=recover_package(destination,manifest,payload,post,approved=True)
+            ready=diagnostic['recovery'].get('ready') is True
+            complete(status='succeeded' if ready else 'blocked', rc=0 if ready else 2,
+                     metadata={'ready':ready, 'mutation_performed':diagnostic['recovery'].get('mutation_performed') is True})
+    with obs.boundary('route') as complete:
+        actual=native.current_source(destination,manifest,clean=True)
+        graph.confirm_source(actual)
+        complete(metadata={'head_sha':actual['source_sha']})
     if actual['source_sha']==source['source_sha']:
-        require(args.approve_apply,'native apply requires explicit approval')
-        # Existing apply still performs all native preflight and writes the
-        # canonical transaction/session. No remote mutation is delegated here.
-        rc,data=native.execute(_child(args,'apply',approve_apply=True),package)
-        require(rc==0,'native apply incomplete; inspect original receipts')
-        session=data['session'];diagnostic['operation']='applied'
+        graph.authorize('apply')
+        with obs.boundary('apply') as complete:
+            # Existing apply owns all preflight, writes and canonical receipts.
+            rc,data=native.execute(_child(args,'apply',approve_apply=True),package)
+            require(rc==0,'native apply incomplete; inspect original receipts')
+            session=data['session'];diagnostic['operation']='applied'
+            complete()
     else:
         require(actual['source_tree']==post and _git(destination,'rev-list','--parents','-n','1','HEAD')==actual['source_sha']+' '+source['source_sha'],
                 'recovered commit outside exact postimage')
         rows=[r for r in inventory(destination) if r.get('head_sha')==actual['source_sha']]
         require(len(rows)<=1,'ambiguous existing native sessions')
         if rows:
-            session=native.session_for(destination,package,entry,rows[0]['id'])
-            diagnostic['operation']='continued'
+            with obs.boundary('continue') as complete:
+                session=native.session_for(destination,package,args.entry or package.current,rows[0]['id'])
+                diagnostic['operation']='continued'
+                complete()
         else:
-            require(args.approve_recovery,'committed operation requires explicit native adoption approval')
-            rc,data=native.execute(_child(args,'adopt',approve_recovery=True),package)
-            require(rc==0,'native adoption incomplete')
-            session=data['session'];diagnostic['operation']='adopted'
+            graph.authorize('adopt')
+            with obs.boundary('adopt') as complete:
+                rc,data=native.execute(_child(args,'adopt',approve_recovery=True),package)
+                require(rc==0,'native adoption incomplete')
+                session=data['session'];diagnostic['operation']='adopted'
+                complete()
     diagnostic['session']=session
     diagnostic['operation_replayed']=False
+    obs.session(session, applied=diagnostic['operation']=='applied')
     if args.approve_remote:
+        graph.authorize('deliver')
         rc,data=native.execute(_child(args,'deliver',session_id=session['id'],approve_remote=True,ci24=args.ci24),package)
         return rc,{**diagnostic,**data}
     return 0,diagnostic

@@ -7451,7 +7451,8 @@
         "cli.option.recovery.credentials.apply_pat.apply_pat",
         "cli.option.recovery.credentials.ack_pat_provision.ack_pat_provision",
         "cli.option.recovery.credentials.ack_app_repair.ack_app_repair",
-        "cli.option.recovery.credentials.record.record"
+        "cli.option.recovery.credentials.record.record",
+        "cli.option.recovery.credentials.review_plan.review_plan"
       ],
       "stable_id": "cli.command.recovery.credentials"
     },
@@ -70805,6 +70806,27 @@
       "value_kind": "_StoreTrueAction"
     },
     {
+      "aliases": [],
+      "canonical": "--review-plan",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "review_plan",
+        "help": "Read-only exact-source credential review and revision template",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "recovery",
+          "credentials"
+        ],
+        "required": false
+      },
+      "scope": "recovery credentials",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.credentials.review_plan.review_plan",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
       "aliases": [
         "--help"
       ],
@@ -133755,6 +133777,23 @@
                         "nargs": 0,
                         "option_strings": [
                           "--record"
+                        ],
+                        "required": false,
+                        "type": null
+                      },
+                      {
+                        "action": "store_true",
+                        "choices": null,
+                        "const": true,
+                        "default": false,
+                        "dest": "review_plan",
+                        "group": null,
+                        "help": "Read-only exact-source credential review and revision template",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": 0,
+                        "option_strings": [
+                          "--review-plan"
                         ],
                         "required": false,
                         "type": null

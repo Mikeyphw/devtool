@@ -26,7 +26,7 @@ from typing import Callable
 from typing import Any
 from .launcher_validation_contract import (
     ValidationContractError, inspect_delivery_plan, metadata_descriptors,
-    verify_metadata_manifest, validation_execution_mode, MAX_TOTAL_HOOK_BYTES,
+    verify_metadata_manifest, validation_execution_mode, MAX_TOTAL_HOOK_BYTES, MAX_NATIVE_CHANGES, MAX_NATIVE_FILE_BYTES, MAX_NATIVE_PAYLOAD_BYTES,
 )
 
 SCHEMA = 'devtool.launcher-contract.v3'
@@ -37,12 +37,12 @@ SHA40 = re.compile(r'[0-9a-f]{40}\Z')
 SHA256 = re.compile(r'[0-9a-f]{64}\Z')
 SESSION32 = re.compile(r'[0-9a-f]{32}\Z')
 GHREPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z')
-MAX_FILES = 48
-# The aggregate executable payload remains capped at 6 MiB.  A single
+MAX_FILES = MAX_NATIVE_CHANGES
+# The aggregate executable payload remains capped at 16 MiB.  A single
 # source file (notably the generated core CLI schema) may use at most 5 MiB.
 # The extra 1 MiB headroom and existing metadata ceilings remain mandatory.
-MAX_TOTAL = 6 * 1024 * 1024
-MAX_ONE = 5 * 1024 * 1024
+MAX_TOTAL = MAX_NATIVE_PAYLOAD_BYTES
+MAX_ONE = MAX_NATIVE_FILE_BYTES
 
 try:
     from rich.console import Console as _RichConsole
@@ -138,8 +138,13 @@ def _stream_native_and_log(argv: list[str], *, cwd: Path | None,
     """
     transcript = _ACTIVE_TRANSCRIPT
     assert transcript is not None
+    try:
+        from .native_lifecycle_events import process_started, process_exited
+    except ImportError:
+        process_started = process_exited = lambda proc: None
     with subprocess.Popen(argv,cwd=cwd,env=env,
                           stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+        process_started(proc)
         def relay(pipe: Any, display: Any) -> None:
             try:
                 base = display.underlying if isinstance(display,_TranscriptTee) else display
@@ -167,6 +172,7 @@ def _stream_native_and_log(argv: list[str], *, cwd: Path | None,
             proc.kill();proc.wait()
             raise
         finally:
+            process_exited(proc)
             out_thread.join(timeout=10);err_thread.join(timeout=10)
             if out_thread.is_alive() or err_thread.is_alive():
                 # Grandchildren that retain stdout pipes can prevent EOF.
@@ -364,6 +370,19 @@ def exec_cmd(argv: list[str], *, stage: str, cwd: Path | None = None,
              tty_live: bool = False) -> str:
     """Bounded native subprocess. Never strip useful exceptions or synthesize CI output."""
     env = safe_env(devtool_root=devtool_root, target_root=target_root or cwd, color_output=live)
+    # M34 uses the existing EXO observer only for an active lifecycle. Standalone
+    # legacy Launcher packages need not carry the new observer module.
+    try:
+        from .native_lifecycle_events import native_command
+    except ImportError:
+        native_command = None
+    context = native_command(stage, argv, env) if native_command else contextlib.nullcontext()
+    with context:
+        return _exec_prepared(argv, stage=stage, cwd=cwd, env=env, devtool_root=devtool_root,
+                              timeout=timeout, live=live, tty_live=tty_live)
+
+
+def _exec_prepared(argv, *, stage, cwd, env, devtool_root, timeout, live, tty_live):
     # Preserve real terminal ownership across the isolated child environment.
     tty_live = (tty_live and sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
     if devtool_root is not None:
@@ -374,6 +393,10 @@ def exec_cmd(argv: list[str], *, stage: str, cwd: Path | None = None,
     return _exec_with_env(argv,stage=stage,cwd=cwd,env=env,timeout=timeout,live=live,tty_live=tty_live)
 
 def _exec_with_env(argv:list[str], *,stage:str,cwd:Path|None,env:dict[str,str],timeout:float,live:bool,tty_live:bool)->str:
+    try:
+        from .native_lifecycle_events import observed_run
+    except ImportError:
+        observed_run = subprocess.run
     if live:
         # Native stdout is attached to the operator terminal; cannot forge
         # `gh watch` output. Do not print argv, which might contain secrets.
@@ -391,11 +414,11 @@ def _exec_with_env(argv:list[str], *,stage:str,cwd:Path|None,env:dict[str,str],t
                     # Do not claim a complete launcher failure transcript when
                     # native child output bypasses the launcher's relay.
                     _ACTIVE_TRANSCRIPT.failed = True
-                rc = subprocess.run(argv,cwd=cwd,env=env,timeout=timeout,check=False).returncode
+                rc = observed_run(argv,cwd=cwd,env=env,timeout=timeout,check=False).returncode
             elif _ACTIVE_TRANSCRIPT is not None:
                 rc = _stream_native_and_log(argv,cwd=cwd,env=env,timeout=timeout)
             else:
-                rc = subprocess.run(argv,cwd=cwd,env=env,timeout=timeout,check=False).returncode
+                rc = observed_run(argv,cwd=cwd,env=env,timeout=timeout,check=False).returncode
         except (OSError, subprocess.TimeoutExpired) as e:
             raise Refused(f'COMMAND_UNAVAILABLE_OR_TIMED_OUT stage={stage} cause={type(e).__name__}') from e
         if rc:
@@ -403,7 +426,7 @@ def _exec_with_env(argv:list[str], *,stage:str,cwd:Path|None,env:dict[str,str],t
         say('LAUNCHER_NATIVE_END stage='+stage+' rc=0')
         return ''
     try:
-        cp = subprocess.run(argv, cwd=cwd, env=env, capture_output=True,
+        cp = observed_run(argv, cwd=cwd, env=env, capture_output=True,
                             text=True, errors='replace', timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
         raise Refused(f'COMMAND_UNAVAILABLE_OR_TIMED_OUT stage={stage} cause={type(e).__name__}') from e
@@ -602,6 +625,8 @@ def read_embedded_package(package: Path) -> tuple[dict[str,Any],dict[str,bytes]]
         actual={n for n in names if n.startswith('payload/')}
         if expected != actual:raise Refused('ZIP_INVENTORY_MISMATCH')
         data={n:z.read(n) for n in expected}
+        if sum(len(data['payload/'+c['path']]) for c in m['inventory']) > MAX_TOTAL:
+            raise Refused('PAYLOAD_TOTAL_TOO_LARGE')
         for c in m['inventory']:
             if digest(data['payload/'+c['path']]) != c['payload_sha256']:
                 raise Refused('ZIP_PAYLOAD_HASH_MISMATCH '+c['path'])
