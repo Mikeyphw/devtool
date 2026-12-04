@@ -48,6 +48,7 @@ from .generic_progress import GenericProgressTracker
 from .npm_progress import NpmProgressTracker, npm_progress_plan
 from .gradle_progress import GradleProgressTracker
 from .execution_presentation import ExecutionPresentationController
+from .live_controller import native_child_handoff
 from .progress_events import RunnerExecutionAdapter
 from .gradle_reports import collect_report_metadata
 from .test_adapters import (
@@ -1200,6 +1201,8 @@ def _iter_process_output_lines(
     heartbeat_seconds: float = 0.0,
     heartbeat_message: Callable[[float], str] | None = None,
     go_spool=None,
+    presentation_tick: Callable[[], None] | None = None,
+    output_activity: Callable[[], None] | None = None,
 ):
     """Yield child output without waiting forever for pipe EOF.
 
@@ -1218,6 +1221,8 @@ def _iter_process_output_lines(
         return
     if os.name != "posix" and go_spool is None:
         for line in stdout:
+            if output_activity is not None:
+                output_activity()
             yield line
         return
 
@@ -1296,6 +1301,8 @@ def _iter_process_output_lines(
 
     try:
         while True:
+            if presentation_tick is not None:
+                presentation_tick()
             if go_spool is not None:
                 # The producer is the sole owner of the actual subprocess pipe.
                 # Rendering and Go JSON decoding occur only in this consumer.
@@ -1305,6 +1312,8 @@ def _iter_process_output_lines(
                     go_spool.fail(f"spool_read_error: {type(exc).__name__}: {exc}")
                     chunk = b""
                 if chunk:
+                    if output_activity is not None:
+                        output_activity()
                     last_output_at = time.monotonic()
                     last_heartbeat_at = last_output_at
                     for line in emit_and_track(decoder.decode(chunk)):
@@ -1342,6 +1351,8 @@ def _iter_process_output_lines(
                     except BlockingIOError:
                         chunk = b""
                     if chunk:
+                        if output_activity is not None:
+                            output_activity()
                         last_output_at = time.monotonic()
                         last_heartbeat_at = last_output_at
                         for line in emit_and_track(decoder.decode(chunk)):
@@ -1362,6 +1373,8 @@ def _iter_process_output_lines(
                             chunk = b""
                         if not chunk:
                             break
+                        if output_activity is not None:
+                            output_activity()
                         for line in emit_and_track(decoder.decode(chunk)):
                             yield line
                     break
@@ -1635,6 +1648,7 @@ def _wait_process_returncode(proc: subprocess.Popen, *, timeout: float = 5.0) ->
                 pass
             return int(assumed)
 
+@native_child_handoff
 def _run_process_live(
     argv: list[str],
     *,
@@ -1815,6 +1829,11 @@ def _run_process_live(
         structured_state["git_trace"]["remaining_live_seconds"] = 0.0
     output_parts: list[str] = []
 
+    def _stream_native(line: str) -> None:
+        stream = getattr(presentation, "stream_line", None)
+        if stream is None or stream(line) is not True:
+            print(line, end="", flush=True)
+
     def _render_process_line(raw_line: str) -> str:
         if go_test_stream is None:
             return raw_line
@@ -1837,7 +1856,7 @@ def _run_process_live(
         if presentation is not None:
             presentation.output_line(message)
         if verbose or presentation is None or not presentation.hides_raw_output:
-            print(message, end="", flush=True)
+            _stream_native(message)
 
     def _check_go_stream_complete(code: int) -> int:
         if go_test_stream is None or code != 0:
@@ -1951,11 +1970,11 @@ def _run_process_live(
     if tracker is not None:
         # Tasker/HUD publication is a parallel projection of canonical execution
         # truth, not ownership of the local terminal.  Normal interactive TTY
-        # execution must still select the Textual presenter while Tasker/HUD
+        # execution may select the native presenter while Tasker/HUD
         # consumers receive the same semantic snapshots out-of-band.
         presentation_env = dict(env)
         requested_presentation = str(presentation_mode or "").strip().lower()
-        if requested_presentation in {"plain", "textual"}:
+        if requested_presentation in {"plain", "rich", "textual"}:
             presentation_env["DEVTOOL_EXECUTION_PRESENTATION"] = requested_presentation
         presentation = ExecutionPresentationController(
             console,
@@ -1963,6 +1982,24 @@ def _run_process_live(
             external_surface=False,
             env=presentation_env,
         )
+    if presentation is not None:
+        # The same foreground view consumes the existing exact EXO snapshot.
+        # Do not select the latest global run: parallel commands may own it.
+        def native_observation():
+            if execution_adapter is None:
+                return {}
+            from .core.events import get_execution_store
+            from .execution_telemetry import execution_projection
+            return execution_projection(get_execution_store().snapshot(execution_adapter.run_id),
+                                        run_id=execution_adapter.run_id,
+                                        node_id=execution_adapter.parent_node_id,
+                                        process_id=execution_adapter.active_process_id)
+        bind_context = getattr(presentation, 'bind_context', None)
+        if bind_context is not None:
+            bind_context({'phase_index': phase_index, 'phase_total': phase_total,
+                          'target_phase_index': target_phase_index, 'target_phase_total': target_phase_total,
+                          'pid': proc.pid, 'log_path': str(live_log_path) if live_log_handle is not None else None},
+                         native_observation)
     if tracker is not None and (presentation is not None or tasker_progress is not None or progress_callback is not None or execution_adapter is not None):
         def _progress_update(snapshot: dict) -> None:
             if presentation is not None:
@@ -2006,10 +2043,6 @@ def _run_process_live(
                 except Exception:
                     pass
         tracker.update_callback = _progress_update
-    if tracker is not None and presentation is not None:
-        presentation.start(tracker.snapshot())
-        if isinstance(tracker, GradleProgressTracker):
-            tracker.mark_process_started()
     interrupted_by_devtool = threading.Event()
     timed_out_by_devtool = threading.Event()
 
@@ -2043,9 +2076,6 @@ def _run_process_live(
         interrupted_by_devtool.set()
         _terminate_process()
 
-    if presentation is not None:
-        presentation.set_stop_callback(_interrupt_process)
-
     cancel_watch_stop = threading.Event()
     cancel_watcher: threading.Thread | None = None
     timeout_watch_stop = threading.Event()
@@ -2074,6 +2104,11 @@ def _run_process_live(
 
     active_line_iterator = None
     try:
+        if tracker is not None and presentation is not None:
+            presentation.start(tracker.snapshot())
+            if isinstance(tracker, GradleProgressTracker):
+                tracker.mark_process_started()
+            presentation.set_stop_callback(_interrupt_process)
         idle_timeout = _idle_timeout_for(parser_argv, command_name)
         completion_idle_grace = _test_completion_grace_for(parser_argv, command_name)
         stall_warning_seconds = None
@@ -2111,6 +2146,8 @@ def _run_process_live(
                 heartbeat_seconds=heartbeat_seconds,
                 heartbeat_message=_heartbeat_message,
                 go_spool=go_spool,
+                presentation_tick=getattr(presentation, "refresh", None),
+                output_activity=getattr(presentation, "note_child_output", None),
             )
             for raw_line in active_line_iterator:
                 line = _render_process_line(raw_line)
@@ -2118,13 +2155,13 @@ def _run_process_live(
                     continue
                 output_parts.append(line)
                 _append_live_log(line)
-                print(line, end="", flush=True)
+                _stream_native(line)
             code = _wait_process_returncode(proc)
             if timed_out_by_devtool.is_set():
                 timeout_message = f"\nDevtool command timeout: exceeded configured timeout of {timeout_seconds:g}s.\n"
                 output_parts.append(timeout_message)
                 _append_live_log(timeout_message)
-                print(timeout_message, end="", flush=True)
+                _stream_native(timeout_message)
                 code = 124
             elif interrupted_by_devtool.is_set() or (tasker_progress is not None and tasker_progress.cancel_requested()):
                 code = 130
@@ -2147,6 +2184,8 @@ def _run_process_live(
                 heartbeat_seconds=heartbeat_seconds,
                 heartbeat_message=_heartbeat_message,
                 go_spool=go_spool,
+                presentation_tick=getattr(presentation, "refresh", None),
+                output_activity=getattr(presentation, "note_child_output", None),
             )
             for raw_line in active_line_iterator:
                 line = _render_process_line(raw_line)
@@ -2167,8 +2206,8 @@ def _run_process_live(
                 if verbose or ((presentation is None or not presentation.hides_raw_output) and surface_line):
                     # Non-interactive/CI/redirected output remains observable.
                     # Only the presentation controller may suppress the raw TTY
-                    # stream, and only while its Textual surface is active.
-                    print(line, end="", flush=True)
+                    # stream, and only while an authorized owning surface is active.
+                    _stream_native(line)
             returncode = _wait_process_returncode(proc)
             has_task_telemetry = getattr(tracker, "has_task_telemetry", None)
             task_telemetry_line = getattr(tracker, "task_telemetry_line", None)
@@ -2178,7 +2217,7 @@ def _run_process_live(
                 if presentation is not None:
                     presentation.output_line(telemetry_line)
                 if presentation is None or not presentation.hides_raw_output:
-                    print(telemetry_line, end="", flush=True)
+                    _stream_native(telemetry_line)
             if timed_out_by_devtool.is_set():
                 timeout_message = f"\nDevtool command timeout: exceeded configured timeout of {timeout_seconds:g}s.\n"
                 output_parts.append(timeout_message)
@@ -2186,7 +2225,7 @@ def _run_process_live(
                 if presentation is not None:
                     presentation.output_line(timeout_message)
                 if presentation is None or not presentation.hides_raw_output:
-                    print(timeout_message, end="", flush=True)
+                    _stream_native(timeout_message)
                 returncode = 124
             elif interrupted_by_devtool.is_set() or (tasker_progress is not None and tasker_progress.cancel_requested()):
                 returncode = 130
@@ -2199,6 +2238,9 @@ def _run_process_live(
         returncode = _check_go_stream_complete(returncode)
         _report_go_transport_failure()
         _finalize_structured_state()
+        observe_return = getattr(presentation, 'observe_return', None)
+        if observe_return is not None:
+            observe_return(returncode)
         return returncode, "".join(output_parts)
     except KeyboardInterrupt:
         _interrupt_process()
@@ -2210,6 +2252,10 @@ def _run_process_live(
                 pass
         _finalize_structured_state()
         return 130, "".join(output_parts)
+    except BaseException:
+        if proc.poll() is None:
+            _terminate_process()
+        raise
     finally:
         if go_spool is not None:
             if go_spool.state()["presentation_completed_at"] is None and proc.poll() is None:

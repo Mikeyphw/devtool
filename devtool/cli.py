@@ -9251,8 +9251,8 @@ def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artif
         source={'repository':str(config.repo_root),
                 'artifact':str(artifact_path),
                 'artifact_sha256':str(getattr(args,'_devtool_artifact_sha','') or '')},
-        enabled=False if any(bool(getattr(args,k,False)) for k in
-                             ('_devtool_json','json','quiet','trace')) else None,
+        enabled=False if (_machine_safe_execution_presentation(args) or
+                          bool(getattr(args,'trace',False)) or bool(getattr(args,'verbose',False))) else None,
     )
     render_hook_progress, stream_hook_output = _artifact_hook_presentation(args)
 

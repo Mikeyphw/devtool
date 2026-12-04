@@ -2,7 +2,7 @@
 
 PRES-R01 moves terminal ownership out of progress parsers.  Gradle/.NET/npm/
 generic trackers publish semantic snapshots; this module decides how those
-snapshots are presented.  Interactive TTY sessions prefer a small Textual app.
+snapshots are presented.  Interactive TTY sessions prefer the shared native inline Rich frame.
 Non-TTY, CI, verbose and machine-oriented sessions keep ordinary stream output.
 
 The controller intentionally owns no execution truth.  Cancellation is injected
@@ -11,6 +11,7 @@ as a callback to the runner and all durable output remains owned by RUN/logging.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections import deque
 import importlib.util
 import os
 from queue import Empty, Full, Queue
@@ -68,32 +69,35 @@ def select_execution_presentation(
     env: Mapping[str, str] | None = None,
     stdin: object | None = None,
 ) -> ExecutionPresentationDecision:
-    """Choose Textual interactive presentation or plain streaming.
+    """Choose native Rich, explicit Textual, or plain streaming.
 
-    ``DEVTOOL_EXECUTION_PRESENTATION`` may be ``auto`` (default), ``textual`` or
-    ``plain``.  An explicit ``textual`` request still fails safe to plain when
+    ``DEVTOOL_EXECUTION_PRESENTATION`` may be ``auto`` (default), ``rich``, ``textual`` or ``plain``.  An explicit ``textual`` request still fails safe to plain when
     Textual or a real TTY is unavailable; execution must never fail because a
     presentation dependency is missing.
     """
 
     environment = env if env is not None else os.environ
     requested = str(environment.get("DEVTOOL_EXECUTION_PRESENTATION", "auto") or "auto").strip().lower()
-    if requested not in {"auto", "textual", "plain"}:
+    if requested not in {"auto", "rich", "textual", "plain"}:
         requested = "auto"
     if verbose:
         return ExecutionPresentationDecision("plain", False, False, "verbose output requested")
     if external_surface:
         return ExecutionPresentationDecision("plain", False, False, "external Tasker/HUD surface owns presentation")
-    if requested == "plain":
+    if requested == "plain" or str(environment.get("DEVTOOL_JOB_UI", "")).strip().lower() == "plain":
         return ExecutionPresentationDecision("plain", False, False, "plain execution presentation requested")
     if str(environment.get("CI", "")).strip().lower() in _TRUE:
         return ExecutionPresentationDecision("plain", False, False, "CI environment")
     input_stream = sys.stdin if stdin is None else stdin
     if not bool(console.is_terminal or console.is_interactive) or not _isatty(input_stream):
         return ExecutionPresentationDecision("plain", False, False, "non-interactive terminal")
-    if not textual_available():
-        return ExecutionPresentationDecision("plain", False, False, "Textual package unavailable")
-    return ExecutionPresentationDecision("textual", True, True, "interactive TTY with Textual available")
+    if requested == "textual":
+        if not textual_available():
+            return ExecutionPresentationDecision("plain", False, False, "Textual package unavailable")
+        return ExecutionPresentationDecision("textual", True, True, "explicit Textual request")
+    if "NO_COLOR" in environment or environment.get("CLICOLOR") == "0" or environment.get("TERM") == "dumb":
+        return ExecutionPresentationDecision("plain", False, False, "terminal presentation disabled")
+    return ExecutionPresentationDecision("rich", True, False, "native inline Rich; child input and output retained")
 
 
 class _PlainExecutionPresenter:
@@ -440,6 +444,145 @@ def create_textual_execution_source(*, max_log_lines: int = 400) -> Any:
     return _TextualExecutionPresenter(max_log_lines=max_log_lines)
 
 
+class _RichExecutionPresenter:
+    """Passive child presentation: stdin belongs to the native child.
+
+    Snapshot producers only copy bounded view data. The main runner pumps the
+    shared frame, including during silent intervals. Raw output stays visible
+    for prompts and diagnostics, and the runner owns exit/cancellation.
+    """
+    interactive = True
+    hides_raw_output = False
+
+    def __init__(self, console: Console) -> None:
+        from .live_controller import ForegroundLiveController
+        self.host = ForegroundLiveController(console)
+        self._lock = threading.RLock()
+        self._snapshot: dict[str, Any] = {}
+        self._lines: deque[str] = deque(maxlen=400)
+        self._context: dict[str, Any] = {}
+        self._snapshot_provider: Callable[[], Mapping[str, Any]] | None = None
+        self._last_output_at: float | None = None
+        self._latest_output: str | None = None
+        self._output_observed = False
+        self._observed_exit: int | None = None
+        from .logstore import StreamingLogRedactor
+        self._preview_redactor = StreamingLogRedactor()
+        self._stream_redactor = StreamingLogRedactor()
+        self._pending_output: list[str] = []
+        self._pending_size = 0
+        self._last_output_draw = 0.0
+        self._started_at = time.monotonic()
+
+    def bind_context(self, context: Mapping[str, Any], provider=None) -> None:
+        from .m6_live import safe
+        with self._lock:
+            self._context = {k: safe(v, limit=240) if isinstance(v, str) else v
+                             for k, v in context.items() if v is not None}
+            self._snapshot_provider = provider
+
+    def observe_return(self, code: int) -> None:
+        with self._lock:
+            self._observed_exit = code
+
+    def _render(self):
+        from .m6_live import BoundedLiveFrame, build_live_view
+        with self._lock:
+            value = {**self._context, **self._snapshot}
+            lines = tuple(self._lines)
+            last_output_at = self._last_output_at
+            code = self._observed_exit if self._observed_exit is not None else value.get("returncode")
+            provider = self._snapshot_provider
+        if provider is not None:
+            try:
+                value.update(provider())
+            except Exception:
+                # Missing observation is not a native failure or success.
+                value['observation_unavailable'] = True
+        state = "running" if code is None else "command-returned" if code == 0 else "failed"
+        stage = {"name": value.get("phase_name") or value.get("command") or "Command",
+                 "status": state, "completed": value.get("completed"), "total": value.get("total"),
+                 "unit_label": value.get("unit_label"), "percent": value.get("percent")}
+        now = time.monotonic()
+        view = {**value, "returncode": code, "completion_status": state,
+                "stages": [stage, *value.get("child_stages", [])],
+                "elapsed": f"{int(max(0, now - self._started_at))}s",
+                "last_output_age": None if last_output_at is None else f"{int(max(0, now-last_output_at))}s ago"}
+        console = self.host.console
+        return BoundedLiveFrame(build_live_view("execution", view, width=console.width,
+                                               height=console.height, log_lines=lines))
+
+    def start(self, snapshot=None) -> None:
+        if not self.host.foreground() or not _isatty(self.host.console.file) or not _isatty(sys.stdin):
+            raise RuntimeError("Native Rich requires a real foreground terminal")
+        self._started_at = time.monotonic()
+        self.update(snapshot or {})
+        self.host.start_live(self._render)
+
+    def update(self, snapshot: Mapping[str, Any]) -> None:
+        from .execution_telemetry import tracker_projection
+        with self._lock:
+            self._snapshot = tracker_projection(snapshot, output_detail=self._latest_output,
+                                                output_observed=self._output_observed)
+
+    def output_line(self, line: str) -> None:
+        from .m6_live import safe
+        with self._lock:
+            redacted = self._preview_redactor.redact(line)
+            self._output_observed = True
+            self._latest_output = safe(redacted, limit=240) if redacted.strip() else None
+            if self._latest_output:
+                self._lines.append(self._latest_output)
+
+    def note_child_output(self) -> None:
+        with self._lock:
+            self._last_output_at = time.monotonic()
+
+    def stream_line(self, line: str) -> bool:
+        if not self.host.live_active or not self.host.foreground():
+            return False
+        # Rich prints above the same frame; never install a global stream
+        # redirect or capture stdin from a potentially interactive child.
+        from .m6_live import safe
+        redacted = self._stream_redactor.redact(line)
+        for part in redacted.splitlines(keepends=True):
+            body = part.rstrip("\r\n")
+            rendered = safe(body, limit=16384) + ("\n" if part.endswith("\n") else "")
+            self._pending_output.append(rendered)
+            self._pending_size += len(rendered)
+        # Bound the pending stream without discarding legitimate native output.
+        # Prompt lines are flushed at the existing foreground runner cadence.
+        self._flush_stream(force=self._pending_size >= 32768)
+        return True
+
+    def _flush_stream(self, *, force: bool = False) -> None:
+        if not self._pending_output or not self.host.foreground():
+            return
+        now = time.monotonic()
+        if not force and now - self._last_output_draw < .12:
+            return
+        from rich.text import Text
+        self.host.console.print(Text("".join(self._pending_output)), end="", soft_wrap=True)
+        self._pending_output.clear()
+        self._pending_size = 0
+        self._last_output_draw = now
+
+    def refresh(self, *, force: bool = False) -> None:
+        self.host.refresh_live(force=force)
+        self._flush_stream(force=force)
+
+    def set_stop_callback(self, callback) -> None:
+        # Passive UI has no keyboard lease; existing native SIGINT handling
+        # and explicit Tasker stop authority remain unchanged.
+        return None
+
+    def stop(self) -> None:
+        try:
+            self.refresh(force=True)
+        finally:
+            self.host.close_live()
+
+
 class ExecutionPresentationController:
     """Own the selected normal-execution presentation backend."""
 
@@ -464,6 +607,8 @@ class ExecutionPresentationController:
             self._presenter = presenter_factory(self.decision)
         elif self.decision.backend == "textual":
             self._presenter = _TextualExecutionPresenter()
+        elif self.decision.backend == "rich":
+            self._presenter = _RichExecutionPresenter(console)
         else:
             self._presenter = _PlainExecutionPresenter()
         self._started = False
@@ -493,11 +638,58 @@ class ExecutionPresentationController:
             self._presenter.start(snapshot)
             self._started = True
         except Exception:
-            # Presentation is secondary to execution. Fail safely to plain output.
-            self._presenter = _PlainExecutionPresenter()
-            self.decision = ExecutionPresentationDecision("plain", False, False, "Textual presenter startup failed; fell back to plain")
+            self._fallback("presenter startup failed or not foreground; fell back to plain")
             self._presenter.start(snapshot)
             self._started = True
+
+    def _fallback(self, reason: str) -> None:
+        try:
+            self._presenter.stop()
+        except Exception:
+            pass
+        self._presenter = _PlainExecutionPresenter()
+        self.decision = ExecutionPresentationDecision("plain", False, False, reason)
+
+    def bind_context(self, context: Mapping[str, Any], provider=None) -> None:
+        callback = getattr(self._presenter, 'bind_context', None)
+        if callback is not None:
+            try:
+                callback(context, provider)
+            except Exception:
+                pass
+
+    def observe_return(self, code: int) -> None:
+        callback = getattr(self._presenter, 'observe_return', None)
+        if callback is not None:
+            try:
+                callback(code)
+            except Exception:
+                pass
+
+    def note_child_output(self) -> None:
+        callback = getattr(self._presenter, 'note_child_output', None)
+        if callback is not None:
+            try:
+                callback()
+            except Exception:
+                pass
+
+    def refresh(self) -> None:
+        callback = getattr(self._presenter, "refresh", None)
+        if callback is not None:
+            try:
+                callback()
+            except Exception:
+                self._fallback("native Rich refresh failed; fell back to plain")
+
+    def stream_line(self, line: str) -> bool:
+        callback = getattr(self._presenter, "stream_line", None)
+        if callback is not None:
+            try:
+                return bool(callback(line))
+            except Exception:
+                self._fallback("native Rich stream failed; fell back to plain")
+        return False
 
     def update(self, snapshot: Mapping[str, Any]) -> None:
         try:
@@ -522,6 +714,8 @@ class ExecutionPresentationController:
             return
         try:
             self._presenter.stop()
+        except Exception:
+            self._fallback("presenter cleanup failed; native result retained")
         finally:
             self._started = False
 

@@ -16,7 +16,7 @@ from typing import Any
 
 from rich.console import Console, Group, ConsoleOptions, RenderResult
 from rich.segment import Segment
-from .inline_live import InlineLive
+from .live_controller import ForegroundLiveController
 from rich.panel import Panel
 from rich.text import Text
 from rich.cells import cell_len
@@ -181,6 +181,11 @@ def log_page_size(width: int, height: int | None = None) -> int:
 
 
 @__import__("functools").lru_cache(maxsize=1)
+def _safe_log_rows(lines: tuple[str,...]) -> tuple[str,...]:
+    return tuple(safe(line, limit=len(line)) for line in lines)
+
+
+@__import__("functools").lru_cache(maxsize=1)
 def log_display_rows(lines: tuple[str,...], width: int) -> list[tuple[int,Text]]:
     """Fold sanitized text into individually reachable display rows.
 
@@ -219,12 +224,52 @@ def _progress_evidence(item: Mapping[str,Any], width: int) -> Text | None:
     return None
 
 
+
+def _execution_telemetry_rows(source: Mapping[str, Any], width: int) -> list[Text]:
+    """Render observed work separately from plan position and command exit."""
+    rows = []
+    for label, index, total in (('Pipeline phase', 'phase_index', 'phase_total'),
+                                ('Target phase', 'target_phase_index', 'target_phase_total')):
+        i, n = source.get(index), source.get(total)
+        if type(i) is int and type(n) is int and 1 <= i <= n:
+            rows.append(_row(label, f'{i}/{n} (position)'))
+    done, total = source.get('completed'), source.get('total')
+    percent = source.get('percent')
+    unit = safe(source.get('unit_label') or 'items', limit=24)
+    if unit == "percent" and type(percent) in (int, float) and 0 <= percent <= 100:
+        rows.append(_row("Reported progress", f"{percent:g}% · work total unknown"))
+    elif type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
+        from .rich_progress import ThreeLineProgressState, render_three_line_progress
+        state = ThreeLineProgressState(completed=done, total=total, unit_label=unit)
+        _, bar, _ = render_three_line_progress(state, max(4, min(14, width // 5)))
+        rows.append(_row('Measured', f'{done}/{total} {unit} {bar}'))
+    elif type(percent) in (int, float) and 0 <= percent <= 100:
+        rows.append(_row('Reported progress', f'{percent:g}% · total unknown'))
+    else:
+        rows.append(_row('Measured', f'{done} {unit} · total unknown' if done is not None else 'indeterminate'))
+    counters = [('passed', 'tests_passed'), ('failed', 'tests_failed'), ('skipped', 'tests_skipped')]
+    if any(source.get(key, 0) for key in ('tests_total', 'tests_passed', 'tests_failed', 'tests_skipped')):
+        parts = [f'{source[key]} {label}' for label, key in counters if key in source]
+        if source.get('tests_total'):
+            parts.append(f"{source['tests_total']} total")
+        rows.append(_row('Tests observed', ' · '.join(parts)))
+    if source.get('warnings') or source.get('errors'):
+        parts = [f'{source[key]} {key}' for key in ('warnings', 'errors') if key in source]
+        rows.append(_row('Diagnostics', ' · '.join(parts), style='red' if source.get('errors') else 'yellow'))
+    for key, label in (('current_task', 'Task'), ('current_test', 'Test'), ('failed_task', 'Failed task'),
+                       ('test_assemblies', 'Assemblies'), ('task_execution_count', 'Tasks started'),
+                       ('task_completed_count', 'Tasks finished'), ('task_resume_count', 'Task resumes')):
+        if source.get(key) is not None and source[key] != '':
+            rows.append(_row(label, source[key]))
+    return rows
+
 def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                     selected: int = 0, detail: bool = False, verbose: bool = False,
                     logs: bool = False, log_lines: tuple[str,...] = (),
                     log_page: int = 0, log_error: str = '',
                     icons: str | None = None, focus: str = 'overview',
-                    focus_page: int = 0, height: int | None = None) -> Group:
+                    focus_page: int = 0, height: int | None = None,
+                    viewport: Any = None, reveal_selection: bool = False) -> Group:
     """One projection; no I/O, source inference or mutation side effects."""
     if not isinstance(source, Mapping):
         raise TypeError('M6 native view requires existing structured evidence')
@@ -232,7 +277,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     mode = icons or icon_mode()
     if mode not in ('ascii','unicode','nerd'):
         raise ValueError('Unsupported existing icon preference')
-    if kind not in ('ci','run','overlay'):
+    if kind not in ('ci','run','overlay','execution'):
         raise ValueError('Unsupported M6 live evidence type')
     if focus not in ('overview','identity','stages','events','output','evidence'):
         raise ValueError('Unsupported M6 focus page')
@@ -261,9 +306,11 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         status_msg = 'Native CI NOT QUALIFIED · release NOT qualified'
     elif kind == 'run':
         status_msg = 'Provider run observed · native qualification independent'
+    elif kind == 'execution':
+        status_msg = 'Command observation · native result and qualification independent'
     else:
         status_msg = 'Native commit/session evidence required · no release claim'
-    name = {'ci':'PR CHECKS','run':'GITHUB RUN','overlay':'OVERLAY APPLY'}[kind]
+    name = {'ci':'PR CHECKS','run':'GITHUB RUN','overlay':'OVERLAY APPLY','execution':'EXECUTION'}[kind]
     status_label,status_color = _status(state)
     title = Text(f'DEVTOOL · {name}', style='bold')
     title.append('  ' + status_label, style=status_color)
@@ -273,6 +320,18 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         _row('Branch',_facts(source,'branch','head_branch') or _facts(remote,'head_branch') or 'not recorded'),
         _row('Source',_facts(source,'source_sha','head_sha') or _facts(remote,'head_sha') or 'not recorded'),
     ]
+    if kind == 'execution':
+        identity = [_row('Command', _facts(source,'command')),
+                    _row('Target', _facts(source,'target')),
+                    _row('Elapsed', _facts(source,'elapsed'))]
+        if source.get('pid') is not None:
+            identity.append(_row('PID',source['pid']))
+        if source.get('last_output_age') is not None:
+            identity.append(_row('Last output',source['last_output_age']))
+        else:
+            identity.append(_row('Last output','not observed'))
+        for key,label in (('run_id','Run'),('node_id','Node'),('process_id','Process')):
+            if source.get(key):identity.append(_row(label,source[key]))
     if kind == 'overlay':
         identity.append(_row('Artifact',_facts(source,'artifact_sha256','artifact','artifact_path')))
         if _facts(source,'runtime_sha') is not None:
@@ -299,14 +358,18 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         stages.append(_row(f'Jobs {done}/{len(rows)}' if rows else 'No observed jobs'))
     cap=len(_limited(rows,width=width))
     start=0 if focus=='stages' else max(0,min(selected,len(rows)-1)-max(0,cap-1))
-    visible_rows=(rows[:80] if focus=='stages' else rows[start:start+cap])
+    visible_rows=(rows if viewport is not None else rows[:80] if focus=='stages' else rows[start:start+cap])
+    if viewport is not None:start=0
+    selected_stage_row = None
     for i,item in enumerate(visible_rows,start=start):
+        if i == selected:
+            selected_stage_row = len(stages)
         label = _facts(item,'name','label','phase','kind')
         state_item = _facts(item,'conclusion','state','status','result')
         indicator,style=_status(state_item)
         prefix='› ' if i==selected else '  '
         caption=prefix+safe(label,limit=180)
-        if width<60:
+        if width<60 and viewport is None:
             # Do not sacrifice workflow names to fit long status labels.
             stages.append(_row(caption))
             stages.append(_row('    '+indicator,style=style))
@@ -326,15 +389,22 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                 attempt = _facts(item,'attempt','run_attempt')
                 if attempt is not None:stages.append(_row('    Attempt',attempt))
     if kind=='ci' and isinstance(source.get('missing'), list):
-        for missing in _limited(source['missing'],width=width)[:3]:
+        for missing in (source['missing'] if viewport is not None else _limited(source['missing'],width=width)[:3]):
             stages.append(_row('MISSING',missing,style='yellow'))
+    if kind == 'execution':
+        telemetry = _execution_telemetry_rows(source, width)
+        if selected_stage_row is not None:
+            selected_stage_row += len(telemetry)
+        stages = telemetry + stages
+        if source.get('detail'):
+            stages.append(_row('Detail',source['detail']))
     if not stages:stages=[_row('No native stages observed')]
     if len(rows)>len(visible_rows):
         stages.append(_row('Additional stages retained in native JSON'))
 
     events: list[Text]=[]
     provided = _as_rows(source.get('events'))
-    for row in (provided[-80:] if focus=='events' else provided[-(2 if width<60 else 4):]):
+    for row in (provided[-80:] if viewport is not None or focus=='events' else provided[-(2 if width<60 else 4):]):
         stamp = _facts(row,'timestamp','observed_at','at')
         line = _facts(row,'message','name','phase','type','kind')
         if row.get('historical') is True:
@@ -357,9 +427,13 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     if not events:events.append(_row('No timestamped native events provided'))
 
     output = [_row('Original stdout/stderr and exit status remain with native command/log')]
-    if logs:
+    if kind == 'execution':
+        output.extend(_row(' ', line) for line in (log_lines[-400:] if focus == 'output' else log_lines[-3:]))
+    elif logs:
         if log_error:
             output.append(_row('Log GET refused',log_error,style='yellow'))
+        elif log_lines and viewport is not None:
+            pass  # source paging below; do not wrap the entire archive
         elif log_lines:
             size = log_page_size(width,height)
             fragments = log_display_rows(log_lines,width)
@@ -384,6 +458,12 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     elif kind=='run':
         proof.append(_row('Provider conclusion',_facts(remote,'conclusion','status')))
         proof.append(_row('Source binding',_facts(source,'source_binding')))
+    elif kind == 'execution':
+        proof.append(_row('Command exit', _facts(source,'returncode')))
+        for key,label in (('process_status','Process status'),('process_exit_code','Process exit'),('log_path','Native log')):
+            if source.get(key) is not None:proof.append(_row(label,source[key]))
+        if source.get('observation_unavailable'):
+            proof.append(_row('Native observation unavailable',style='yellow'))
     else:
         proof.append(_row('Transaction',_facts(native,'transaction_id') or _facts(source,'transaction_id') or 'not recorded'))
         proof.append(_row('Commit',_facts(native,'commit') or _facts(source,'commit') or 'not recorded'))
@@ -400,9 +480,9 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                     'remote_verified','required_ci_qualified'):
             if credential.get(key) is not None:
                 proof.append(_row('M4 '+key,credential[key],key=key))
-    if not credential:
+    if not credential and kind != 'execution':
         proof.append(_row('Credential health', 'UNVERIFIED; no M4 provider diagnostic supplied'))
-    else:
+    elif credential:
         for name in ('authenticated', 'authorized_for_operation', 'remote_verified', 'required_ci_qualified'):
             if name not in credential:
                 proof.append(_row('M4 ' + name, 'UNVERIFIED; no evidence'))
@@ -413,18 +493,20 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     hints = ('j/k navigate · Enter detail · v verbose · l logs · [ prev  ] next · r refresh · q detach'
              if kind!='overlay' else 'Native lifecycle events only · original logs preserved')
 
+    if kind == 'execution':
+        hints = 'Native input and output retained · Ctrl+C native interrupt'
     if kind=='ci' and source.get('m6_drilldown_available') is True:
         hints='↑↓ select · →/Enter open run · l run logs · b back · r refresh · q detach'
     output_block = _segment('OUTPUT','logs',mode,output)
     blocks = [title,
               _segment('IDENTITY','repo',mode,
                        identity[:(5 if kind=='run' else 4 if kind=='overlay' else 3)]
-                       if width<60 else identity),
+                       if width<60 and kind != 'execution' else identity[:5] if kind == 'execution' else identity),
               _segment('STAGES','stage',mode,stages),
               _segment('EVENTS','events',mode,events),
               output_block,
               _segment('EVIDENCE','evidence',mode,proof[:5 if width<60 else len(proof)]),
-              _segment(hints,'keys',mode,[]) if verbose or width>=60 else _row('↑↓ · →/Enter open run · l · r · q' if kind=='ci' and source.get('m6_drilldown_available') is True else 'j/k · Enter · l · v · r · q')]
+              _segment(hints,'keys',mode,[]) if verbose or width>=60 or kind=='execution' else _row('↑↓ · →/Enter open run · l · r · q' if kind=='ci' and source.get('m6_drilldown_available') is True else 'j/k · Enter · l · v · r · q')]
     feedback_messages = {
         'REFRESH_REQUESTED': 'Refresh requested · native bounded interval only',
         'REFRESH_CONSUMED': 'Refresh shortcut consumed · awaiting native observation',
@@ -484,6 +566,63 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     # The overlay runner never captures stdin because native prompts own it.
     page_labels={'identity':'IDENTITY','stages':'STAGES','events':'EVENTS',
                  'output':'OUTPUT','evidence':'EVIDENCE'}
+    if viewport is not None and height is not None:
+        # Live-only compact frame: source anchors survive reflow and all
+        # retained rows are reachable. Keep critical controls outside body.
+        sections = {'identity':identity, 'stages':stages, 'events':events,
+                    'output':output, 'evidence':proof}
+        if logs and focus == 'output':
+            sections['output'] = [output[0]]
+            if log_error:
+                sections['output'].append(_row('Log GET refused', log_error, style='yellow'))
+            elif log_lines:
+                pass  # sanitized immutable log rows are paged below
+            else:
+                sections['output'].append(_row('Logs not fetched; press l'))
+        if focus == 'overview':
+            entries = []
+            for key, values in sections.items():
+                entries.append(_header(page_labels[key], 'stage', mode))
+                if key == 'stages' and selected_stage_row is not None and reveal_selection:
+                    viewport.reveal_row = len(entries) + selected_stage_row
+                entries.extend(values)
+        else:
+            entries = list(sections[focus])
+            if focus == 'stages' and selected_stage_row is not None and reveal_selection:
+                viewport.reveal_row = selected_stage_row
+        if verbose and kind in ('ci','run') and focus in ('overview','stages','evidence'):
+            entries.extend([Text('VERBOSE DETAILS · VERBOSE ON'), *extra])
+        # Use physical rows, not character counts. One sticky line each for
+        # identity, location and keys when the terminal has enough space.
+        limit = max(1, height-3)
+        heading = title.copy()
+        heading.no_wrap=True;heading.overflow='ellipsis'
+        footer = Text('0–5 · ↑↓ · [] · g/G · a · l · r · q', style='reverse', no_wrap=True, overflow='ellipsis')
+        if limit == 1:
+            return Group(heading)
+        capacity = max(1, limit-3)
+        logical = tuple(row.plain for row in entries)
+        log_view = logs and focus=='output' and bool(log_lines) and not log_error
+        if log_view:logical = (*logical, *_safe_log_rows(log_lines))
+        visible = viewport.update(logical, width, capacity)
+        location = Text(f'{focus.upper()} · row {min(viewport.cursor.line+1,max(1,len(logical)))}/{len(logical)}' + (f' · {safe(feedback)}' if feedback else ''),
+                        style='bold cyan', no_wrap=True, overflow='ellipsis')
+        from .workspace_viewport import _chunks
+        body = []
+        for number in range(viewport.cursor.line, len(logical)):
+            offset = viewport.cursor.offset if number == viewport.cursor.line else 0
+            for fragment, end in _chunks(logical[number],width,offset):
+                styled = entries[number][offset:end] if number<len(entries) and fragment==logical[number][offset:end] else Text(fragment)
+                styled.no_wrap=True;styled.overflow='ellipsis'
+                body.append(styled)
+                offset=end
+                if len(body)>=len(visible):break
+            if len(body)>=len(visible):break
+        if limit == 2:
+            return Group(heading, footer)
+        if limit == 3:
+            return Group(heading, *body[:1], footer)
+        return Group(heading, location, *body, footer)
     if focus != 'overview':
         entries = {'identity':identity, 'stages':stages, 'events':events,
                    'output':output, 'evidence':proof}[focus]
@@ -522,7 +661,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         if feedback and focus!='output':
             blocks.append(_row('UI',feedback,style='cyan'))
         blocks.extend((_row(navigation),_row(shortcuts)))
-    elif kind != 'overlay':
+    elif kind not in ('overlay','execution'):
         # Keep all section shortcuts discoverable in the full-width overview.
         blocks.append(_row('0 overview · 1 identity · 2 stages · 3 events · 4 output · 5 evidence'))
 
@@ -530,7 +669,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     return Group(shared_panel('M6 · NATIVE LIVE',blocks,color=color,width=width))
 
 
-class OverlayLiveProjection:
+class OverlayLiveProjection(ForegroundLiveController):
     """Read-only live projection of canonical artifact lifecycle callbacks.
 
     The native overlay runner owns all execution, output, rollback, transactions,
@@ -540,12 +679,11 @@ class OverlayLiveProjection:
                  console: Console | None = None, env: Mapping[str,str] | None = None):
         from .delivery_rich import terminal_rich_enabled
         self.enabled = terminal_rich_enabled(env=env) if enabled is None else bool(enabled)
-        self.console = console or Console()
+        super().__init__(console or Console())
         self.data = dict(source)
         self.data.setdefault('completion_status', 'in_progress')
         self.stages: deque[dict[str,Any]] = deque(maxlen=60)
         self.events: deque[dict[str,Any]] = deque(maxlen=30)
-        self._live: InlineLive | None = None
         self._broken = False
 
     def _render(self) -> BoundedLiveFrame:
@@ -556,9 +694,8 @@ class OverlayLiveProjection:
     def start(self) -> None:
         if not self.enabled or self._broken:return
         try:
-            self._live = InlineLive(self._render(), console=self.console)
-            if self._live.resize():self._live.frame=self._render()
-            self._live.start()
+            # Native apply and hooks retain stdin; do not lease their input.
+            self.start_live(self._render)
         except Exception as exc:
             self._warn(exc)
 
@@ -630,8 +767,7 @@ class OverlayLiveProjection:
         try:
             # A native overlay may continue through a Termux zoom/resize.
             # Read the PTY directly, not potentially stale COLUMNS/LINES.
-            self._live.resize()
-            self._live.update(self._render(),refresh=True)
+            self.refresh_live(self._render)
         except Exception as exc:
             self._warn(exc)
 
@@ -644,9 +780,8 @@ class OverlayLiveProjection:
                   '; native execution/result unaffected',file=sys.stderr,flush=True)
 
     def close(self) -> None:
-        live,self._live=self._live,None
-        if live is not None:
-            try:live.stop()
+        if self._live is not None:
+            try:self.close_live()
             except Exception as exc:
                 print('M6_PRESENTATION_WARNING '+type(exc).__name__+
                       '; native execution/result unaffected',file=sys.stderr,flush=True)

@@ -91,7 +91,7 @@ def _open_managed_file(repo: Path, path: str) -> int:
     raise ValueError('Reference is outside managed log directories')
 
 
-def read_native_log_page(repo: Path, path: str, page: int = 0) -> dict[str, Any]:
+def _read_redacted_log(repo: Path, path: str) -> tuple[list[str], int]:
     """Open only a bound file; redact the entire bounded record before slicing.
 
     O_NOFOLLOW prevents symlink reads. No directories are created, and the
@@ -118,18 +118,28 @@ def read_native_log_page(repo: Path, path: str, page: int = 0) -> dict[str, Any]
     redacted = redact_sensitive_text(raw.decode('utf-8', errors='replace'))
     if not isinstance(redacted, str):
         raise ValueError('Native redaction did not return text')
+    return redacted.splitlines(), len(raw)
+
+
+def read_native_log_lines(repo: Path, path: str) -> dict[str, Any]:
     from .m6_live import safe
-    lines = redacted.splitlines()
-    total = max(1, (len(lines) + _PAGE_LINES - 1) // _PAGE_LINES)
-    index = max(0, min(int(page), total - 1))
+    lines, size = _read_redacted_log(repo,path)
     return {
         'name': Path(path).name,
-        'page': index,
-        'pages': total,
-        'lines': tuple(safe(line, limit=500) for line in lines[index*_PAGE_LINES:(index+1)*_PAGE_LINES]),
-        'bytes': len(raw),
+        'lines': tuple(safe(line, limit=500) for line in lines),
+        'bytes': size,
         'source': 'native log reference; explicit local read; redacted preview',
     }
+
+
+def read_native_log_page(repo: Path, path: str, page: int = 0) -> dict[str, Any]:
+    from .m6_live import safe
+    lines,size = _read_redacted_log(repo,path)
+    total = max(1, (len(lines) + _PAGE_LINES - 1) // _PAGE_LINES)
+    index = max(0, min(int(page), total - 1))
+    return {'name': Path(path).name,'bytes':size,'page':index,'pages':total,
+            'source':'native log reference; explicit local read; redacted preview',
+            'lines':tuple(safe(line,limit=500) for line in lines[index*_PAGE_LINES:(index+1)*_PAGE_LINES])}
 
 
 __all__ = ['receipt_log_refs', 'read_native_log_page']

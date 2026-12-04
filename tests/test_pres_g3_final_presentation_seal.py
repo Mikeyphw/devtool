@@ -49,8 +49,23 @@ def test_pres_g3_only_allows_explicit_inline_rich_live() -> None:
     for requirement in ("screen=False", "transient=False", "auto_refresh=False", "redirect_stdout=False", "redirect_stderr=False"):
         assert requirement in host
     assert "_OWNER.acquire(blocking=False)" in host
-    for name in ("delivery_rich", "operator_rich", "operator_workspace", "m6_live", "m6_operation_view"):
-        source=(ROOT/"devtool"/(name+".py")).read_text(encoding="utf-8")
+    # M36 routes live native monitors through the shared foreground owner;
+    # the read-only inspectors still use the same exclusive InlineLive host.
+    from devtool.delivery_rich import NativeRichMonitor
+    from devtool.live_controller import ForegroundLiveController
+    from devtool.m6_live import OverlayLiveProjection
+
+    assert issubclass(NativeRichMonitor, ForegroundLiveController)
+    assert issubclass(OverlayLiveProjection, ForegroundLiveController)
+    controller = (ROOT / "devtool" / "live_controller.py").read_text(encoding="utf-8")
+    assert "InlineLive(render(), console=self.console)" in controller
+    assert "ForegroundLiveController._active is not None" in controller
+    assert "threading.current_thread() is threading.main_thread()" in controller
+    for name in ("delivery_rich", "m6_live"):
+        source = (ROOT / "devtool" / (name + ".py")).read_text(encoding="utf-8")
+        assert "self.start_live(" in source and "InlineLive(" not in source
+    for name in ("operator_rich", "operator_workspace", "m6_operation_view"):
+        source = (ROOT / "devtool" / (name + ".py")).read_text(encoding="utf-8")
         assert "InlineLive(" in source and "from rich.live import" not in source
     hud = (ROOT / "devtool" / "hud.py").read_text(encoding="utf-8")
     assert "build_textual_terminal_hud_app" in hud
@@ -61,15 +76,18 @@ def test_m6_saved_inspector_keeps_explicit_inline_terminal_boundary() -> None:
     source = (ROOT / "devtool" / "m6_operation_view.py").read_text(encoding="utf-8")
     assert "def browse_inspection(" in source
     assert "if not inspect_enabled(args) or os.name != 'posix':" in source
-    assert "with PosixInput(fd) as keys, InlineLive(frame," in source
+    assert "with PosixInput(fd) as keys, InlineLive(render()," in source
     assert "tty.setcbreak" not in source
 
 
 def test_m6_overlay_progress_owns_only_bounded_inline_live() -> None:
     source = (ROOT / "devtool" / "m6_live.py").read_text(encoding="utf-8")
-    assert "class OverlayLiveProjection:" in source
+    assert "class OverlayLiveProjection(ForegroundLiveController):" in source
     assert "if not self.enabled or self._broken:return" in source
-    assert "InlineLive(self._render(), console=self.console)" in source
+    assert "self.start_live(self._render)" in source
+    assert "self.refresh_live(self._render)" in source
+    assert "self.close_live()" in source
+    assert "InlineLive(" not in source
     assert "return BoundedLiveFrame(" in source
 
 

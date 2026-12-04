@@ -22,7 +22,7 @@ from rich.console import Console, Group
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
-from .inline_live import InlineLive
+from .live_controller import ForegroundLiveController
 from .posix_input import KeyboardWorker as _Keyboard
 
 
@@ -59,7 +59,9 @@ def terminal_rich_enabled(*, env: Mapping[str, str] | None = None,
     e = os.environ if env is None else env
     output = sys.stdout if stdout is None else stdout
     input_stream = sys.stdin if stdin is None else stdin
-    if ('NO_COLOR' in e or e.get('CLICOLOR') == '0' or e.get('TERM') == 'dumb'
+    if (str(e.get('DEVTOOL_EXECUTION_PRESENTATION', '')).strip().lower() == 'plain'
+            or str(e.get('DEVTOOL_JOB_UI', '')).strip().lower() == 'plain'
+            or 'NO_COLOR' in e or e.get('CLICOLOR') == '0' or e.get('TERM') == 'dumb'
             or str(e.get('CI', '')).lower() in ('1', 'true', 'yes', 'on')):
         return False
     try:
@@ -93,13 +95,15 @@ def ci_snapshot_view(snapshot: Mapping[str, Any], *, width: int = 80,
                      detail: bool = False, logs: bool = False,
                      log_lines: tuple[str,...] = (), log_page: int = 0,
                      log_error: str = "", focus: str = "overview",
-                     focus_page: int = 0, height: int | None = None) -> Group:
+                     focus_page: int = 0, height: int | None = None,
+                     viewport: Any = None, reveal_selection: bool = False) -> Group:
     """Shared M6 vertical Rich projection of existing CI evidence."""
     from .m6_live import build_live_view
     return build_live_view("ci", snapshot, width=width, selected=selected,
         detail=detail, verbose=verbose, logs=logs, log_lines=log_lines,
         log_page=log_page, log_error=log_error,
-        focus=focus, focus_page=focus_page, height=height)
+        focus=focus, focus_page=focus_page, height=height,
+        viewport=viewport, reveal_selection=reveal_selection)
 
 
 def actions_run_view(observation: Mapping[str, Any], *, width: int = 80,
@@ -107,13 +111,15 @@ def actions_run_view(observation: Mapping[str, Any], *, width: int = 80,
                      detail: bool = False, logs: bool = False,
                      log_lines: tuple[str,...] = (), log_page: int = 0,
                      log_error: str = "", focus: str = "overview",
-                     focus_page: int = 0, height: int | None = None) -> Group:
+                     focus_page: int = 0, height: int | None = None,
+                     viewport: Any = None, reveal_selection: bool = False) -> Group:
     """Shared M6 vertical Rich projection of an exact provider run."""
     from .m6_live import build_live_view
     return build_live_view("run", observation, width=width, selected=selected,
         detail=detail, verbose=verbose, logs=logs, log_lines=log_lines,
         log_page=log_page, log_error=log_error,
-        focus=focus, focus_page=focus_page, height=height)
+        focus=focus, focus_page=focus_page, height=height,
+        viewport=viewport, reveal_selection=reveal_selection)
 
 
 def _log_panel(lines: tuple[str,...], page: int, *, width: int, error: str = "") -> Panel:
@@ -137,7 +143,7 @@ class MonitorDetached(RuntimeError):
     """Operator left the foreground observer; CI qualification remains pending."""
 
 
-class NativeRichMonitor:
+class NativeRichMonitor(ForegroundLiveController):
     """Bounded inline Rich Live adapter, not an executor or external UI host."""
     def __init__(self, *, kind: str = 'ci', enabled: bool | None = None,
                  console: Console | None = None, env: Mapping[str,str] | None = None,
@@ -149,6 +155,7 @@ class NativeRichMonitor:
         self.console=console or Console(force_terminal=bool(self.enabled),
                                         width=shutil.get_terminal_size((80,24)).columns,
                                         no_color=('NO_COLOR' in (env or os.environ)))
+        super().__init__(self.console)
         self.last: dict[str,Any]={}
         self.selected=0
         self.verbose=False
@@ -160,9 +167,14 @@ class NativeRichMonitor:
         self.focus='overview'
         self.focus_before_logs='overview'
         self.focus_page=0
+        from .workspace_viewport import FocusViewport
+        self._viewports={page:FocusViewport() for page in ('overview','identity','stages','events','output','evidence')}
+        self._focus_pages={}
+        self._reveal_selection=False
+        self._follow_stage=True
+        self._help_open=False
+        self._help_viewport=FocusViewport()
         self._feedback_deadline=0.0
-        self._live: InlineLive | None=None
-        self._keyboard=None
         self.log_fetcher=log_fetcher
         self.log_lines:tuple[str,...]=()
         self.log_page=0
@@ -192,6 +204,7 @@ class NativeRichMonitor:
         self._drill_cursor=None
         self._drill_focus_before='overview'
         self._drill_notice=''
+        self._drill_refresh_step=None
 
 
     def render(self) -> Group:
@@ -199,6 +212,25 @@ class NativeRichMonitor:
             return self._render_locked()
 
     def _render_locked(self) -> Group:
+        if self._help_open:
+            from .m6_live import BoundedLiveFrame
+            from rich.text import Text
+            lines=('0–5: overview, identity, stages, events, output, evidence',
+                   'Tab / Shift-Tab: change page; Up / Down: select or scroll',
+                   'Enter / Right: inspect; Left / b: back',
+                   '[ / ]: previous / next page; g / G: start / follow end',
+                   'a: follow active stage; l: explicit verified logs',
+                   'r: native refresh; v: detail; ?: close help; q: detach')
+            if self._drill_run is not None:
+                lines=('Up / Down: select job or step; Enter: open child',
+                       'v: exact identity; l: verified job log; b: back',
+                       '[ / ]: previous / next content; r: explicit refresh',
+                       '0–5: leave drill-down; ?: close help; q: detach')
+            height=max(1,self.console.height-3)
+            visible=self._help_viewport.update(lines,_width(self.console),max(1,height-2))
+            blocks=[Text('NATIVE LIVE · HELP',style='bold cyan',no_wrap=True,overflow='ellipsis'),
+                    *(Text(x,no_wrap=True,overflow='ellipsis') for x in visible)]
+            return BoundedLiveFrame(Group(*blocks[:max(0,height-1)],Text('? back · [] · q detach',style='reverse',no_wrap=True,overflow='ellipsis')))
         if self.kind=='ci' and self.run_fetcher is not None and self.enabled and (
                 self._drill_run is not None or (self.focus=='stages' and not self.log_requested)):
             from .m6_live import BoundedLiveFrame
@@ -209,6 +241,9 @@ class NativeRichMonitor:
                 'log_lines':self.log_lines,'log_page':self.log_page,
                 'log_error':self.log_error,
                 'focus':self.focus,'focus_page':self.focus_page,'height':self.console.height if self._live is not None else None}
+        if self._live is not None:
+            kwargs.update(viewport=self._viewports[self.focus], reveal_selection=self._reveal_selection)
+            self._reveal_selection=False
         presentation = dict(self.last) if self.ui_feedback or self.run_fetcher is not None else self.last
         if self.run_fetcher is not None:
             presentation['m6_drilldown_available']=True
@@ -223,22 +258,13 @@ class NativeRichMonitor:
     def __enter__(self):
         if self.enabled:
             try:
-                self._live=InlineLive(self.render(), console=self.console)
-                if self._live.resize():self._live.frame=self.render()
-                self._live.start()
-                self._keyboard=_Keyboard(self)
-                self._keyboard.start()
+                self.start_live(self.render, key_owner=self)
             except Exception as exc:
                 self._presentation_failed(exc)
         return self
 
     def _close(self):
-        keyboard,self._keyboard=self._keyboard,None
-        live,self._live=self._live,None
-        try:
-            if keyboard is not None:keyboard.stop()
-        finally:
-            if live is not None:live.stop()
+        self.close_live()
 
     def _presentation_failed(self, exc):
         self.enabled=False
@@ -259,13 +285,23 @@ class NativeRichMonitor:
             elif self.ui_feedback == 'NATIVE_OBSERVATION_RENDERED':
                 self.ui_feedback=''
             prior=self._selection_identity()
+            context_before=self._drill_context()
             log_before=self._selected_log_identity()
             self.last=dict(source)
             if self.detached:
                 raise MonitorDetached('Foreground UI detached; native session retained; CI NOT qualified')
+            if context_before!=self._drill_context():
+                for viewport in self._viewports.values():viewport.reset()
+                self._focus_pages.clear();self.focus_page=0
+                prior=None
             rows=self._selection_rows()
             matches=[i for i,row in enumerate(rows) if self._row_selection_identity(row)==prior]
             self.selected=matches[0] if prior is not None and len(matches)==1 else max(0,min(self.selected,len(rows)-1))
+            if self._follow_stage and self.focus in ('overview','stages') and not self.log_requested and self._drill_run is None:
+                active=[i for i,row in enumerate(rows) if row.get('status') in ('in_progress','running')]
+                if active and self.selected!=active[0]:
+                    self.selected=active[0]
+                    self._reveal_selection=True
             if self._selected_log_identity()!=log_before:
                 self._invalidate_logs('Source or attempt changed; close and reopen logs to request this run')
             if self._drill_run is not None and not self._drill_current():
@@ -294,7 +330,7 @@ class NativeRichMonitor:
         row=self._selected_log_row()
         return (row.get('id'),row.get('attempt',row.get('run_attempt')),
                 row.get('head_sha'),row.get('workflow_id'),row.get('event'),
-                self.last.get('source_sha'),self.last.get('head_sha'),self.last.get('repository'))
+                self.last.get('source_sha'),self.last.get('head_sha'),self.last.get('repository'),self.last.get('session_id'))
 
     def _invalidate_logs(self,reason=''):
         # Called under state lock; revokes queued and in-flight publication.
@@ -302,6 +338,7 @@ class NativeRichMonitor:
         self._pending_log_fetch=None
         self._log_identity=None
         self.log_lines=();self.log_page=0;self.log_error=reason
+        self._viewports['output'].reset()
 
     @staticmethod
     def _run_key(row: Mapping[str,Any]):
@@ -337,6 +374,7 @@ class NativeRichMonitor:
         self._drill_lines=()
         self._drill_error=''
         self._drill_notice=notice
+        self._drill_refresh_step=None
         self.focus='stages' if notice else self._drill_focus_before
         self._reset_drill_cursor()
 
@@ -369,6 +407,7 @@ class NativeRichMonitor:
         self._drill_binding=(self._drill_context(),self._run_key(row))
         self._drill_focus_before=self.focus
         self._drill_notice=''
+        self._drill_refresh_step=None
         self._drill_jobs=[]
         self._drill_job=0
         self._drill_step=0
@@ -445,7 +484,13 @@ class NativeRichMonitor:
                 self._drill_jobs=deepcopy(value['items'])
                 matches=[i for i,x in enumerate(self._drill_jobs) if old and x['id']==old['id']]
                 self._drill_job=matches[0] if len(matches)==1 else 0
-                self._drill_step=0
+                prior_step=getattr(self,'_drill_refresh_step',None)
+                self._drill_refresh_step=None
+                steps=self._drill_steps()
+                matched=[i for i,x in enumerate(steps) if x.get('number')==prior_step]
+                self._drill_step=matched[0] if len(matches)==1 and len(matched)==1 else 0
+                if len(matches)!=1 or (prior_step is not None and len(matched)!=1):
+                    self._drill_page='jobs';self._drill_detail=False;self._reset_drill_cursor()
             elif not error:
                 from .m6_live import safe
                 # Complete native lines are retained for paging, not truncated
@@ -580,9 +625,11 @@ class NativeRichMonitor:
         elif key=='r':
             if self._drill_page=='identity':return
             if self._drill_page=='logs':
-                self._drill_lines=();self._reset_drill_cursor();self._queue_drill('logs')
+                self._queue_drill('logs')
             else:
-                self._drill_page='jobs';self._drill_detail=False;self._reset_drill_cursor();self._queue_drill('jobs')
+                steps=self._drill_steps()
+                self._drill_refresh_step=steps[self._drill_step].get('number') if self._drill_page=='steps' and self._drill_step<len(steps) else None
+                self._queue_drill('jobs')
         elif key in ('[',']'):self._drill_page_move(key==']')
         elif key=='q':
             self.detached=True;self._close_drilldown();self._invalidate_logs()
@@ -617,8 +664,9 @@ class NativeRichMonitor:
             if (generation!=self._log_generation or identity!=self._selected_log_identity()
                     or not self.log_requested or self.detached or not self.enabled):
                 return
-            self._log_identity=identity
-            self.log_lines=values;self.log_error=error
+            self._log_identity=identity if not error else None
+            self.log_lines=values if not error else ()
+            self.log_error=error
         self.refresh()
 
     def review_failed(self) -> None:
@@ -648,8 +696,7 @@ class NativeRichMonitor:
             except (OSError,AttributeError,ValueError):
                 fd=None
             try:
-                self._live.resize(fd)
-                self._live.update(self.render(),refresh=True)
+                self.refresh_live(self.render, fd=fd)
             except Exception as exc:
                 self._presentation_failed(exc)
 
@@ -700,6 +747,20 @@ class NativeRichMonitor:
             self.refresh()
 
     def _key_locked(self,key:str)->None:
+        if key=='?':
+            self._help_open=not self._help_open
+            self._ui_dirty=True
+            return
+        if self._help_open:
+            if key in ('b','left','\x1b'):
+                self._help_open=False
+            elif key in ('j','down',']','k','up','['):
+                self._help_viewport.move(key in ('j','down',']'))
+            elif key in ('q','0','1','2','3','4','5','\t','shift-tab'):
+                self._help_open=False
+                self._key_locked(key)
+            self._ui_dirty=True
+            return
         pages=('overview','identity','stages','events','output','evidence')
         # Explicit page keys leave a detail view, revoke pending detail reads,
         # and select the requested native page. Up/down never select a page.
@@ -709,10 +770,20 @@ class NativeRichMonitor:
                       pages[(pages.index(current)+(1 if key=='\t' else -1))%len(pages)])
             if self._drill_run is not None:
                 self._close_drilldown()
-            if self.log_requested:
-                self.log_requested=False
-                self._invalidate_logs()
-            self.focus=target;self.focus_page=0;self._ui_dirty=True
+            if target != self.focus:
+                self._focus_pages[self.focus]=self.focus_page
+                if self.log_requested:
+                    self.log_requested=False
+                    # Revoke unfinished reads, but retain verified content
+                    # under its exact identity for an explicit return.
+                    self._log_generation+=1
+                    self._pending_log_fetch=None
+                self.focus=target
+                self.focus_page=self._focus_pages.get(target,0)
+                if target=='output' and self._log_identity==self._selected_log_identity():
+                    self.log_requested=True
+                    self.focus_before_logs=current
+            self._ui_dirty=True
             return
         if self._drill_run is not None:
             self._drill_key(key)
@@ -724,41 +795,73 @@ class NativeRichMonitor:
             return
         if key in ('left','\x7f','\b'):
             if self.log_requested:
-                self.log_requested=False;self._invalidate_logs();self.focus=self.focus_before_logs
-                self._ui_dirty=True
+                self._key_locked('b')
             elif self.detail:
                 self.detail=False;self._ui_dirty=True
             return
         if key=='\x00':return
         old_identity=self._selected_log_identity()
         size=len((self.last.get('jobs') if self.kind=='run' else self.last.get('runs')) or [])
-        if key in ('j','down','k','up') and not self.log_requested and self.focus in ('identity','events','output','evidence'):
+        if key in ('j','down','k','up') and (self.log_requested or self.focus in ('identity','events','output','evidence')):
             # Text pages scroll in their existing bounded pagination model.
             self._key_locked(']' if key in ('j','down') else '[');return
-        if key in ('j','down'):self.selected=min(max(0,size-1),self.selected+1)
-        elif key in ('k','up'):self.selected=max(0,self.selected-1)
+        if key in ('j','down','k','up'):
+            self.selected=max(0,min(max(0,size-1),self.selected+(1 if key in ('j','down') else -1)))
+            self._follow_stage=False
+            self._reveal_selection=True
+        elif key=='a':
+            self._follow_stage=True
+            active=[i for i,row in enumerate(self._selection_rows()) if row.get('status') in ('in_progress','running')]
+            if active and self.focus in ('overview','stages'):
+                self.selected=active[0];self._reveal_selection=True
+        elif key in ('g','G') and self.focus in ('events','output','evidence','identity'):
+            view=self._viewports[self.focus]
+            view.follow_tail=key=='G'
+            if key=='g':
+                from .workspace_viewport import LogCursor
+                view.cursor=LogCursor()
+            self.focus_page=0
         elif key in ('\r','\n','enter'):self.detail=not self.detail
         elif key=='right' and self.focus in ('overview','stages') and size:self.detail=True
         elif key=='v':self.verbose=not self.verbose
         elif key in ('h','b','\x1b'):
-            self.focus='overview';self.focus_page=0
+            if self.log_requested:
+                self.log_requested=False
+                self._log_generation+=1;self._pending_log_fetch=None
+                self.focus=self.focus_before_logs
+                self.focus_page=self._focus_pages.get(self.focus,0)
+                self._ui_dirty=True
+                return
+            self._focus_pages[self.focus]=self.focus_page
+            self.focus='overview';self.focus_page=self._focus_pages.get('overview',0)
         elif key=='l':
             self.detail=True
             self.log_requested=not self.log_requested
             if self.log_requested:
                 self.focus_before_logs=self.focus
-                self.focus='output'
-                self._invalidate_logs()
-                self._pending_log_fetch=(self._log_generation,self._selected_log_identity(),dict(self._selected_log_row()))
+                self._focus_pages[self.focus]=self.focus_page
+                self.focus='output';self.focus_page=self._focus_pages.get('output',0)
+                if self._log_identity!=self._selected_log_identity():
+                    self._invalidate_logs()
+                    self._pending_log_fetch=(self._log_generation,self._selected_log_identity(),dict(self._selected_log_row()))
             else:
                 self._invalidate_logs()
                 self.focus=self.focus_before_logs
+                self.focus_page=self._focus_pages.get(self.focus,0)
         elif key=='[':
-            if interactive_runs and self.focus=='stages' and not self.log_requested:self.selected=max(0,self.selected-max(1,self.console.height-9))
+            if self._live is not None and not (interactive_runs and self.focus=='stages' and not self.log_requested):
+                self._follow_stage=False
+                self._viewports[self.focus].move(False)
+            elif interactive_runs and self.focus=='stages' and not self.log_requested:
+                self._follow_stage=False;self.selected=max(0,self.selected-max(1,self.console.height-9))
             elif self.log_requested:self.log_page=max(0,self.log_page-1)
             else:self.focus_page=max(0,self.focus_page-1)
         elif key==']':
-            if interactive_runs and self.focus=='stages' and not self.log_requested:self.selected=min(max(0,size-1),self.selected+max(1,self.console.height-9))
+            if self._live is not None and not (interactive_runs and self.focus=='stages' and not self.log_requested):
+                self._follow_stage=False
+                self._viewports[self.focus].move(True)
+            elif interactive_runs and self.focus=='stages' and not self.log_requested:
+                self._follow_stage=False;self.selected=min(max(0,size-1),self.selected+max(1,self.console.height-9))
             elif self.log_requested:
                 from .m6_live import log_page_size, log_display_rows
                 width=_width(self.console)

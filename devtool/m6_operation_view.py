@@ -15,7 +15,7 @@ import re
 import sys
 from typing import Any, Callable
 
-from rich.console import Console
+from rich.console import Console, Group
 from .inline_live import InlineLive, terminal_geometry
 from .posix_input import PosixInput
 from rich.text import Text
@@ -365,14 +365,49 @@ def browse_inspection(pages: Mapping[int, list[tuple[str, str]]], *, args: Any =
     try:
         fd = sys.stdin.fileno()
         out = Console()
-        section = page = 0
+        from .workspace_viewport import FocusViewport, LogCursor
+        section = 0
+        viewports = {n: FocusViewport() for n in range(6)}
+        logical = {n: tuple(_public(k)+': '+_public(v) for k,v in (pages.get(n) or [('Native evidence','not recorded in this snapshot')])) for n in range(6)}
         log_index = 0
-        log_page = 0
         log_open = False
+        log_views = {}
+        log_cache = {}
+        help_open = False
+        help_view = FocusViewport()
         width,height=terminal_geometry(out,fd)
         out.width, out.height = width, height
-        frame, page = render_inspection(pages, section, page, width=width, height=height, title=title)
-        with PosixInput(fd) as keys, InlineLive(frame,console=out) as live:
+
+        def read_log():
+            if log_index not in log_cache:
+                try:
+                    from .m6_receipt_logs import read_native_log_lines
+                    preview=read_native_log_lines(repo,log_refs[log_index])
+                    log_cache[log_index]=(preview['name'],preview['lines'])
+                except (OSError,ValueError,ImportError) as exc:
+                    log_cache[log_index]=('Native log unavailable',('Read refused: '+type(exc).__name__,))
+            return log_cache[log_index]
+
+        def viewport():
+            return help_view if help_open else log_views.setdefault(log_index,FocusViewport()) if log_open else viewports[section]
+
+        def render():
+            vp=viewport()
+            if help_open:
+                heading='HELP'
+                content=('0–5: select page · Tab: next page','j/k or [ ]: next/previous content','g/G: start/follow end','l: explicitly read bound log · n: next log','b: back · ?: help · q: exit')
+            elif log_open:
+                heading,content=log_cache[log_index]
+            else:
+                heading=_PAGE_NAMES[section];content=logical[section]
+            limit=max(1,height-3)
+            visible=vp.update(content,width,max(1,limit-3))
+            blocks=[Text(title,no_wrap=True,overflow='ellipsis',style='bold cyan'),Text(f'{heading} · row {vp.cursor.line+1}/{len(content)}',no_wrap=True,overflow='ellipsis')]
+            blocks.extend(Text(line,no_wrap=True,overflow='ellipsis') for line in visible)
+            footer=Text('0–5 · [] · l · g/G · ? · q exit',no_wrap=True,overflow='ellipsis',style='reverse')
+            return BoundedLiveFrame(Group(*blocks[:max(0,limit-1)],footer))
+
+        with PosixInput(fd) as keys, InlineLive(render(),console=out) as live:
             while True:
                 key=keys.read(.2)
                 size=terminal_geometry(out,fd)
@@ -380,50 +415,33 @@ def browse_inspection(pages: Mapping[int, list[tuple[str, str]]], *, args: Any =
                 if key is not None:
                     if key in ('','q','\x04'):
                         break
-                    key={'up':'k','down':'j'}.get(key,key).encode('ascii','ignore')
-                    if key in tuple(str(i).encode() for i in range(6)):
-                        section, page = int(key), 0
-                        log_open = False
-                        changed = True
-                    elif key == b'l' and log_refs and repo is not None:
-                        log_open = not log_open
-                        log_page = 0
-                        changed = True
-                    elif key == b'n' and log_open and log_refs:
-                        log_index = (log_index + 1) % len(log_refs)
-                        log_page = 0
-                        changed = True
-                    elif key in (b']', b'j', b'\r', b'\n'):
-                        if log_open:
-                            log_page += 1
-                        else:
-                            page += 1
-                        changed = True
-                    elif key in (b'[', b'k'):
-                        if log_open:
-                            log_page = max(0, log_page-1)
-                        else:
-                            page -= 1
-                        changed = True
+                    if key in '012345' and len(key)==1:
+                        section=int(key);log_open=False;help_open=False;changed=True
+                    elif key in ('\t','shift-tab'):
+                        section=(section+(1 if key=='\t' else -1))%6;log_open=False;help_open=False;changed=True
+                    elif key=='?':help_open=not help_open;changed=True
+                    elif key in ('b','left','\x1b'):
+                        if help_open:help_open=False
+                        elif log_open:log_open=False
+                        else:section=0
+                        changed=True
+                    elif key=='l' and log_refs and repo is not None:
+                        help_open=False;log_open=not log_open
+                        if log_open:read_log()
+                        changed=True
+                    elif key=='r' and log_open and not help_open:
+                        log_cache.pop(log_index,None);read_log();changed=True
+                    elif key=='n' and log_open and not help_open:
+                        log_index=(log_index+1)%len(log_refs);read_log();changed=True
+                    elif key in (']','j','down','\r','\n','[','k','up'):
+                        viewport().move(key in (']','j','down','\r','\n'));changed=True
+                    elif key in ('g','G'):
+                        vp=viewport();vp.follow_tail=key=='G'
+                        if key=='g':vp.cursor=LogCursor()
+                        changed=True
                 if changed:
-                    width, height = size
-                    out.width, out.height = width, height
-                    if log_open and log_refs and repo is not None:
-                        try:
-                            from .m6_receipt_logs import read_native_log_page
-                            preview = read_native_log_page(repo, log_refs[log_index], log_page)
-                            log_page = preview['page']
-                            rows = [Text('Archived log ' + str(log_index+1) + '/' + str(len(log_refs)) + ' · ' + preview['name'], style='bold cyan'),
-                                    Text('Read-only · redacted · ' + str(preview['page']+1) + '/' + str(preview['pages']) + ' pages')]
-                            rows.extend(Text(line, overflow='fold') for line in preview['lines'][:max(1,height-8)])
-                        except (OSError, ValueError, ImportError) as exc:
-                            rows = [Text('Native log unavailable · ' + type(exc).__name__, style='yellow'),
-                                    Text('No raw contents exposed; use canonical Devtool log commands.')]
-                        rows.append(Text('[ prev  ] next · n next log · l return · q exit', style='dim'))
-                        frame = BoundedLiveFrame(shared_panel('M6 · ARCHIVED NATIVE LOG', rows, width=width))
-                    else:
-                        frame, page = render_inspection(pages, section, page, width=width, height=height, title=title)
-                    live.update(frame, refresh=True)
+                    width,height=size;out.width,out.height=width,height
+                    live.update(render(),refresh=True)
         return True
     except KeyboardInterrupt:
         return True
