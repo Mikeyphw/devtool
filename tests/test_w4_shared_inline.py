@@ -22,10 +22,15 @@ ROOT=Path(__file__).resolve().parents[1]
 def test_only_one_live_constructor_and_posix_owner():
     imports=[p.name for p in (ROOT/'devtool').glob('*.py') if 'from rich.live import Live' in p.read_text()]
     assert imports==['inline_live.py']
-    for name in ('m6_operation_view.py','operator_workspace.py','operator_rich.py','delivery_rich.py'):
+    for name in ('m6_operation_view.py','operator_workspace.py','operator_rich.py','live_controller.py'):
         source=(ROOT/'devtool'/name).read_text()
         assert 'InlineLive' in source and 'tty.setcbreak' not in source
         assert 'PosixInput' in source or 'KeyboardWorker' in source
+    from devtool.live_controller import ForegroundLiveController
+    assert issubclass(NativeRichMonitor, ForegroundLiveController)
+    source=(ROOT/'devtool'/'delivery_rich.py').read_text()
+    assert 'self.start_live(self.render, key_owner=self)' in source
+    assert 'InlineLive(' not in source and 'tty.setcbreak' not in source
 
 
 def test_exclusive_live_lease_released_after_nested_and_thread_refusal():
@@ -77,7 +82,8 @@ def test_pending_log_authorization_is_exact_and_revocable(change):
     m.observe(old);m.key('l')
     if change=='close':m.key('l')
     elif change=='detach':m.key('q')
-    elif change=='select':m.key('j')
+    elif change=='select':
+        m.key('2');m.key('j');assert m.selected==1
     elif change=='refresh':m.key('r');m.key('l')
     elif change=='repository':m.observe(dict(old,repository='Other/Repo'))
     elif change=='source':m.observe(dict(old,source_sha='b'*40))
@@ -92,12 +98,13 @@ def test_selection_reorder_preserves_exact_run_and_navigation_does_not_fetch():
     old={'state':'CHECKS_RUNNING','source_sha':'a'*40,'runs':[row,dict(row,id=24)]}
     m.observe(old);m.key('l');m.observe(dict(old,runs=list(reversed(old['runs']))))
     assert m.selected==1 and [r['id'] for r in calls]==[23]
-    m.key('k');m._consume_log_fetch();assert not m.log_lines and len(calls)==1
+    m.key('k');m._consume_log_fetch();assert m.selected==1 and m.log_lines==('safe',) and len(calls)==1
+    m.key('2');m.key('k');m._consume_log_fetch();assert m.selected==0 and not m.log_lines and len(calls)==1
     m.key('r');m._consume_log_fetch();assert len(calls)==1
-    m.key('l');m.key('l');m._consume_log_fetch();assert [r['id'] for r in calls]==[23,24]
+    m.key('l');m._consume_log_fetch();assert [r['id'] for r in calls]==[23,24]
 
 
-@pytest.mark.parametrize('key',['l','q','j'])
+@pytest.mark.parametrize('key',['l','q','j','2','select'])
 def test_inflight_log_result_discarded_after_keyboard_revokes(key):
     ready=threading.Event();finish=threading.Event();calls=[]
     def get(row):
@@ -107,9 +114,16 @@ def test_inflight_log_result_discarded_after_keyboard_revokes(key):
     m.observe({'runs':[row,dict(row,id=24)]});m.key('l')
     worker=threading.Thread(target=m._consume_log_fetch);worker.start()
     try:
-        assert ready.wait(5);m.key(key)
+        assert ready.wait(5)
+        if key=='select':
+            m.key('2');m.key('j');assert m.selected==1
+        else:m.key(key)
     finally:finish.set();worker.join(5)
-    assert not worker.is_alive() and len(calls)==1 and not m.log_lines
+    assert not worker.is_alive() and len(calls)==1
+    if key=='j':
+        assert m.selected==0 and m.log_requested and m.log_lines==('stale',)
+    else:
+        assert not m.log_lines
 
 
 def test_overlay_callback_timestamps_real_and_distinguished():

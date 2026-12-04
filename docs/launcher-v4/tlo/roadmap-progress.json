@@ -1,10 +1,10 @@
 {
   "schema": "devtool.tlo.roadmap-progress.v1",
   "scope": "M30–M50; previous A–G historical statuses unchanged",
-  "roadmap_sha256": "cba005f082514b1d291d32f826a5a7d5b85bfc29a9fdc288119e2ea0ecd0971b",
-  "source_implemented": 6,
+  "roadmap_sha256": "ef08a0b491def7e96f64f189db287e38139c69209c75feb7491ac0fb43c67b40",
+  "source_implemented": 8,
   "independently_accepted": 0,
-  "next": "Resolve Batch I exact-package carrier capacity and qualify the complete native/outer artifact before delivery; M36 remains gated.",
+  "next": "Qualify the private M38 navigation source and consolidated Batch J package; reconcile the separately pinned shared runner diagnostic repair before delivering the combined scope.",
   "milestones": [
     {
       "id": "M30",
@@ -48,9 +48,10 @@
       "dependencies": "M32",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M33_PLAN.md; tests/test_tlo_m33_lifecycle_plan.py; tests/test_tlo_m33_lifecycle_routes.py; 416 broad + 4 route tests",
-      "pending": "Consolidated Batch I exact-package qualification and independent owner/hosted acceptance."
+      "pending": "Physical Termux/device and release/promotion acceptance remain separate.",
+      "merged_evidence": "PR #67; 1a7a76a7d31c78ffe77804ae9f5275addceae17b / fd89a606a87b0d7dc46605fd2f206c3bd7d1f6de; owner native receipt; 9 pre-merge workflows; CI24 run 47209842822 (24 shards + aggregate, 25 artifacts observed); 5 post-merge workflows PASS"
     },
     {
       "id": "M34",
@@ -59,9 +60,10 @@
       "dependencies": "M33",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M34_EVENTS.md; test_tlo_m34_execution_events.py; canonical child journal and native route regressions",
-      "pending": "Consolidated Batch I exact-package qualification and independent owner/hosted acceptance."
+      "pending": "Physical Termux/device and release/promotion acceptance remain separate.",
+      "merged_evidence": "PR #67; 1a7a76a7d31c78ffe77804ae9f5275addceae17b / fd89a606a87b0d7dc46605fd2f206c3bd7d1f6de; owner native receipt; 9 pre-merge workflows; CI24 run 47209842822 (24 shards + aggregate, 25 artifacts observed); 5 post-merge workflows PASS"
     },
     {
       "id": "M35",
@@ -70,27 +72,32 @@
       "dependencies": "M33, M34",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M35_NATIVE_INTEGRATION.md; tests/test_tlo_m35_native_integration.py; recovery record retains exact regression and authoring results",
-      "pending": "Exact native and outer package qualification; actual owner and hosted evidence. Expanded source capacity implemented; common foundation admission and compatible runtime remain independently gated."
+      "pending": "Physical Termux/device and release/promotion acceptance remain separate.",
+      "merged_evidence": "PR #67; 1a7a76a7d31c78ffe77804ae9f5275addceae17b / fd89a606a87b0d7dc46605fd2f206c3bd7d1f6de; owner native receipt; 9 pre-merge workflows; CI24 run 47209842822 (24 shards + aggregate, 25 artifacts observed); 5 post-merge workflows PASS"
     },
     {
       "id": "M36",
       "batch": "J",
       "name": "Shared Rich Live controller and terminal ownership",
       "dependencies": "M31, M34, M35",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M36_LIVE_CONTROLLER.md; tests/test_tlo_m36_live_controller.py; grouped regression and final focused rerun; private WIP exact recovery.",
+      "pending": "Batch J M38, final exact native package qualification, owner application, hosted CI/CI24, physical Termux and release acceptance."
     },
     {
       "id": "M37",
       "batch": "J",
       "name": "Restore native execution telemetry and inspection",
       "dependencies": "M34, M36",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M37_EXECUTION_TELEMETRY.md; tests/test_tlo_m37_execution_telemetry.py; grouped parser/EXO, terminal, hook and lifecycle regression; exact private recovery.",
+      "pending": "M38 navigation, final exact native package qualification, owner application, hosted CI/CI24, physical Termux and release acceptance."
     },
     {
       "id": "M38",
@@ -99,7 +106,9 @@
       "dependencies": "M31, M36, M37",
       "implementation": "PLANNED",
       "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M38_NAVIGATION.md; private source checkpoint and completed targeted regressions; final qualification pending",
+      "pending": "Integrated source review, shared operator diagnostic repair promotion, exact package qualification, owner/hosted/physical acceptance."
     },
     {
       "id": "M39",

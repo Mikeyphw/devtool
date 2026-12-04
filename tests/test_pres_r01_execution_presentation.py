@@ -65,12 +65,14 @@ def test_non_tty_ci_verbose_and_external_surfaces_are_plain(monkeypatch) -> None
     assert explicit.hides_raw_output is False
 
 
-def test_interactive_tty_prefers_textual_without_importing_it_eagerly(monkeypatch) -> None:
+def test_interactive_tty_prefers_native_rich_without_importing_textual(monkeypatch) -> None:
     monkeypatch.setattr("devtool.execution_presentation.textual_available", lambda: True)
     decision = select_execution_presentation(_console(), env={}, stdin=_TTY())
-    assert decision.backend == "textual"
+    assert decision.backend == "rich"
     assert decision.interactive is True
-    assert decision.hides_raw_output is True
+    assert decision.hides_raw_output is False
+    explicit = select_execution_presentation(_console(), env={"DEVTOOL_EXECUTION_PRESENTATION": "textual"}, stdin=_TTY())
+    assert explicit.backend == "textual" and explicit.hides_raw_output
 
 
 def test_controller_routes_snapshots_lines_and_cancel_callback(monkeypatch) -> None:
@@ -98,7 +100,7 @@ def test_controller_routes_snapshots_lines_and_cancel_callback(monkeypatch) -> N
 
     controller = ExecutionPresentationController(
         _console(),
-        env={},
+        env={"DEVTOOL_EXECUTION_PRESENTATION": "textual"},
         stdin=_TTY(),
         presenter_factory=lambda decision: Presenter(),
     )
@@ -121,7 +123,7 @@ def test_sync_controller_never_starts_textual_terminal_driver_in_background(monk
     """Regression for Termux/Linux signal registration from the R01 presenter thread."""
     monkeypatch.setattr("devtool.execution_presentation.textual_available", lambda: True)
     with patch("devtool.execution_presentation.build_textual_execution_app") as build_app:
-        controller = ExecutionPresentationController(_console(), env={}, stdin=_TTY())
+        controller = ExecutionPresentationController(_console(), env={"DEVTOOL_EXECUTION_PRESENTATION": "textual"}, stdin=_TTY())
         controller.start({"command": "artifact validation", "detail": "running"})
         assert controller.decision.backend == "plain"
         assert controller.hides_raw_output is False
@@ -136,7 +138,7 @@ def test_worker_thread_presentation_fails_closed_to_plain_without_traceback(monk
 
     def worker() -> None:
         try:
-            controller = ExecutionPresentationController(_console(), env={}, stdin=_TTY())
+            controller = ExecutionPresentationController(_console(), env={"DEVTOOL_EXECUTION_PRESENTATION": "textual"}, stdin=_TTY())
             controller.start({"command": "validator", "detail": "worker thread"})
             results["backend"] = controller.decision.backend
             results["reason"] = controller.decision.reason

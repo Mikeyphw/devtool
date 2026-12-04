@@ -87,3 +87,12 @@ exact-head run). The latter is read-only remote adoption, not permission to
 start, dispatch or rerun CI. Preserve historical worktree, receipts and
 archives. `PASS_CI24_VERIFIED` is not formal release qualification and does not
 transfer the historical run's qualification to the new hotfix source.
+
+## Batch J — M36 private milestone
+
+Batch I merged through PR #67. The [M36 controller checkpoint](tlo/M36_LIVE_CONTROLLER.md)
+converges the native inline execution, overlay and CI terminal owners. Follow
+[the staged execution rule](tlo/MILESTONE_EXECUTION_RULES.md) and
+[the cumulative progress record](tlo/roadmap-progress.json). M37 restores measured native telemetry and bounded inspection through the same controller;
+see [M37 telemetry checkpoint](tlo/M37_EXECUTION_TELEMETRY.md). M38 has a [private navigation checkpoint](tlo/M38_NAVIGATION.md); final
+consolidated Batch J qualification and delivery remain pending.

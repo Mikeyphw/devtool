@@ -1,0 +1,7 @@
+# M37 — native execution telemetry and inspection
+
+Private Batch J milestone on M36 `6a141955eedfa7433ab2f98a0e82ea27852995bf`. The shared foreground controller reads actual native tracker snapshots and exact EXO run/node/process observations; it neither acquires a second terminal nor introduces remote polling, writes or orchestration. The runner and hook bind phase positions, actual PID and available log path. Stage position is not work completion. Unknown or inconsistent work totals remain indeterminate; synthetic process-exit finalization does not replace measured work. Test counters, task and assembly counts and diagnostics come from existing parser evidence; a child return is not validation or release acceptance.
+
+Inspection selects the current command's actual EXO process attempt and direct child nodes, not an unrelated latest global run. Child rows and sanitized preview lines are bounded. Actual byte reads advance last-output time; heartbeat text does not. The native durable log remains authoritative. Explicit Textual/plain routes and M36 exclusive terminal ownership are preserved. Navigation and viewport interaction remain M38 scope.
+
+Local qualification covers generic/pytest, npm, .NET and hosted Gradle protocol-shaped parser fixtures, invalid and indeterminate observations, attempt isolation, redaction, bounded buffers, and real native PTY progress before child exit (zero/nonzero). No local Gradle invocation. Linux PTY observations are not physical Termux acceptance. Full-source and final native package qualification remain M38 obligations.

@@ -78,7 +78,7 @@ class RichMonitorTests(unittest.TestCase):
         for key in ('j','enter','v','l','r','k'):
             m.key(key)
         self.assertEqual(m.last,snap)
-        self.assertEqual(m.selected,0)
+        self.assertEqual(m.selected,1)
         self.assertTrue(m.detail)
         self.assertTrue(m.verbose)
         self.assertTrue(m.log_requested)

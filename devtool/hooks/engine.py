@@ -27,6 +27,7 @@ from ..artifacts import (
 from ..console_utils import create_console
 from ..generic_progress import GenericProgressTracker
 from ..execution_presentation import ExecutionPresentationController
+from ..live_controller import native_child_handoff
 from ..logstore import write_log
 from ..models import Issue, OperationResult
 from ..federation_ownership import federation_operational_owner_from_environment
@@ -52,6 +53,7 @@ def _heartbeat_seconds(env: dict[str, str]) -> float:
     return max(0.0, min(value, 3600.0))
 
 
+@native_child_handoff
 def _run_live_with_events(
     command: list[str],
     *,
@@ -104,165 +106,200 @@ def _run_live_with_events(
             env=presentation_env,
         )
         tracker.update_callback = presentation.update
-        presentation.start(tracker.snapshot())
-
+    proc = None
     try:
-        proc = subprocess.Popen(
-            command,
-            cwd=cwd,
-            env=child_env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.PIPE if stdin_text is not None else None,
-            text=True,
-            bufsize=1,
-            start_new_session=True,
-            pass_fds=(event_w,),
-        )
-        os.close(event_w)
+        if presentation is not None:
+            presentation.start(tracker.snapshot())
+        try:
+            proc = subprocess.Popen(
+                command,
+                cwd=cwd,
+                env=child_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.PIPE if stdin_text is not None else None,
+                text=True,
+                bufsize=1,
+                start_new_session=True,
+                pass_fds=(event_w,),
+            )
+            os.close(event_w)
+            if execution_adapter is not None:
+                execution_adapter.process_started(pid=proc.pid, argv=command, cwd=str(cwd))
+        except OSError as exc:
+            return 127, str(exc), tracker, test_events
+
+        if presentation is not None:
+            def native_observation():
+                if execution_adapter is None:
+                    return {}
+                from ..core.events import get_execution_store
+                from ..execution_telemetry import execution_projection
+                return execution_projection(get_execution_store().snapshot(execution_adapter.run_id),
+                                            run_id=execution_adapter.run_id, node_id=execution_adapter.node_id,
+                                            process_id=execution_adapter.active_process_id)
+
+            bind_context = getattr(presentation, 'bind_context', None)
+            if bind_context is not None:
+                bind_context({'pid': proc.pid}, native_observation)
+
+            def _cancel_hook_process() -> None:
+                if proc.poll() is not None:
+                    return
+                try:
+                    os.killpg(proc.pid, signal.SIGINT)
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        proc.send_signal(signal.SIGINT)
+
+            presentation.set_stop_callback(_cancel_hook_process)
+
+        def reader_fn() -> None:
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    lines.put(line)
+            finally:
+                lines.put(None)
+
+        reader = threading.Thread(target=reader_fn, name=f"devtool-artifact-hook-{proc.pid}", daemon=True)
+        reader.start()
+
+        def event_reader_fn() -> None:
+            from ..test_protocol import parse_line
+            with os.fdopen(event_r, "r", encoding="utf-8", errors="replace") as stream:
+                for raw in stream:
+                    event=parse_line(raw)
+                    if event is not None: test_events.append(event)
+        event_reader=threading.Thread(target=event_reader_fn,name=f"devtool-test-events-{proc.pid}",daemon=True)
+        event_reader.start()
+        if stdin_text is not None and proc.stdin is not None:
+            try:
+                proc.stdin.write(stdin_text)
+                if not stdin_text.endswith("\n"):
+                    proc.stdin.write("\n")
+                proc.stdin.flush()
+            except BrokenPipeError:
+                # A hook can exit or close stdin before consuming the payload.
+                # Drain its output and preserve its exit status and mutation checks.
+                pass
+            finally:
+                with contextlib.suppress(BrokenPipeError):
+                    proc.stdin.close()
+        reader_done = False
+
+        def append(text: str) -> None:
+            output_parts.append(text)
+            if presentation is not None:
+                for raw_line in text.splitlines():
+                    if raw_line:
+                        presentation.output_line(raw_line)
+            if tracker is not None:
+                for raw_line in text.splitlines():
+                    if raw_line:
+                        tracker.update_from_line(raw_line)
+            # Match _run_process_live: an interactive presentation may hide the raw
+            # stream, but redirected/plain/verbose execution remains fully observable.
+            if stream_output or (render_progress and (presentation is None or not presentation.hides_raw_output)):
+                stream = getattr(presentation, "stream_line", None)
+                if stream is None or stream(text) is not True:
+                    print(text, end="", flush=True)
+
+        while True:
+            refresh = getattr(presentation, "refresh", None)
+            if refresh is not None:
+                refresh()
+            now = time.monotonic()
+            if timeout_seconds > 0 and (now - started) >= timeout_seconds and proc.poll() is None:
+                timeout_message = f"{script_label} script timed out after {timeout_seconds} seconds."
+                append(f"\n{timeout_message}\n")
+                with contextlib.suppress(Exception):
+                    os.killpg(proc.pid, signal.SIGTERM)
+                with contextlib.suppress(Exception):
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    with contextlib.suppress(Exception):
+                        proc.kill()
+                    with contextlib.suppress(Exception):
+                        proc.wait(timeout=1.0)
+                reader.join(timeout=0.25)
+                event_reader.join(timeout=0.25)
+                if proc.stdout is not None:
+                    with contextlib.suppress(Exception):
+                        proc.stdout.close()
+                if execution_adapter is not None:
+                    execution_adapter.process_exited(exit_code=124, duration_seconds=max(0.0, time.monotonic() - started), failure_kind="timeout")
+                    execution_adapter.progress(detail=timeout_message)
+                if tracker is not None:
+                    tracker.finish(124)
+                return 124, "".join(output_parts), tracker, test_events
+            try:
+                item = lines.get(timeout=0.1)
+            except queue.Empty:
+                item = ""
+            if item is None:
+                reader_done = True
+            elif item:
+                activity = getattr(presentation, "note_child_output", None)
+                if activity is not None:
+                    activity()
+                last_output_at = time.monotonic()
+                last_heartbeat_at = last_output_at
+                append(item)
+            if proc.poll() is not None and reader_done:
+                break
+            now = time.monotonic()
+            if heartbeat_seconds > 0 and now - last_output_at >= heartbeat_seconds and now - last_heartbeat_at >= heartbeat_seconds:
+                last_heartbeat_at = now
+                elapsed = int(round(now - last_output_at))
+                heartbeat = (
+                    f"Devtool heartbeat: {activity_label} is still running after {elapsed}s without child output. "
+                    "The process was not stopped; set DEVTOOL_COMMAND_HEARTBEAT_SECONDS=0 to disable this heartbeat."
+                )
+                append("\n" + heartbeat + "\n")
+                if execution_adapter is not None:
+                    execution_adapter.progress(detail=f"Still running · {elapsed}s without output")
+        try:
+            rc = proc.wait(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(Exception):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(Exception):
+                proc.kill()
+            rc = 124
+        reader.join(timeout=0.25)
+        event_reader.join(timeout=0.25)
+        if proc.stdout is not None:
+            with contextlib.suppress(Exception):
+                proc.stdout.close()
         if execution_adapter is not None:
-            execution_adapter.process_started(pid=proc.pid, argv=command, cwd=str(cwd))
-    except OSError as exc:
-        os.close(event_r); os.close(event_w)
+            execution_adapter.process_exited(exit_code=rc, duration_seconds=max(0.0, time.monotonic() - started), failure_kind="" if rc == 0 else "hook_process_failure")
+        if tracker is not None:
+            tracker.finish(rc)
+        return rc, "".join(output_parts), tracker, test_events
+    except BaseException:
+        if proc is not None and proc.poll() is None:
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=2)
+        raise
+    finally:
+        if proc is None:
+            for fd in (event_r, event_w):
+                with contextlib.suppress(OSError):
+                    os.close(fd)
         if presentation is not None:
             presentation.stop()
-        return 127, str(exc), tracker, test_events
-
-    if presentation is not None:
-        def _cancel_hook_process() -> None:
-            if proc.poll() is not None:
-                return
-            try:
-                os.killpg(proc.pid, signal.SIGINT)
-            except Exception:
-                with contextlib.suppress(Exception):
-                    proc.send_signal(signal.SIGINT)
-
-        presentation.set_stop_callback(_cancel_hook_process)
-
-    def reader_fn() -> None:
-        try:
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                lines.put(line)
-        finally:
-            lines.put(None)
-
-    reader = threading.Thread(target=reader_fn, name=f"devtool-artifact-hook-{proc.pid}", daemon=True)
-    reader.start()
-
-    def event_reader_fn() -> None:
-        from ..test_protocol import parse_line
-        with os.fdopen(event_r, "r", encoding="utf-8", errors="replace") as stream:
-            for raw in stream:
-                event=parse_line(raw)
-                if event is not None: test_events.append(event)
-    event_reader=threading.Thread(target=event_reader_fn,name=f"devtool-test-events-{proc.pid}",daemon=True)
-    event_reader.start()
-    if stdin_text is not None and proc.stdin is not None:
-        try:
-            proc.stdin.write(stdin_text)
-            if not stdin_text.endswith("\n"):
-                proc.stdin.write("\n")
-            proc.stdin.flush()
-        except BrokenPipeError:
-            # A hook can exit or close stdin before consuming the payload.
-            # Drain its output and preserve its exit status and mutation checks.
-            pass
-        finally:
-            with contextlib.suppress(BrokenPipeError):
-                proc.stdin.close()
-    reader_done = False
-
-    def append(text: str) -> None:
-        output_parts.append(text)
-        if presentation is not None:
-            for raw_line in text.splitlines():
-                if raw_line:
-                    presentation.output_line(raw_line)
-        if tracker is not None:
-            for raw_line in text.splitlines():
-                if raw_line:
-                    tracker.update_from_line(raw_line)
-        # Match _run_process_live: an interactive presentation may hide the raw
-        # stream, but redirected/plain/verbose execution remains fully observable.
-        if stream_output or (render_progress and (presentation is None or not presentation.hides_raw_output)):
-            print(text, end="", flush=True)
-
-    while True:
-        now = time.monotonic()
-        if timeout_seconds > 0 and (now - started) >= timeout_seconds and proc.poll() is None:
-            timeout_message = f"{script_label} script timed out after {timeout_seconds} seconds."
-            append(f"\n{timeout_message}\n")
-            with contextlib.suppress(Exception):
-                os.killpg(proc.pid, signal.SIGTERM)
-            with contextlib.suppress(Exception):
-                proc.terminate()
-            try:
-                proc.wait(timeout=2.0)
-            except Exception:
-                with contextlib.suppress(Exception):
-                    os.killpg(proc.pid, signal.SIGKILL)
-                with contextlib.suppress(Exception):
-                    proc.kill()
-                with contextlib.suppress(Exception):
-                    proc.wait(timeout=1.0)
-            reader.join(timeout=0.25)
-            event_reader.join(timeout=0.25)
-            if proc.stdout is not None:
-                with contextlib.suppress(Exception):
-                    proc.stdout.close()
-            if execution_adapter is not None:
-                execution_adapter.process_exited(exit_code=124, duration_seconds=max(0.0, time.monotonic() - started), failure_kind="timeout")
-                execution_adapter.progress(detail=timeout_message)
-            if tracker is not None:
-                tracker.finish(124)
-            if presentation is not None:
-                presentation.stop()
-            return 124, "".join(output_parts), tracker, test_events
-        try:
-            item = lines.get(timeout=0.1)
-        except queue.Empty:
-            item = ""
-        if item is None:
-            reader_done = True
-        elif item:
-            last_output_at = time.monotonic()
-            last_heartbeat_at = last_output_at
-            append(item)
-        if proc.poll() is not None and reader_done:
-            break
-        now = time.monotonic()
-        if heartbeat_seconds > 0 and now - last_output_at >= heartbeat_seconds and now - last_heartbeat_at >= heartbeat_seconds:
-            last_heartbeat_at = now
-            elapsed = int(round(now - last_output_at))
-            heartbeat = (
-                f"Devtool heartbeat: {activity_label} is still running after {elapsed}s without child output. "
-                "The process was not stopped; set DEVTOOL_COMMAND_HEARTBEAT_SECONDS=0 to disable this heartbeat."
-            )
-            append("\n" + heartbeat + "\n")
-            if execution_adapter is not None:
-                execution_adapter.progress(detail=f"Still running · {elapsed}s without output")
-    try:
-        rc = proc.wait(timeout=1.0)
-    except subprocess.TimeoutExpired:
-        with contextlib.suppress(Exception):
-            os.killpg(proc.pid, signal.SIGKILL)
-        with contextlib.suppress(Exception):
-            proc.kill()
-        rc = 124
-    reader.join(timeout=0.25)
-    event_reader.join(timeout=0.25)
-    if proc.stdout is not None:
-        with contextlib.suppress(Exception):
-            proc.stdout.close()
-    if execution_adapter is not None:
-        execution_adapter.process_exited(exit_code=rc, duration_seconds=max(0.0, time.monotonic() - started), failure_kind="" if rc == 0 else "hook_process_failure")
-    if tracker is not None:
-        tracker.finish(rc)
-    if presentation is not None:
-        presentation.stop()
-    return rc, "".join(output_parts), tracker, test_events
 
 
 def _run_live(*args, **kwargs):

@@ -11,7 +11,9 @@
       "m31_observation": "LOCAL_VERIFIED",
       "m31_evidence": "Current Library listing matches canonical IDs; exact active pins and snapshot members verified",
       "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m33_evidence": "Canonical v1.130 and active pins verified; retained authority snapshot 146 members; original roadmap preserved."
+      "m33_evidence": "Canonical v1.130 and active pins verified; retained authority snapshot 146 members; original roadmap preserved.",
+      "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m36_evidence": "Current v1.135 contract and applicable pins verified; no governance update."
     },
     {
       "id": "C02",
@@ -22,7 +24,9 @@
       "m31_observation": "PARTIAL_PENDING_OWNER",
       "m31_evidence": "Authenticated main/PR64 still exact; M30 WIP recovered; HF01 owner effects not attested",
       "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m33_evidence": "PR66 exact merged commit/tree reconstructed and verified; private worktree; detailed owner-native receipts still pending."
+      "m33_evidence": "PR66 exact merged commit/tree reconstructed and verified; private worktree; detailed owner-native receipts still pending.",
+      "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m36_evidence": "Exact signed PR #67 merged Git object and tree recovered in dedicated private Batch J worktree; owner receipt and hosted observations retained."
     },
     {
       "id": "C03",
@@ -31,7 +35,9 @@
       "m30_observation": "PARTIAL_PENDING_OWNER",
       "evidence": "HF01 retained exact bytes; no replay; owner native effects unknown",
       "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m33_evidence": "CI24 #46949406185 24/24 and summary PASS; 25 artifacts listed, binary contents unverified; prior G HF01 remains pending."
+      "m33_evidence": "CI24 #46949406185 24/24 and summary PASS; 25 artifacts listed, binary contents unverified; prior G HF01 remains pending.",
+      "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m36_evidence": "PR #67 CI24 run 47209842822: all 24 shards and summary successful; 25 artifacts observed, binary verification not repeated; five post-merge checks pass."
     },
     {
       "id": "C04",
@@ -42,7 +48,9 @@
       "m31_observation": "PARTIAL",
       "m31_evidence": "Python 3.13.5, pytest 9.0.2, Rich, PTY, exact source and py_compile checked; Textual/Zsh/Ruff unavailable",
       "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m33_evidence": "Python 3.13.5, CLI help, actual Textual/Rich from provided wheels, native fixtures and test discovery verified. Ruff, gh, Zsh and physical Termux unavailable."
+      "m33_evidence": "Python 3.13.5, CLI help, actual Textual/Rich from provided wheels, native fixtures and test discovery verified. Ruff, gh, Zsh and physical Termux unavailable.",
+      "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m36_evidence": "Python 3.13.5, offline Ruff 0.17.6, Rich, Textual, pytest, source compilation, CLI, generated references and test discovery verified."
     },
     {
       "id": "C05",
@@ -163,7 +171,9 @@
       "m31_observation": "PARTIAL",
       "m31_evidence": "Shared input lease preserved; nested lease refusal; separate M6 frame convergence pending M36/M42",
       "m32_observation": "DESIGN_REVIEWED",
-      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending",
+      "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m36_evidence": "Three native adapters share ForegroundLiveController / existing InlineLive and optional POSIX lease; explicit Textual and standalone regressions preserved."
     },
     {
       "id": "C16",
@@ -201,7 +211,9 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m31_observation": "PARTIAL",
-      "m31_evidence": "Existing geometry and resize regression suite passes; final integrated viewport not built"
+      "m31_evidence": "Existing geometry and resize regression suite passes; final integrated viewport not built",
+      "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m36_evidence": "Real Linux PTY 28/40/52/60/80/120 widths plus resize; final M38 viewport and physical Termux pending."
     },
     {
       "id": "C20",
@@ -210,7 +222,9 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m31_observation": "PARTIAL",
-      "m31_evidence": "POSIX nested lease and signal/termios restoration passed; full overlay/native prompt ownership remains M36/M40"
+      "m31_evidence": "POSIX nested lease and signal/termios restoration passed; full overlay/native prompt ownership remains M36/M40",
+      "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m36_evidence": "Actual nested runner and hook, exclusive child input, return/failure, SIGINT and SIGTERM restoration; full M40 prompt acceptance pending."
     },
     {
       "id": "C21",
@@ -224,7 +238,9 @@
       "requirement": "NO_COLOR/ascii/unicode/nerd/CI/dumb/non-TTY/plain/JSON and missing Rich fallback preserve primary result; no stray ANSI on machine stdout.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m36_evidence": "Native/explicit Textual/plain/CI/NO_COLOR/dumb routing and machine-safe regressions; complete final carrier parity pending."
     },
     {
       "id": "C23",
@@ -245,14 +261,20 @@
       "requirement": "Real periodic refresh and elapsed/geometry updates during quiet execution; no fake completion/counters/percent or excessive polling.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m36_evidence": "Foreground runner cadence and bounded coalesced output bursts, no new polling; measured work and richer inspection M37 pending.",
+      "m37_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m37_evidence": "Measured work and phase positions separated; unknown totals indeterminate; native refresh and last-byte clock, no new polling."
     },
     {
       "id": "C26",
       "requirement": "Known per-phase and overall counts distinct; Python/pytest, npm, .NET, generic and hosted Gradle telemetry positive/negative/indeterminate; report authority and native exit preserved; no local Gradle.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m37_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m37_evidence": "Native parser fixtures and real pytest PTY; actual return preserved; hosted Gradle events only."
     },
     {
       "id": "C27",
@@ -266,7 +288,9 @@
       "requirement": "Output appears before long-running process exits, or is explicitly accessible live in Output; bounded rendering, durable sanitized full native diagnostics, accurate last output.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m37_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m37_evidence": "Progress visible and native log readable before child exits; bounded redacted preview and actual-byte age; M38 navigation pending."
     },
     {
       "id": "C29",

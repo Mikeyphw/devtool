@@ -122,6 +122,10 @@ class HookExecutionAdapter:
         assert self._runner is not None
         self._runner.process_started(pid=pid, argv=argv, cwd=cwd)
 
+    @property
+    def active_process_id(self) -> str:
+        return self._runner.active_process_id if self._runner is not None else ""
+
     def process_exited(self, *, exit_code: int, duration_seconds: float, failure_kind: str = "", log_path: str = "") -> None:
         if not self.enabled or self._runner is None:
             return

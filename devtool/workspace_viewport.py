@@ -6,7 +6,8 @@ Rendering consumes only native snapshots; it does not poll or change selection.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from collections import deque
 from typing import Any
 
 from rich.cells import cell_len
@@ -33,12 +34,17 @@ def _chunks(line: str, width: int, offset: int = 0):
     used = 0
     for cluster in display_clusters(line,offset=offset):
         cells = cell_len(cluster)
-        if used and used + cells > width:
+        if end > start and used + cells > width:
             yield line[start:end], end
             start = end
             used = 0
         used += cells
         end += len(cluster)
+        if cells > width:
+            # Never split a cluster or let it overflow a one-cell viewport.
+            yield '…', end
+            start = end
+            used = 0
     if end > start:
         yield line[start:end], end
 
@@ -59,6 +65,82 @@ def log_page(lines: Sequence[str], cursor: LogCursor, width: int, height: int) -
                                LogCursor(i+1) if i+1 < len(lines) else None)
                 return output, next_cursor
     return output, None
+
+
+@dataclass
+class FocusViewport:
+    """One page's logical source anchor, independent of terminal geometry.
+
+    The native foreground renderer supplies already sanitized logical rows.
+    The keyboard only changes this local cursor; it cannot fetch evidence.
+    """
+    cursor: LogCursor = field(default_factory=LogCursor)
+    lines: tuple[str, ...] = ()
+    width: int = 1
+    capacity: int = 1
+    reveal_row: int | None = None
+    follow_tail: bool = False
+
+    def update(self, lines: Sequence[str], width: int, capacity: int) -> list[str]:
+        self.lines = tuple(lines)
+        self.width, self.capacity = max(1, width), max(1, capacity)
+        if not self.lines:
+            self.cursor = LogCursor()
+            return []
+        if self.reveal_row is not None:
+            self.cursor = LogCursor(max(0, min(self.reveal_row, len(self.lines)-1)))
+            self.reveal_row = None
+        line = min(max(0, self.cursor.line), len(self.lines)-1)
+        offset = min(max(0, self.cursor.offset), max(0, len(self.lines[line])-1))
+        # A refreshed row may no longer contain the old cluster boundary.
+        pos = 0
+        for cluster in display_clusters(self.lines[line]):
+            if pos + len(cluster) > offset:
+                break
+            pos += len(cluster)
+        self.cursor = LogCursor(line, pos)
+        if self.follow_tail:
+            self.cursor = self._previous(None)
+        return log_page(self.lines, self.cursor, self.width, self.capacity)[0]
+
+    def _previous(self, stop: LogCursor | None) -> LogCursor:
+        recent: deque[LogCursor] = deque(maxlen=self.capacity)
+        last = len(self.lines)-1 if stop is None else min(stop.line,len(self.lines)-1)
+        # Visit only enough preceding source rows to fill a viewport.
+        remaining = self.capacity
+        for number in range(last, -1, -1):
+            line = self.lines[number]
+            if stop is not None and number == stop.line:
+                if not stop.offset:
+                    continue
+                line = line[:stop.offset]
+            offsets: deque[int] = deque(maxlen=remaining)
+            start = 0
+            for _, end in _chunks(line, self.width):
+                offsets.append(start)
+                start = end
+            for offset in reversed(offsets):
+                recent.appendleft(LogCursor(number, offset))
+            remaining -= len(offsets)
+            if remaining <= 0:
+                break
+        return recent[0] if recent else LogCursor()
+
+    def move(self, forward: bool) -> None:
+        self.follow_tail = False
+        self.reveal_row = None
+        if forward:
+            _, next_cursor = log_page(self.lines, self.cursor, self.width, self.capacity)
+            if next_cursor is not None:
+                self.cursor = next_cursor
+        else:
+            self.cursor = self._previous(self.cursor)
+
+    def reset(self) -> None:
+        self.cursor = LogCursor()
+        self.lines = ()
+        self.reveal_row = None
+        self.follow_tail = False
 
 
 def _row(item: Any) -> Mapping[str, Any]:
