@@ -7,6 +7,8 @@ existing delivery_session.adopt_applied, never through another overlay apply.
 """
 from __future__ import annotations
 
+from .overlay_observation import overlay_boundary
+
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -115,6 +117,7 @@ def is_committed_v3(repo: str | Path, overlay: str | Path) -> bool:
                 and records[0]["manifest"].get("schema_version") == 3)
 
 
+@overlay_boundary('evidence','adopt committed native history')
 def adopt_after_apply(repo: str | Path, overlay: str | Path,
                       manifest: Mapping[str, Any], results: Sequence[Any], *,
                       state_root: Path | None = None) -> dict[str, Any] | None:

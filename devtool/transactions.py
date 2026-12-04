@@ -16,6 +16,7 @@ from typing import Any, Literal
 from .process_identity import observe_process, process_start_token as _process_start_token
 from .artifacts import preview_artifact, read_delete_manifest
 from .models import OperationResult
+from .overlay_observation import overlay_boundary, overlay_tick
 from .reservations import ReservationConflict, active_reservations, assert_reservation_available, normalize_paths, reservation_coordinator
 from .xdg import data_dir
 from .federation_ownership import federation_operational_owner_from_environment
@@ -400,6 +401,7 @@ def _cleanup_created_parent_dirs(repo_root: Path, entries: list[dict[str, Any]])
     return removed
 
 
+@overlay_boundary('transaction','checkpoint applied')
 def checkpoint_transaction_applied(transaction_path: str | Path | None) -> None:
     """Record post-apply identities before validation can be deferred.
 
@@ -793,6 +795,7 @@ def _current_git_head(repo_root: Path) -> str:
     return head if rc == 0 else ""
 
 
+@overlay_boundary('transaction','record Git commit')
 def record_transaction_git_commit(
     transaction_path: str | Path | None,
     commit_hash: str,
@@ -1114,6 +1117,7 @@ def affected_paths_from_preview(preview: dict[str, Any]) -> list[str]:
     return paths
 
 
+@overlay_boundary('transaction','allocate native backup')
 def create_apply_transaction(
     repo_root: Path,
     artifact_path: Path,
@@ -1637,6 +1641,7 @@ def resume_transaction_result_publication(transaction_path: str | Path | None) -
     )
 
 
+@overlay_boundary('transaction','integrate and close native transaction')
 def mark_transaction_completed(transaction_path: str | Path | None) -> None:
     if not transaction_path:
         return
@@ -1664,6 +1669,7 @@ def mark_transaction_completed(transaction_path: str | Path | None) -> None:
     _cleanup_transaction_dir(path)
 
 
+@overlay_boundary('transaction','retain changes')
 def abandon_transaction(
     transaction_path: str | Path | None,
     *,
@@ -1709,6 +1715,7 @@ def _delete_path(path: Path) -> None:
         path.unlink(missing_ok=True)
 
 
+@overlay_boundary('transaction','rollback')
 def rollback_transaction(
     transaction_path: str | Path,
     *,
@@ -1755,6 +1762,7 @@ def rollback_transaction(
         _write_transaction_active_marker(path, tx)
 
     def emit_progress(state: str, *, current_path: str = "", completed: int = 0, total: int = 0, error: str = "") -> None:
+        overlay_tick(completed=completed, total=total, unit_label="rollback paths processed")
         if progress_callback is None:
             return
         try:
@@ -2210,6 +2218,7 @@ def mark_transaction_validated(
     _write_transaction_active_marker(path, tx)
 
 
+@overlay_boundary('transaction','pending validation')
 def mark_transaction_pending_validation(
     transaction_path: str | Path | None,
     *,

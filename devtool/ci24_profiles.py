@@ -114,6 +114,8 @@ DECLARATION_PATH = 'config/delivery-ci24.json'
 def _declared_profile(root: Path, source: str, repository: str):
     rows=tree_entries(root,source,DECLARATION_PATH)
     if not rows:
+        from .ci24_receiver import forbid_legacy_downgrade
+        forbid_legacy_downgrade(root,source,repository)
         return None
     row=rows.get(DECLARATION_PATH)
     require(row is not None and len(rows)==1 and row[0]=='100644' and
@@ -122,10 +124,15 @@ def _declared_profile(root: Path, source: str, repository: str):
         value=strict_json(git_bytes(root,'cat-file','blob',row[2]))
     except (ValueError,TypeError,RuntimeError,NativePreflightError):
         raise GitHubActionsError('CI24 provider: invalid committed CI24 declaration') from None
+    if isinstance(value,dict) and type(value.get('schema')) is int and value['schema']==2:
+        from .ci24_receiver import select as select_protocol
+        return select_protocol(root,source,repository,value)
     require(isinstance(value,dict) and set(value)=={'schema','repository','provider'} and
             type(value['schema']) is int and value['schema']==1 and
             isinstance(value['repository'],str) and value['repository'].casefold()==repository.casefold(),
             'invalid committed CI24 declaration identity')
+    from .ci24_receiver import forbid_legacy_downgrade
+    forbid_legacy_downgrade(root,source,repository)
     selected=profile_for(repository)
     require(value['provider']==selected.id,'declared CI24 verifier is not reviewed for this repository')
     return selected
@@ -133,7 +140,10 @@ def _declared_profile(root: Path, source: str, repository: str):
 
 def select(root: Path, source: str, repository: str) -> Profile:
     """Source-bound reviewed selection, with historical implicit selection."""
-    return _declared_profile(root,source,repository) or profile_for(repository)
+    declared=_declared_profile(root,source,repository)
+    if declared is not None:return declared
+    from .ci24_historical import select as historical_select
+    return historical_select(root,source,repository) or profile_for(repository)
 
 
 def tree_entries(root: Path, source: str, *paths: str):
@@ -150,6 +160,12 @@ def tree_entries(root: Path, source: str, *paths: str):
 
 def bind(root: Path, source: str, profile: Profile) -> None:
     declared=_declared_profile(root,source,profile.repository)
+    from .ci24_receiver import is_protocol
+    if is_protocol(profile):
+        found=select(root,source,profile.repository)
+        require(is_protocol(found) and found.id==profile.id and found.binding()==profile.binding(),
+                'committed CI24 policy differs from reviewed verifier')
+        return
     require(declared is None or declared==profile,'committed CI24 declaration differs from reviewed verifier')
     rows=tree_entries(root,source,*(path for path,_ in profile.pins))
     for path,expected in profile.pins:
@@ -167,12 +183,20 @@ def discover(root: Path, source: str, repository: str) -> dict:
     # it never grants admission to a route by its filename or YAML text.
     rows=tree_entries(root,source,'.github/workflows')
     names=sorted(path for path,row in rows.items() if row[1]=='blob' and path.endswith(('.yml','.yaml')))
-    p=PROFILES.get(repository.casefold())
     result={'repository':repository,'source':source,'workflow_candidates':names,'status':'UNREVIEWED','provider':None}
-    if p is None: return result
-    result.update(provider=p.id,workflow=p.workflow,pr_workflow=p.workflow_for('pull_request'),jobs=sorted(p.jobs()),artifacts=sorted(p.artifacts()))
-    try:bind(root,source,p)
-    except (GitHubActionsError,NativePreflightError): result['status']='SOURCE_DRIFT'
+    try:
+        p=select(root,source,repository)
+        event='workflow_dispatch'
+        from .ci24_receiver import is_protocol
+        if is_protocol(p):
+            event='workflow_dispatch' if p.policy['routes']['workflow_dispatch'] else 'pull_request'
+            result.update(p.binding())
+        result.update(provider=p.id,workflow=p.workflow,pr_workflow=p.pr_workflow or p.workflow,
+                      jobs=sorted(p.jobs(event)),artifacts=sorted(p.artifacts()))
+        bind(root,source,p)
+    except (GitHubActionsError,NativePreflightError,ValueError,OSError):
+        if repository.casefold() in PROFILES or tree_entries(root,source,DECLARATION_PATH):
+            result['status']='SOURCE_DRIFT'
     else: result['status']='REVIEWED_SOURCE'
     return result
 
@@ -201,7 +225,7 @@ def blob(root: Path, source: str, path: str, *, limit=2*1024*1024):
     return data
 
 
-def unittest_roster(root: Path, source: str):
+def unittest_roster(root: Path, source: str, *, named_receipts=False):
     """Conservative static inventory of ordinary unittest.TestCase classes.
 
     Reject dynamic loaders, inheritance, imported TestCases and unsupported
@@ -221,10 +245,15 @@ def unittest_roster(root: Path, source: str):
             if isinstance(node,ast.ImportFrom):
                 require(not any(a.name=='*' or a.name.endswith('TestCase') for a in node.names),'imported test classes require review')
             if isinstance(node,ast.ClassDef):
+                if (named_receipts and not node.bases and not node.keywords and not node.decorator_list
+                        and all(isinstance(n,ast.FunctionDef) and not n.name.startswith('test_') and not n.decorator_list for n in node.body)):
+                    continue  # reviewed, non-TestCase helper class; never execute it
                 require(not node.decorator_list and not node.keywords and len(node.bases)==1 and ast.unparse(node.bases[0])=='unittest.TestCase','unsupported unittest inheritance or decorator')
                 methods=[n.name for n in node.body if isinstance(n,ast.FunctionDef) and n.name.startswith('test_')]
                 require(len(methods)==len(set(methods)),'duplicate test method')
                 names.extend(prefix+'.'+node.name+'.'+m for m in methods)
+            elif named_receipts and isinstance(node,ast.If) and ast.unparse(node)=="if __name__ == '__main__':\n    unittest.main()":
+                continue  # inert under discovery; exact conventional entry point
             elif not isinstance(node,(ast.Import,ast.ImportFrom,ast.FunctionDef,ast.Expr,ast.Assign,ast.AnnAssign)):
                 require(False,'unsupported module-level discovery construct')
     require(len(names)>=24 and len(set(names))==len(names),'invalid unittest source roster')

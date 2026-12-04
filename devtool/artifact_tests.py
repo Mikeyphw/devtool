@@ -3,6 +3,7 @@ from __future__ import annotations
 from .artifacts import artifact_validation_refs, artifact_validation_tests
 from .config import SUPPORTED_RUNNERS, load_project_config
 from .models import CommandSpec, OperationResult, Issue
+from .overlay_observation import overlay_boundary
 from .runners import run_specs
 from .test_declarations import command_specs
 
@@ -106,6 +107,7 @@ def _required_result_guard(specs, results, *, dry_run):
     return results
 
 
+@overlay_boundary('validation','declared required tests',optional=True)
 def run_artifact_tests(repo_root, manifest, *, verbose=False, dry_run=False, log_path=None, tasker_progress=None, execution_args=None):
     declarations = artifact_validation_tests(manifest)
     references = artifact_validation_refs(manifest)

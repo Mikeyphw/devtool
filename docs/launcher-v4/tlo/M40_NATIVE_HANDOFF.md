@@ -1,0 +1,9 @@
+# M40 — native prompts, output, cancellation and recovery presentation
+
+The existing native prompt remains the sole owner of stdin, default decision, exception and authorization. The overlay controller releases its foreground lease across native prompt and child boundaries and projects only actual returned decisions. An explicit declined apply is cancelled rather than a successful empty apply; an interrupted/timeout return keeps the actual exit and never manufactures completion. After a handled handoff the existing controller can resume only when it is eligible to own the foreground. A recovery call is not proof of application or a new permission to replay. Actual validation session, revision, rollback return and recovery guidance remain distinct from a committed apply receipt.
+
+The output page retains the last 400 redacted lines (up to 2000 characters per displayed line). Stateful secret redaction precedes storage. The viewport preserves a source-relative anchor when old output is evicted. Native child activity updates output age; synthetic heartbeat notices do not. Native logs and native result codes remain authoritative. No second input reader, confirmation policy, transaction engine or executor is introduced.
+
+Regression coverage: `tests/test_tlo_m40_native_handoff.py`, real PTY accepted/declined apply, original M39 native validation failure and rollback, M36 signal and terminal restoration, M37 telemetry and M38 navigation. Machine-readable, quiet, plain and verbose routes retain native output policy. Physical Termux acceptance remains separate.
+
+Owner-directed CI24 repair DT-20261201-CI24-TARGET-PROFILE is folded into M40 as a shared native protocol repair, not a new presentation scheduler. See [CI24 evidence protocol](CI24_EVIDENCE_PROTOCOL.md). M41 remains the next staged milestone and final Batch K source/package qualification. This milestone is a private source checkpoint, not an installation or remote delivery.
