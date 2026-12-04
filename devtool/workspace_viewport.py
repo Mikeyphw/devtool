@@ -136,6 +136,17 @@ class FocusViewport:
         else:
             self.cursor = self._previous(self.cursor)
 
+    def discard_rows(self, start: int, count: int) -> None:
+        """Retain an anchor when the bounded logical source drops old rows."""
+        if count <= 0:return
+        if self.cursor.line >= start + count:
+            self.cursor = LogCursor(self.cursor.line-count, self.cursor.offset)
+        elif self.cursor.line >= start:
+            self.cursor = LogCursor(start)
+        if self.reveal_row is not None and self.reveal_row >= start:
+            self.reveal_row = max(start,self.reveal_row-count)
+        self.lines = self.lines[:start] + self.lines[start+count:]
+
     def reset(self) -> None:
         self.cursor = LogCursor()
         self.lines = ()

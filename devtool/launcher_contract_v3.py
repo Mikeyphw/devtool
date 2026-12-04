@@ -273,6 +273,15 @@ class NativeCommandRefused(Refused):
 def say(*args: Any) -> None:
     # Rich is presentation only: unmodified native output still owns the record.
     msg=' '.join(str(item) for item in args)
+    try:
+        from .lifecycle_live import lifecycle_notice
+    except ImportError:
+        pass
+    else:
+        if lifecycle_notice(msg):
+            if _ACTIVE_TRANSCRIPT is not None:
+                _ACTIVE_TRANSCRIPT.append(msg+'\n')
+            return
     if (_RICH is not None and _RichText is not None and _RICH.is_terminal
             and 'NO_COLOR' not in os.environ and os.environ.get('CLICOLOR') != '0'
             and os.environ.get('TERM') != 'dumb'):
@@ -378,8 +387,17 @@ def exec_cmd(argv: list[str], *, stage: str, cwd: Path | None = None,
         native_command = None
     context = native_command(stage, argv, env) if native_command else contextlib.nullcontext()
     with context:
-        return _exec_prepared(argv, stage=stage, cwd=cwd, env=env, devtool_root=devtool_root,
-                              timeout=timeout, live=live, tty_live=tty_live)
+        # Inherited native streams must never compete with the parent frame.
+        # The parent retains its view state; native children own their TTY.
+        try:
+            from .lifecycle_live import native_terminal_handoff
+        except ImportError:
+            handoff = contextlib.nullcontext()
+        else:
+            handoff = native_terminal_handoff() if live else contextlib.nullcontext()
+        with handoff:
+            return _exec_prepared(argv, stage=stage, cwd=cwd, env=env, devtool_root=devtool_root,
+                                  timeout=timeout, live=live, tty_live=tty_live)
 
 
 def _exec_prepared(argv, *, stage, cwd, env, devtool_root, timeout, live, tty_live):

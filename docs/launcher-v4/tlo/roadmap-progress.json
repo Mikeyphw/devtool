@@ -2,9 +2,9 @@
   "schema": "devtool.tlo.roadmap-progress.v1",
   "scope": "M30–M50; previous A–G historical statuses unchanged",
   "roadmap_sha256": "ef08a0b491def7e96f64f189db287e38139c69209c75feb7491ac0fb43c67b40",
-  "source_implemented": 8,
+  "source_implemented": 12,
   "independently_accepted": 0,
-  "next": "Qualify the private M38 navigation source and consolidated Batch J package; reconcile the separately pinned shared runner diagnostic repair before delivering the combined scope.",
+  "next": "Qualify consolidated Batch K (M39–M41) and preserve separate owner, hosted and device acceptance; M42 follows Batch K merge.",
   "milestones": [
     {
       "id": "M30",
@@ -84,9 +84,10 @@
       "dependencies": "M31, M34, M35",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M36_LIVE_CONTROLLER.md; tests/test_tlo_m36_live_controller.py; grouped regression and final focused rerun; private WIP exact recovery.",
-      "pending": "Batch J M38, final exact native package qualification, owner application, hosted CI/CI24, physical Termux and release acceptance."
+      "pending": "Native postpublication session receipt, CI24 artifact contents, physical Termux and release acceptance separate.",
+      "merged_evidence": "PR #68; dda7f4566c9d992918212878fa0d3dd2e9aea2c8 / e813666136c9c22d75a7a6c2d5fb18a920b0a1aa; owner native receipt; 7 required workflows PASS; CI24 run 47390072472 all 24 shards + aggregate and 25 artifacts observed; 4 observed post-merge workflows PASS"
     },
     {
       "id": "M37",
@@ -95,47 +96,55 @@
       "dependencies": "M34, M36",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M37_EXECUTION_TELEMETRY.md; tests/test_tlo_m37_execution_telemetry.py; grouped parser/EXO, terminal, hook and lifecycle regression; exact private recovery.",
-      "pending": "M38 navigation, final exact native package qualification, owner application, hosted CI/CI24, physical Termux and release acceptance."
+      "pending": "Native postpublication session receipt, CI24 artifact contents, physical Termux and release acceptance separate.",
+      "merged_evidence": "PR #68; dda7f4566c9d992918212878fa0d3dd2e9aea2c8 / e813666136c9c22d75a7a6c2d5fb18a920b0a1aa; owner native receipt; 7 required workflows PASS; CI24 run 47390072472 all 24 shards + aggregate and 25 artifacts observed; 4 observed post-merge workflows PASS"
     },
     {
       "id": "M38",
       "batch": "J",
       "name": "Vertical pages, navigation, refresh and viewport",
       "dependencies": "M31, M36, M37",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED",
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "MERGED",
       "evidence": "M38_NAVIGATION.md; private source checkpoint and completed targeted regressions; final qualification pending",
-      "pending": "Integrated source review, shared operator diagnostic repair promotion, exact package qualification, owner/hosted/physical acceptance."
+      "pending": "Native postpublication session receipt, CI24 artifact contents, physical Termux and release acceptance separate.",
+      "merged_evidence": "PR #68; dda7f4566c9d992918212878fa0d3dd2e9aea2c8 / e813666136c9c22d75a7a6c2d5fb18a920b0a1aa; owner native receipt; 7 required workflows PASS; CI24 run 47390072472 all 24 shards + aggregate and 25 artifacts observed; 4 observed post-merge workflows PASS"
     },
     {
       "id": "M39",
       "batch": "K",
       "name": "Complete overlay lifecycle presentation",
       "dependencies": "M35, M36, M38",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M39_OVERLAY_LIFECYCLE.md; tests/test_tlo_m39_overlay_lifecycle.py; completed grouped native transaction, real PTY and adoption regressions; private checkpoint",
+      "pending": "M41 overlay-to-delivery transition; consolidated Batch K source/package and owner/hosted/device/release gates."
     },
     {
       "id": "M40",
       "batch": "K",
       "name": "Prompts, output, cancellation and recovery presentation",
       "dependencies": "M36, M37, M39",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M40_NATIVE_HANDOFF.md; CI24_EVIDENCE_PROTOCOL.md; native prompt/output and shared receiver regression tests; private recovery",
+      "pending": "M41 final source/package qualification; actual consumer v2 migration, UX07 owner native reconciliation, hosted/device/release acceptance."
     },
     {
       "id": "M41",
       "batch": "K",
       "name": "Continuous native overlay-to-delivery transition",
       "dependencies": "M39, M40",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M41_LIFECYCLE_TRANSITION.md; tests/test_tlo_m41_lifecycle_live.py; native lifecycle route and real PTY handoff regressions",
+      "pending": "Exact final Batch K qualification; owner native remote/CI24/device acceptance separate. M44 retains native CI24 detail convergence."
     },
     {
       "id": "M42",

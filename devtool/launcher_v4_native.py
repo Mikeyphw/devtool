@@ -164,7 +164,11 @@ def _watch(repo: Path, runtime: Path, m: dict, sid: str, args) -> tuple[int,dict
     data={'required_ci_exit':required_rc,'required_ci_selected':policy is not None,'ci24_selected':args.ci24}
     if args.ci24:
         with boundary('ci24') as complete:
-            ci24_rc, receipt = _ci24(repo,sid,args)
+            # The existing native CI24 tracker still owns its polling and
+            # diagnostic stream; M44 converges its detailed read-only view.
+            from .lifecycle_live import native_terminal_handoff
+            with native_terminal_handoff():
+                ci24_rc, receipt = _ci24(repo,sid,args)
             metadata=ci24_metadata(receipt,sid)
             complete(status='succeeded' if ci24_rc==0 else 'blocked',rc=ci24_rc,metadata=metadata)
         data.update(ci24_exit=ci24_rc,ci24=receipt)
@@ -364,17 +368,29 @@ def execute(args, package: Package) -> tuple[int,dict]:
             return 0,{'session':record,'adopted':False,'operation_replayed':False}
         adopted=v3.native_adopt_committed(repo,runtime,args.recovery_artifact,actual['source_sha'],base=m['delivery']['base'])
         return 0,{'session':session_for(repo,package,entry,adopted['id']),'adopted':True,'operation_replayed':False}
+    historical=None
     if args.ci24 and action in ('apply','deliver'):
+        source=m['source'];post=package.entry(entry)['post_tree']
         # Refuse unsupported or drifted CI24 before any native apply or remote
         # push. The lifecycle route uses the same reviewed provider admission.
         from . import ci24_profiles as providers
-        provider=providers.profile_for(m['source']['repository'])
-        providers.bind(repo,m['source']['source_sha'],provider)
-        require(not set(payload).intersection(dict(provider.pins)), 'CI24 producer changes require separate review')
-        if provider.id==providers.ICERAVEN.id:
-            require(not any(path.startswith('tests/') and path.endswith('.py') for path in payload),
-                    'CI24 unittest roster changes require separate review')
-        if action=='deliver': providers.bind(repo,actual['source_sha'],provider)
+        from .ci24_historical import Profile as HistoricalProfile, select as historical_select
+        from .ci24_receiver import Profile as EvidenceProfile, validate_transition
+        historical=historical_select(repo,actual['source_sha'],m['source']['repository']) if action=='deliver' else None
+        if historical is not None:
+            require(actual['source_tree']==post and _git(repo,'rev-parse','HEAD^')==source['source_sha'],
+                    'historical observation requires the exact already-committed package postimage')
+            providers.bind(repo,actual['source_sha'],historical)
+        else:
+            provider=providers.select(repo,m['source']['source_sha'],m['source']['repository'])
+            require(not isinstance(provider,HistoricalProfile),'historical review cannot authorize fresh apply')
+            providers.bind(repo,m['source']['source_sha'],provider)
+            require(not set(payload).intersection(dict(provider.pins)), 'CI24 producer changes require separate review')
+            if isinstance(provider,EvidenceProfile): validate_transition(repo,m['source']['source_sha'],provider,payload)
+            if provider.id==providers.ICERAVEN.id:
+                require(not any(path.startswith('tests/') and path.endswith('.py') for path in payload),
+                        'CI24 unittest roster changes require separate review')
+            if action=='deliver': providers.bind(repo,actual['source_sha'],provider)
     if action=='apply':
         v3.check_source(repo,m)
         prove_post_tree(repo,m,payload,package.entry(entry)['post_tree'])
@@ -409,8 +425,11 @@ def execute(args, package: Package) -> tuple[int,dict]:
             policy = v3.required_ci_preflight(repo,runtime,m)
             complete(metadata={'policy_present':policy is not None})
         with boundary('deliver') as complete:
-            v3.push_pr(repo,runtime,m,args.session_id)
+            if historical is None:
+                v3.push_pr(repo,runtime,m,args.session_id)
             verify_remote_session(repo,args.session_id)
+            if historical is not None:
+                require((record.get('pr') or {}).get('number')==historical.review['pr_number'], 'historical observation requires the exact original native PR session')
             complete(metadata={'session_id':args.session_id,'head_sha':record['head_sha']})
         rc,observed=_watch(repo,runtime,m,args.session_id,args)
         return rc,{'session':session_for(repo,package,entry,args.session_id),'observation':observed}

@@ -81,16 +81,25 @@ def operate(args, package):
             'hosted deferral requires explicit CI24 observation')
     # Resolve recovery only via the native, source-bound recovery adapter.
     recovery=recover_package(destination,manifest,payload,post,approved=False) if exists else None
-    from .ci24_profiles import discover
-    ci24=discover(read_root,source['source_sha'],source['repository'])
+    from .ci24_profiles import discover, select, ICERAVEN
+    from .ci24_historical import select as historical_select
+    from .ci24_receiver import Profile as EvidenceProfile, validate_transition
+    historical=None
+    if args.ci24 and candidate_source is not None and candidate_source!=source['source_sha']:
+        historical=historical_select(read_root,candidate_source,source['repository'])
+    provider_source=candidate_source if historical is not None else source['source_sha']
+    ci24=discover(read_root,provider_source,source['repository'])
     if args.ci24:
         require(ci24['status']=='REVIEWED_SOURCE','CI24 provider not verified; no delivery or deferral')
-        from .ci24_profiles import profile_for, ICERAVEN
-        provider=profile_for(source['repository'])
-        require(not set(payload).intersection(dict(provider.pins)), 'CI24 provider changes require separate review')
-        if provider.id==ICERAVEN.id:
-            require(not any(path.startswith('tests/') and path.endswith('.py') for path in payload),
-                    'CI24 unittest roster changes require separate review')
+        provider=select(read_root,provider_source,source['repository'])
+        if historical is None:
+            from .ci24_historical import Profile as HistoricalProfile
+            require(not isinstance(provider,HistoricalProfile),'historical review cannot authorize fresh apply')
+            require(not set(payload).intersection(dict(provider.pins)), 'CI24 provider changes require separate review')
+            if isinstance(provider,EvidenceProfile): validate_transition(read_root,source['source_sha'],provider,payload)
+            if provider.id==ICERAVEN.id:
+                require(not any(path.startswith('tests/') and path.endswith('.py') for path in payload),
+                        'CI24 unittest roster changes require separate review')
     # Committed candidates have an exclusive continuation/adoption route.
     # Preview it only when native recovery has proved the checkout ready;
     # otherwise recovery owns the decision and the final route is rechecked.
@@ -139,7 +148,8 @@ def operate(args, package):
             obs.degraded = True
     except Exception:
         obs.degraded = True
-    with obs:
+    from .lifecycle_live import lifecycle_display
+    with lifecycle_display(obs), obs:
         for stage in ('startup','runtime','source','preparation-plan','postimage','validation-policy'):
             obs.observed(stage)
         if exists:

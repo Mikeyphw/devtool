@@ -6,6 +6,9 @@ or guessed progress lives here. Rich Live is always inline and terminal-safe.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from contextlib import contextmanager
+import threading
+import time
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -32,9 +35,9 @@ _SECRETS = (
 )
 _SENSITIVE_KEYS = frozenset(('token', 'secret', 'password', 'authorization', 'credential',
                               'private_key', 'api_key', 'client_secret', 'jwt'))
-_FAILURE = frozenset(('failure', 'failed', 'timed_out', 'cancelled', 'canceled', 'error',
+_FAILURE = frozenset(('failure', 'failed', 'interrupted', 'timed_out', 'cancelled', 'canceled', 'error',
                      'checks_failed', 'blocked_trigger', 'blocked_ambiguous', 'refused'))
-_SUCCESS = frozenset(('success', 'passed', 'pass', 'ok', 'completed_successfully',
+_SUCCESS = frozenset(('success', 'succeeded', 'passed', 'pass', 'ok', 'completed_successfully',
                      'required_checks_passed'))
 _RUNNING = frozenset(('in_progress', 'running', 'checks_running', 'queued', 'waiting',
                      'pending', 'requested', 'waiting_registration', 'checks_evidence_pending'))
@@ -311,6 +314,9 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     else:
         status_msg = 'Native commit/session evidence required · no release claim'
     name = {'ci':'PR CHECKS','run':'GITHUB RUN','overlay':'OVERLAY APPLY','execution':'EXECUTION'}[kind]
+    if kind == 'overlay' and source.get('lifecycle_observation') is True:
+        name = 'NATIVE LIFECYCLE'
+        status_msg = 'Native lifecycle receipt · owner, hosted and release gates separate'
     status_label,status_color = _status(state)
     title = Text(f'DEVTOOL · {name}', style='bold')
     title.append('  ' + status_label, style=status_color)
@@ -336,6 +342,10 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         identity.append(_row('Artifact',_facts(source,'artifact_sha256','artifact','artifact_path')))
         if _facts(source,'runtime_sha') is not None:
             identity.append(_row('Runtime',_facts(source,'runtime_sha')))
+        if source.get('elapsed') is not None:
+            identity.append(_row('Elapsed',source['elapsed']))
+        if source.get('run_id'):
+            identity.append(_row('Run',source['run_id']))
     if kind == 'run':
         identity.append(_row('Run',_facts(remote,'id','run_id')))
         identity.append(_row('Attempt',_facts(remote,'run_attempt')))
@@ -381,6 +391,9 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         if detail and i==selected:
             identifier = _facts(item,'id','run_id','phase_id','attempt')
             if identifier is not None:stages.append(_row('    ID',identifier))
+            if kind=='overlay':
+                for key,label in (('attempt','Attempt'),('node_id','Native node'),('exit_code','Native exit'),('elapsed','Observed elapsed'),('unit_label','Measured unit')):
+                    if item.get(key) is not None:stages.append(_row('    '+label,item[key]))
             if kind=='run':
                 for step in (_as_rows(item.get('steps'))[:100] if focus=='stages' else _limited(_as_rows(item.get('steps')),width=width)[:3]):
                     flag,stepstyle = _status(_facts(step,'conclusion','status'))
@@ -427,7 +440,10 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     if not events:events.append(_row('No timestamped native events provided'))
 
     output = [_row('Original stdout/stderr and exit status remain with native command/log')]
-    if kind == 'execution':
+    if kind in ('execution','overlay'):
+        if kind == 'overlay':
+            output.append(_row('Bounded redacted preview', f"{source.get('output_seen',0)} observed lines · {len(log_lines)} retained"))
+            output.append(_row('Last child output',source.get('last_output_age') or 'not observed'))
         output.extend(_row(' ', line) for line in (log_lines[-400:] if focus == 'output' else log_lines[-3:]))
     elif logs:
         if log_error:
@@ -468,6 +484,8 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         proof.append(_row('Transaction',_facts(native,'transaction_id') or _facts(source,'transaction_id') or 'not recorded'))
         proof.append(_row('Commit',_facts(native,'commit') or _facts(source,'commit') or 'not recorded'))
         proof.append(_row('Session',_facts(source,'session_id','native_delivery_session_id') or 'not recorded'))
+        for key,label in (('native_exit','Native result exit'),('rollback_state','Rollback'),('validation_state','Validation'),('recovery_guidance','Recovery'),('validation_session_id','Validation session'),('validation_revision','Validation revision'),('recovered_phases','Recovered phases'),('recovery_result','Native recovery result'),('prompt_state','Last native confirmation'),('execution_sequence','EXO sequence'),('remote_state','Remote delivery'),('required_ci_state','Required CI'),('ci24_state','CI24')):
+            if source.get(key) is not None:proof.append(_row(label,source[key]))
     for key in ('pr_url','pr_head','ci_state'):
         if evidence.get(key) is not None:
             proof.append(_row(key,evidence[key]))
@@ -563,7 +581,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
 
     # Focus pages work for CI, provider runs AND overlays. They are pure
     # projections; only the existing CI monitor handles keyboard/provider GET.
-    # The overlay runner never captures stdin because native prompts own it.
+    # Overlay navigation is leased only within input-free native file loops.
     page_labels={'identity':'IDENTITY','stages':'STAGES','events':'EVENTS',
                  'output':'OUTPUT','evidence':'EVIDENCE'}
     if viewport is not None and height is not None:
@@ -597,7 +615,8 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         limit = max(1, height-3)
         heading = title.copy()
         heading.no_wrap=True;heading.overflow='ellipsis'
-        footer = Text('0–5 · ↑↓ · [] · g/G · a · l · r · q', style='reverse', no_wrap=True, overflow='ellipsis')
+        controls = ('0–5 · ↑↓ · [] · g/G · a · r' if source.get('overlay_navigation') else 'Native input retained · Ctrl+C native interrupt') if kind=='overlay' else '0–5 · ↑↓ · [] · g/G · a · l · r · q'
+        footer = Text(controls, style='reverse', no_wrap=True, overflow='ellipsis')
         if limit == 1:
             return Group(heading)
         capacity = max(1, limit-3)
@@ -670,121 +689,464 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
 
 
 class OverlayLiveProjection(ForegroundLiveController):
-    """Read-only live projection of canonical artifact lifecycle callbacks.
+    """One local view across the actual native overlay invocation.
 
-    The native overlay runner owns all execution, output, rollback, transactions,
-    source validation, outcomes and logs. UI failures NEVER change its verdict.
+    Boundary attempts are observer-local, not synthetic EXO nodes. The native
+    store supplies canonical child rows. No execution result is written here.
+    Input is leased only inside explicitly input-free file mutation loops.
     """
+    _PAGES = ('overview','identity','stages','events','output','evidence')
+
     def __init__(self, *, source: Mapping[str, Any], enabled: bool | None = None,
-                 console: Console | None = None, env: Mapping[str,str] | None = None):
+                 console: Console | None = None, env: Mapping[str,str] | None = None,
+                 auto_start: bool = False):
         from .delivery_rich import terminal_rich_enabled
+        from .workspace_viewport import FocusViewport
         self.enabled = terminal_rich_enabled(env=env) if enabled is None else bool(enabled)
         super().__init__(console or Console())
         self.data = dict(source)
         self.data.setdefault('completion_status', 'in_progress')
-        self.stages: deque[dict[str,Any]] = deque(maxlen=60)
+        self.stages: deque[dict[str,Any]] = deque()
         self.events: deque[dict[str,Any]] = deque(maxlen=30)
         self._broken = False
+        self._opened = False
+        self._finished = False
+        self._prompt_depth = 0
+        self._output = deque(maxlen=400)
+        from .logstore import StreamingLogRedactor
+        self._output_redactor = StreamingLogRedactor()
+        self._output_seen = 0
+        self._last_output_at = None
+        self._auto_start = auto_start
+        self._state_lock = threading.RLock()
+        self._started = time.monotonic()
+        self._next = 0
+        self._active_tokens: list[int] = []
+        self._bound_nodes: set[tuple[str,str]] = set()
+        self._hook_tokens: dict[tuple[str,str],int] = {}
+        self._viewports = {page:FocusViewport() for page in self._PAGES}
+        self.focus = 'stages'
+        self.selected = 0
+        self._selected_id = None
+        self._follow = True
+        self._detail = False
+        self._reveal = True
+        self._navigation = False
+        self._rows: list[dict[str,Any]] = []
+
+    def _native_rows(self) -> list[dict[str,Any]]:
+        run_id = self.data.get('run_id')
+        if not run_id:
+            return []
+        from .core.events import get_execution_store
+        snapshot = get_execution_store().snapshot(run_id)
+        if snapshot is None or snapshot.run_id != run_id:
+            return []
+        self.data['execution_sequence'] = snapshot.last_sequence
+        # The immutable snapshot remains canonical. Never splice another run's
+        # nodes into this invocation or replace a native boundary verdict with
+        # a child hook's success before integrity checks finish.
+        rows = []
+        for node in snapshot.nodes:
+            if (run_id,node.node_id) in self._bound_nodes:
+                continue
+            row = {'name':safe(node.label,limit=180),'status':node.status,
+                   'id':('exo',run_id,node.node_id),'node_id':node.node_id,
+                   'run_id':run_id,'exit_code':node.exit_code}
+            done,total = node.progress.current,node.progress.total
+            if type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
+                row.update(completed=done,total=total)
+            rows.append(row)
+        # Keep active children in the bounded view; native history is unbounded
+        # by presentation and retains earlier rows independently.
+        active = [row for row in rows if row['status']=='running']
+        finished = [row for row in rows if row['status']!='running']
+        return (finished[-80:] + active[-80:])[-160:]
 
     def _render(self) -> BoundedLiveFrame:
-        self.data['stages'] = list(self.stages)
-        self.data['events'] = list(self.events)
-        return BoundedLiveFrame(build_live_view('overlay',self.data,width=self.console.width,height=self.console.height))
+        with self._state_lock:
+            rows = [dict(row) for row in self.stages] + self._native_rows()
+            now = time.monotonic()
+            for row in rows:
+                if 'started_mono' in row:
+                    row['elapsed'] = f"{max(0,row.get('finished_mono',now)-row['started_mono']):.1f}s"
+            matches = [i for i,row in enumerate(rows) if row['id']==self._selected_id]
+            self.selected = matches[0] if matches else max(0,min(self.selected,len(rows)-1))
+            if self._follow and rows:
+                running = [i for i,row in enumerate(rows) if row['status'] in ('running','in_progress')]
+                # Prefer the actual most recently entered native boundary, then
+                # a running child; terminal rows remain reachable on demand.
+                wanted = running[-1] if running else len(rows)-1
+                if wanted != self.selected or not matches:
+                    self.selected = wanted
+                    self._reveal = True
+            if rows:
+                self._selected_id = rows[self.selected]['id']
+            self._rows = rows
+            self.data.update(stages=rows,events=list(self.events),
+                             elapsed=f'{max(0,now-self._started):.1f}s',
+                             overlay_navigation=self._navigation, output_seen=self._output_seen,
+                             last_output_age=None if self._last_output_at is None else f'{max(0,now-self._last_output_at):.1f}s ago')
+            # Preserve the terminal evidence in the last frame, even on a
+            # portrait display whose stage list is much longer than its height.
+            view = build_live_view('overlay',self.data,width=self.console.width,
+                                   height=self.console.height,focus=self.focus,
+                                   selected=self.selected,detail=self._detail,
+                                   viewport=self._viewports[self.focus],
+                                   log_lines=tuple(self._output),
+                                   reveal_selection=self._reveal)
+            self._reveal = False
+            return BoundedLiveFrame(view)
 
     def start(self) -> None:
-        if not self.enabled or self._broken:return
+        if not self.enabled or self._broken or self.live_active:return
         try:
-            # Native apply and hooks retain stdin; do not lease their input.
             self.start_live(self._render)
+            self._opened = True
         except Exception as exc:
             self._warn(exc)
+
+    def identify(self, values: Mapping[str,Any]) -> None:
+        with self._state_lock:
+            for key in ('repository','artifact','artifact_sha256','source_sha','branch'):
+                if values.get(key):
+                    value=safe(values[key],limit=300)
+                    if key=='artifact_sha256' and self.data.get(key) not in (None,'',value):
+                        for field in ('transaction_id','session_id','commit','native_apply_state','validation_state','rollback_state','_committed_binding'):
+                            self.data.pop(field,None)
+                    self.data[key]=value
+        self._refresh()
+
+    def _event(self, name, state, meta=None):
+        meta = meta if isinstance(meta,Mapping) else {}
+        hook = meta.get('hook_event')
+        moment = meta.get('timestamp') or meta.get('at') or (hook.get('ended_at') if isinstance(hook,Mapping) and not meta.get('integrity_failure') else None)
+        self.events.append({'name':safe(name,limit=200),'status':state,
+                            **({'at':safe(moment)} if moment is not None else {'observed_at':datetime.now(timezone.utc).isoformat()}),
+                            'time_origin':'native' if moment is not None else 'observed-callback'})
+
+    def notice(self, message):
+        with self._state_lock:
+            self._event(message,'observed')
+        self._refresh()
+
+    def begin(self, kind, phase, *, observed_start=True):
+        if not self.enabled or self._broken:return None
+        with self._state_lock:
+            self._next += 1
+            token = self._next
+            key = (safe(kind),safe(phase))
+            # Token is stable for this call occurrence, not an EXO identity.
+            row = {'id':token,'stage_key':key,'name':f'{key[0]} · {key[1]}',
+                   'status':'in_progress','attempt':token}
+            if observed_start:row['started_mono']=time.monotonic()
+            if len(self.stages)>=60:
+                old=next((r for r in self.stages if r['status']!='in_progress'),None)
+                if old is not None:
+                    self.stages.remove(old)
+                    self._bound_nodes.discard((old.get('run_id'),old.get('node_id')))
+            self.stages.append(row)
+            self._active_tokens.append(token)
+            if observed_start:self._event(row['name'],'in_progress')
+            self._reveal = self._follow
+        # A native caller can catch an interrupted prompt/child and enter
+        # rollback. Reacquire only at the next actual foreground boundary,
+        # never while a nested native prompt owns input.
+        if self._auto_start and not self.live_active and not self._prompt_depth and not self._finished and self.foreground():
+            self.start()
+        self._refresh()
+        return token
+
+    def _capture_result(self, result):
+        meta = getattr(result,'metadata',None)
+        meta = meta if isinstance(meta,Mapping) else {}
+        identity = safe(meta['transaction_id'],limit=140) if meta.get('transaction_id') else None
+        if identity is not None and self.data.get('transaction_id') not in (None,identity):
+            for field in ('session_id','commit','native_apply_state','validation_state','rollback_state','_committed_binding'):
+                self.data.pop(field,None)
+        for key,target in (('transaction_id','transaction_id'),('native_delivery_session_id','session_id'),('native_apply_state','native_apply_state'),('commit','commit'),('validation_session_status','validation_state')):
+            if meta.get(key) is not None:self.data[target] = safe(meta[key],limit=140)
+        if meta.get('validation_deferred') is True:self.data['validation_state'] = 'deferred'
+        if meta.get('rolled_back_during_apply') is True:
+            self.data['rollback_state'] = 'native rollback returned '+safe(meta.get('rollback_returncode'))
+        receipt = meta.get('rollback_receipt')
+        if isinstance(receipt,Mapping):
+            self.data['rollback_state'] = safe(receipt.get('state'))
+        # Guidance is derived only from actual native metadata. Never
+        # infer recovery success or suggest reapplying a committed artifact.
+        if self.data.get('validation_state') in ('deferred','paused','recovery-required','rollback-failed','rollback-running'):
+            self.data['recovery_guidance']='Inspect native validation session and recovery status; do not replay apply.'
+        if meta.get('rolled_back_during_apply') is True or isinstance(receipt,Mapping):
+            self.data['recovery_guidance']='Inspect native rollback receipt before any retry.'
+        return meta
+
+    def end(self, token, *, results=(), native_value=None, optional=False, error=None):
+        if token is None or not self.enabled or self._broken:return
+        with self._state_lock:
+            row = next((r for r in self.stages if r['id']==token),None)
+            if token in self._active_tokens:self._active_tokens.remove(token)
+            if row is None or row['status']!='in_progress':return
+            row['finished_mono'] = time.monotonic()
+            if error is not None:
+                code=130 if isinstance(error,KeyboardInterrupt) else error.code if isinstance(error,SystemExit) and type(error.code) is int else None
+                state = 'interrupted' if code in (129,130,143) else 'timed_out' if code==124 else 'unverified' if code==0 else 'failure'
+                if code is not None:row['exit_code']=code
+                row['exception_type'] = type(error).__name__
+                meta = {}
+            else:
+                results = list(results)
+                failed = next((r for r in results if getattr(r,'returncode',None) not in (0,None)),None)
+                picked = failed or (results[-1] if results else None)
+                state = ('interrupted' if failed is not None and getattr(failed,'returncode',None)==130 else
+                         'timed_out' if failed is not None and getattr(failed,'returncode',None)==124 else
+                         'failure' if failed is not None else
+                         'skipped' if results and all(getattr(r,'skipped',False) for r in results) else
+                         'success' if results and all(getattr(r,'returncode',None)==0 for r in results) else
+                         'not-selected' if optional and not results else 'returned')
+                meta = {}
+                for result in results:
+                    meta = self._capture_result(result)
+                if picked is not None:
+                    meta = self._capture_result(picked)
+                    code = getattr(picked,'returncode',None)
+                    if type(code) is int:row['exit_code'] = code
+                if isinstance(native_value,Mapping) and native_value.get('transaction_id'):
+                    identity=safe(native_value['transaction_id'])
+                    if self.data.get('transaction_id') not in (None,identity):
+                        for field in ('session_id','commit','native_apply_state','validation_state','rollback_state','_committed_binding'):
+                            self.data.pop(field,None)
+                    self.data['transaction_id'] = identity
+                if row['stage_key']==('evidence','adopt committed native history') and isinstance(native_value,Mapping):
+                    receipt=native_value.get('native_apply')
+                    if isinstance(receipt,Mapping) and receipt.get('state')=='COMMITTED':
+                        commit,session=native_value.get('head_sha'),native_value.get('id')
+                        overlay=native_value.get('overlay')
+                        digest=self.data.get('artifact_sha256')
+                        if (isinstance(commit,str) and re.fullmatch(r'[0-9a-f]{40}',commit)
+                                and isinstance(session,str) and re.fullmatch(r'[0-9a-f]{32}',session)
+                                and receipt.get('commit')==commit and receipt.get('result_commit',commit)==commit
+                                and receipt.get('transaction_status')=='completed' and receipt.get('validation_status')=='ok'
+                                and bool(receipt.get('transaction_id')) and isinstance(digest,str) and re.fullmatch(r'[0-9a-f]{64}',digest)
+                                and receipt.get('artifact_sha256')==digest
+                                and isinstance(overlay,Mapping) and overlay.get('sha256')==digest):
+                            self.data.update(commit=commit,session_id=session,native_apply_state='COMMITTED',
+                                             _committed_binding=(commit,session),transaction_id=safe(receipt.get('transaction_id')))
+                            state='success'
+                if len(results)==1:
+                    node_id,run_id = meta.get('execution_node_id'),meta.get('execution_run_id')
+                    if isinstance(node_id,str) and node_id and run_id==self.data.get('run_id') and (run_id,node_id) not in self._bound_nodes:
+                        self._bound_nodes.add((run_id,node_id))
+                        row.update(node_id=node_id,run_id=run_id)
+            row['status'] = state
+            self._event(row['name'],state,meta)
+            self._reveal = self._follow
+        self._refresh()
 
     def stage(self, kind: str, phase: str, result: Any = None) -> None:
         if not self.enabled or self._broken:return
-        state = ('in_progress' if result is None else
-                 'skipped' if bool(getattr(result,'skipped',False)) else
-                 'success' if getattr(result,'returncode',1)==0 else 'failure')
-        name=f'{safe(kind)} · {safe(phase)}'
         key=(kind,phase)
-        previous=next((row for row in reversed(self.stages) if row.get('stage_key')==key),None)
-        meta=getattr(result,'metadata',None)
-        meta=meta if isinstance(meta,Mapping) else {}
-        node_id=meta.get('execution_node_id')
-        run_id=meta.get('execution_run_id')
-        if node_id and run_id and any(row.get('node_id')==node_id and row.get('run_id')==run_id and row['status']!='in_progress' for row in self.stages):
+        if result is None:
+            if key not in self._hook_tokens:
+                token = self.begin(kind,phase)
+                if token is not None:self._hook_tokens[key]=token
             return
-        if previous is not None:
-            if state=='in_progress' and previous['status']=='in_progress':return
-            if state!='in_progress' and previous['status']!='in_progress':
-                if not node_id or previous.get('node_id')==node_id:return
-        if previous is not None and previous['status']=='in_progress':
-            item=previous
-            item['status']=state
-        else:
-            item={'name':name,'status':state,'stage_key':key,'attempt':(previous['attempt']+1 if previous else 1)}
-            self.stages.append(item)
-        if node_id and run_id:
-            from .core.events import get_execution_store
-            snapshot=get_execution_store().snapshot(run_id)
-            node=snapshot.node(node_id) if snapshot is not None else None
-            if node is not None and node.kind=='artifact-hook':
-                item.update(node_id=node_id,run_id=run_id,hook_status=node.status,process_ids=list(node.process_ids)[-60:])
-        hook=meta.get('hook_event')
-        moment=meta.get('timestamp') or meta.get('at') or (hook.get('ended_at') if isinstance(hook,Mapping) and not meta.get('integrity_failure') else None)
-        self.events.append({'name':item['name'], 'status':state,
-                            **({'at':moment} if moment is not None else {'observed_at':datetime.now(timezone.utc).isoformat()}),
-                            'time_origin':'native' if moment is not None else 'observed-callback'})
+        token = self._hook_tokens.pop(key,None)
+        # Ignore replayed terminal callback only when no new entry exists and
+        # the exact callback already ended. A new start always forms an attempt.
+        if token is None:
+            meta = getattr(result,'metadata',{}) or {}
+            node,run = meta.get('execution_node_id'),meta.get('execution_run_id')
+            if node and run and (run,node) in self._bound_nodes:return
+            previous = next((r for r in reversed(self.stages) if r['stage_key']==(safe(kind),safe(phase))),None)
+            if previous is not None and previous.get('status')!='in_progress' and not node:return
+            token = self.begin(kind,phase,observed_start=False)
+        self.end(token,results=[result])
+
+    def key(self, key):
+        # The keyboard thread only changes local view state. No terminal write,
+        # provider GET, native control, approval, or mutation is reachable here.
+        with self._state_lock:
+            if key in '012345' and len(key)==1:
+                self.focus=self._PAGES[int(key)]
+                if self.focus=='stages':self._reveal=True
+            elif key in ('\t','shift-tab'):
+                self.focus=self._PAGES[(self._PAGES.index(self.focus)+(1 if key=='\t' else -1))%len(self._PAGES)]
+            elif key in ('j','down','k','up') and self.focus=='stages' and self._rows:
+                self._follow=False
+                self.selected=max(0,min(self.selected+(1 if key in ('j','down') else -1),len(self._rows)-1))
+                self._selected_id=self._rows[self.selected]['id'];self._reveal=True
+            elif key in ('j','down',']','k','up','['):
+                self._follow=False;self._viewports[self.focus].move(key in ('j','down',']'))
+            elif key=='g':
+                self._follow=False;self._viewports[self.focus].reset()
+            elif key=='G':
+                self._follow=False;self._viewports[self.focus].follow_tail=True
+            elif key=='a':
+                self._follow=True;self.focus='stages';self._viewports['stages'].follow_tail=False;self._reveal=True
+            elif key in ('enter','right','v'):
+                self._detail=not self._detail;self._reveal=True
+            elif key in ('left','b','\x1b'):
+                self._detail=False;self.focus='stages';self._reveal=True
+            # r is a local redraw request, serviced by the next foreground tick.
+
+    @contextmanager
+    def prompt_display(self):
+        """Nested prompt scopes release the terminal once, never read input."""
+        self._prompt_depth += 1
+        try:
+            with self.suspended():
+                yield
+        finally:
+            self._prompt_depth -= 1
+
+    def prompt_result(self, token, answer):
+        if token is None:return
+        self.end(token, native_value=answer)
+        with self._state_lock:
+            row = next((r for r in self.stages if r['id']==token), None)
+            if row is not None and type(answer) is bool:
+                row['status'] = 'accepted' if answer else 'declined'
+                self.data['prompt_state'] = row['status']
+                self._event(row['name'],row['status'])
+        if self._auto_start and not self.live_active and not self._prompt_depth and not self._finished and self.foreground():
+            self.start()
         self._refresh()
+
+    def recovery_result(self, payload, code):
+        if not isinstance(payload,Mapping) or payload.get('action')!='recover' or type(code) is not int:return
+        with self._state_lock:
+            for key,target in (('session_id','validation_session_id'),('state','validation_state'),('revision','validation_revision')):
+                if payload.get(key) is not None:self.data[target]=safe(payload[key],limit=140)
+            data=payload.get('data');data=data if isinstance(data,Mapping) else {}
+            rollback=data.get('rollback')
+            if isinstance(rollback,Mapping) and type(rollback.get('returncode')) is int:
+                self.data['rollback_state']='native rollback returned '+str(rollback['returncode'])
+            recovered=data.get('recovered_phases')
+            if isinstance(recovered,list):self.data['recovered_phases']=len(recovered)
+            self.data['recovery_guidance']='Inspect the existing validation session and transaction before resuming; do not replay apply.'
+            self.data['recovery_result']='returned' if code==0 else 'recovery-required'
+            self._event('Native recovery returned',self.data['recovery_result'])
+        self._refresh()
+
+    def note_child_output(self):
+        with self._state_lock:
+            self._last_output_at = time.monotonic()
+
+    def output_line(self, line):
+        if not self.enabled or self._broken:return
+        with self._state_lock:
+            # Stateful redaction before storage, including split PEM blocks.
+            for item in self._output_redactor.redact(_ANSI.sub('',str(line))).splitlines():
+                if len(self._output)==self._output.maxlen:
+                    self._viewports['output'].discard_rows(3,1)
+                self._output.append(safe(item,limit=2000))
+                self._output_seen += 1
+        self._refresh(force=False)
+
+    @contextmanager
+    def file_navigation(self):
+        """Only native file loops (no child/prompt) opt in to the key lease."""
+        from .posix_input import KeyboardWorker
+        worker = None
+        if self.live_active and not self._broken and self.foreground():
+            try:
+                worker=KeyboardWorker(self);self._keyboard=worker;worker.start()
+                self._navigation=worker.lease is not None
+                self._refresh()
+            except Exception as exc:
+                self._warn(exc)
+        try:
+            yield
+        finally:
+            try:
+                if worker is not None and self._keyboard is worker:
+                    self._keyboard=None
+                    worker.stop()
+            except Exception as exc:
+                self._warn(exc)
+            finally:
+                self._navigation=False
+                self._refresh()
+
+    def tick(self, *, completed=None,total=None,unit_label="plan entries inspected"):
+        if not self.enabled or self._broken:return
+        with self._state_lock:
+            if type(completed) is int and type(total) is int and 0<=completed<=total and total>0 and self._active_tokens:
+                token=self._active_tokens[-1]
+                row=next((r for r in reversed(self.stages) if r['id']==token),None)
+                if row is not None:row.update(completed=completed,total=total,unit_label=safe(unit_label))
+        self._refresh(force=False)
 
     def finish(self, result: Any) -> None:
+        self.finish_results([result])
+
+    def finish_results(self, results):
         if not self.enabled or self._broken:return
-        code = getattr(result,'returncode',None)
-        self.data['completion_status'] = ('success' if code==0 and not getattr(result,'skipped',False)
-                                          else 'skipped' if getattr(result,'skipped',False)
-                                          else 'failure')
-        self.events.append({'name':safe(getattr(result,'name','native operation')),
-                            'status':self.data['completion_status'],
-                            'observed_at':datetime.now(timezone.utc).isoformat(),'time_origin':'observed-callback'})
-        metadata = getattr(result,'metadata',None)
-        if isinstance(metadata,Mapping):
-            if metadata.get('transaction_id') is not None:
-                self.data['transaction_id'] = metadata['transaction_id']
-            if metadata.get('native_delivery_session_id') is not None:
-                self.data['session_id'] = metadata['native_delivery_session_id']
-            for key in ('native_apply_state', 'commit'):
-                if metadata.get(key) is not None:
-                    self.data[key] = metadata[key]
-        if self.data['completion_status'] == 'success' and not (
-                re.fullmatch(r'[0-9a-f]{40}',str(self.data.get('commit') or '')) and
-                re.fullmatch(r'[0-9a-f]{32}',str(self.data.get('session_id') or '')) and
-                self.data.get('native_apply_state')=='COMMITTED'):
-            self.data['completion_status'] = 'APPLY_RETURNED_COMMIT_SESSION_UNVERIFIED'
-            self.events[-1]['status'] = self.data['completion_status']
+        with self._state_lock:
+            results=list(results)
+            failed=next((r for r in results if getattr(r,'returncode',None) not in (0,None)),None)
+            for result in results:self._capture_result(result)
+            code=getattr(failed or (results[-1] if results else None),'returncode',None)
+            if type(code) is int:self.data['native_exit']=code
+            state=('interrupted' if failed is not None and code in (130,143,129) else 'cancelled' if failed is not None and self.data.get('prompt_state')=='declined' and getattr(failed,'name',None) in ('apply-cancelled','artifact-cancelled') else 'timed_out' if failed is not None and code==124 else 'failure' if failed is not None else 'skipped' if results and all(getattr(r,'skipped',False) for r in results) else
+                   'success' if results and all(getattr(r,'returncode',None)==0 for r in results) else 'unverified')
+            if state=='success' and self.data.get('validation_state')=='deferred':state='VALIDATION_DEFERRED'
+            if state=='success' and not (re.fullmatch(r'[0-9a-f]{40}',str(self.data.get('commit') or '')) and
+                   re.fullmatch(r'[0-9a-f]{32}',str(self.data.get('session_id') or '')) and self.data.get('native_apply_state')=='COMMITTED'
+                   and self.data.get('_committed_binding')==(self.data.get('commit'),self.data.get('session_id'))):
+                state='APPLY_RETURNED_COMMIT_SESSION_UNVERIFIED'
+            self.data['completion_status']=state
+            self._finished=True
+            self._event('Native operation returned',state)
+            # Incomplete start/end callbacks remain explicitly unobserved,
+            # never converted to success by a zero aggregate return.
+            for row in self.stages:
+                if row['status']=='in_progress':row['status']='unverified'
+            self._active_tokens.clear();self._hook_tokens.clear()
+            self.focus='evidence';self._viewports['evidence'].reset()
         self._refresh()
 
-    def _refresh(self) -> None:
+    def finish_return(self, code):
+        with self._state_lock:
+            self._finished=True
+            self.data['native_exit']=code
+            self.data['completion_status']='interrupted' if code in (130,143,129) else 'timed_out' if code==124 else 'failure' if code else 'unverified'
+            self._event('Native CLI returned without aggregate result',self.data['completion_status'])
+            for row in self.stages:
+                if row['status']=='in_progress':row['status']='unverified'
+            self._active_tokens.clear();self._hook_tokens.clear()
+            self.focus='evidence';self._viewports['evidence'].reset()
+        self._refresh()
+
+    def abort(self, error):
+        with self._state_lock:
+            code=130 if isinstance(error,KeyboardInterrupt) else error.code if isinstance(error,SystemExit) and type(error.code) is int else None
+            if code is not None:self.data['native_exit']=code
+            self.data['completion_status']='interrupted' if code in (130,143,129) else 'timed_out' if code==124 else 'unverified' if code==0 else 'failure'
+            self._finished=True
+            for row in self.stages:
+                if row['status']=='in_progress':row['status']=self.data['completion_status']
+            self._active_tokens.clear();self._hook_tokens.clear()
+            self._event(type(error).__name__,self.data['completion_status'])
+            self.focus='evidence'
+        self._refresh()
+
+    def _refresh(self, *, force=True) -> None:
         if self._live is None or self._broken:return
         try:
-            # A native overlay may continue through a Termux zoom/resize.
-            # Read the PTY directly, not potentially stale COLUMNS/LINES.
-            self.refresh_live(self._render)
-        except Exception as exc:
-            self._warn(exc)
+            if force:self.refresh_live(self._render)
+            else:self.refresh_live(self._render,force=False)
+        except Exception as exc:self._warn(exc)
 
     def _warn(self, exc: BaseException) -> None:
         self._broken = True
-        try:
-            self.close()
-        finally:
-            print('M6_PRESENTATION_WARNING '+type(exc).__name__+
-                  '; native execution/result unaffected',file=sys.stderr,flush=True)
+        try:self.close()
+        finally:print('M6_PRESENTATION_WARNING '+type(exc).__name__+'; native execution/result unaffected',file=sys.stderr,flush=True)
 
     def close(self) -> None:
         if self._live is not None:
             try:self.close_live()
-            except Exception as exc:
-                print('M6_PRESENTATION_WARNING '+type(exc).__name__+
-                      '; native execution/result unaffected',file=sys.stderr,flush=True)
+            except Exception as exc:print('M6_PRESENTATION_WARNING '+type(exc).__name__+'; native execution/result unaffected',file=sys.stderr,flush=True)
 
 
 __all__ = ['safe','icon_mode','log_page_size','log_display_rows','shared_panel','build_live_view','BoundedLiveFrame','OverlayLiveProjection']

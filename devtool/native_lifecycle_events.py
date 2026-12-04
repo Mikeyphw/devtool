@@ -37,9 +37,9 @@ def _id(value: object) -> str | None:
 def _exit(exc: BaseException) -> tuple[int, str]:
     if isinstance(exc, KeyboardInterrupt):
         return 130, 'cancelled'
-    code = getattr(exc, 'returncode', None)
+    code = exc.code if isinstance(exc, SystemExit) else getattr(exc, 'returncode', None)
     if type(code) is int:
-        return code, 'failed' if code != 130 and code != -2 else 'cancelled'
+        return code, 'cancelled' if code in (129, 130, 143, -1, -2, -15) else 'failed'
     return 2, 'blocked'
 
 
@@ -112,7 +112,7 @@ def presentation_snapshot(snapshot, *, limit: int = 60) -> dict:
                      'child_journal_sequence': node.metadata.get('child_journal_sequence'),
                      'time_origin': node.metadata.get('time_origin'),
                      'receipt': {k: node.metadata[k] for k in ('session_id', 'commit', 'transaction_id',
-                                  'history_id', 'operation_id', 'run_id', 'run_attempt', 'head_sha', 'validation_step', 'source_tree', 'artifact_sha256', 'provider_runs', 'provider_state', 'source_sha')
+                                  'history_id', 'operation_id', 'run_id', 'run_attempt', 'head_sha', 'validation_step', 'source_tree', 'artifact_sha256', 'provider_runs', 'provider_state', 'source_sha', 'native_apply_state', 'transaction_status', 'validation_status')
                                  if k in node.metadata}})
     return {'schema': 'devtool.native-execution-view.v1', 'run_id': snapshot.run_id,
             'sequence': snapshot.last_sequence, 'status': snapshot.status,
@@ -135,6 +135,7 @@ class LifecycleObservation:
         self.start_time = time.monotonic()
         self.degraded = False
         self.command_count = 0
+        self.presentation = None
         self.directory = directory
         self.subscriber = (ExecutionProjectionSubscriber(store=self.bus.execution_store,
                             run_id=self.run_id, directory=directory, history_directory=history)
@@ -146,6 +147,12 @@ class LifecycleObservation:
             self.bus.publish(event)
         except Exception:
             self.degraded = True
+        if self.presentation is not None:
+            try:
+                self.presentation.refresh_observation()
+            except Exception:
+                # Rendering failures cannot change the native outcome.
+                pass
 
     def _metadata(self, **extra) -> dict:
         return {'source_commit': self.binding['source_sha'], 'source_tree': self.binding['source_tree'],

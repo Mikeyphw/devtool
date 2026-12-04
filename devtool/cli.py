@@ -28,6 +28,8 @@ from typing import Any, Sequence
 from rich.console import Console
 from rich.prompt import Confirm
 
+from .overlay_observation import (overlay_invocation, overlay_boundary, overlay_identity, overlay_hook,
+                                  overlay_status, finish_overlay, finish_overlay_return, native_prompt_display, native_confirm, overlay_recovery_result)
 from .ai_prompt import render_ai_prompt, resolve_ai_prompt_options
 from .affected import AffectedSelectionError, analyze_affected_targets
 from .apply_notifications import notify_apply_finished
@@ -2726,13 +2728,14 @@ def _resolve_prompted_failure_action(args: argparse.Namespace, action: str, *, p
         return action
     if not _validation_console_enabled(args) or not getattr(sys.stdin, "isatty", lambda: False)():
         return "pause"
-    console.print(f"[bold yellow]Validation failed at {phase_label}.[/bold yellow]")
-    if Confirm.ask("Roll back the applied changes now?", default=False, console=console):
-        return "rollback"
-    if Confirm.ask("Detach the rollback point and keep the applied changes without a validation verdict?", default=False, console=console):
-        return "keep"
-    console.print("[yellow]Validation paused; changes and rollback point were retained.[/yellow]")
-    return "pause"
+    with native_prompt_display():
+        console.print(f"[bold yellow]Validation failed at {phase_label}.[/bold yellow]")
+        if native_confirm(Confirm.ask, "Roll back the applied changes now?", default=False, console=console):
+            return "rollback"
+        if native_confirm(Confirm.ask, "Detach the rollback point and keep the applied changes without a validation verdict?", default=False, console=console):
+            return "keep"
+        console.print("[yellow]Validation paused; changes and rollback point were retained.[/yellow]")
+        return "pause"
 
 
 def _resolve_prompted_validation_retry(
@@ -2751,19 +2754,20 @@ def _resolve_prompted_validation_retry(
         return False
     if verdict not in {"resource-failed", "environment-failed", "timed-out"}:
         return False
-    console.print(f"[bold yellow]{phase_label} stopped with {verdict.replace('-', ' ')}.[/bold yellow]")
-    if memory_guard_invoked:
-        return Confirm.ask(
-            f"Retry {phase_label} now with memory guard disabled?",
-            default=True,
-            console=console,
+    with native_prompt_display():
+        console.print(f"[bold yellow]{phase_label} stopped with {verdict.replace('-', ' ')}.[/bold yellow]")
+        if memory_guard_invoked:
+            return native_confirm(Confirm.ask,
+                f"Retry {phase_label} now with memory guard disabled?",
+                default=True,
+                console=console,
+            )
+        suffix = (
+            f" using {recommended_profile}"
+            if recommended_profile and recommended_profile != "automatic"
+            else ""
         )
-    suffix = (
-        f" using {recommended_profile}"
-        if recommended_profile and recommended_profile != "automatic"
-        else ""
-    )
-    return Confirm.ask(f"Retry {phase_label} now{suffix}?", default=True, console=console)
+        return native_confirm(Confirm.ask, f"Retry {phase_label} now{suffix}?", default=True, console=console)
 
 
 def _attempt_invoked_memory_guard(attempt: object | None) -> bool:
@@ -4719,7 +4723,8 @@ def _apply_terminal_stream_allowed(args: argparse.Namespace) -> bool:
 def _emit_apply_terminal_status(args: argparse.Namespace, message: str, *, force: bool = False) -> None:
     if not force and not bool(getattr(args, "_devtool_apply_terminal_stream", False)):
         return
-    create_console(stderr=True).print(f"[dim]Devtool apply · {message}[/dim]")
+    if not overlay_status(message):
+        create_console(stderr=True).print(f"[dim]Devtool apply · {message}[/dim]")
 
 
 def _terminal_apply_progress_callback(args: argparse.Namespace):
@@ -4760,6 +4765,7 @@ def _terminal_apply_progress_callback(args: argparse.Namespace):
     return _callback
 
 
+@overlay_boundary('validation','native commands',optional=True)
 def _run_specs_for_args(
     config: ProjectConfig,
     specs: list[CommandSpec],
@@ -5718,6 +5724,7 @@ def _finalize_validation_session(
     return results, raw_output
 
 
+@overlay_boundary('validation','resumable session',optional=True)
 def _run_validation_session(
     config: ProjectConfig,
     args: argparse.Namespace,
@@ -6604,6 +6611,7 @@ def _handle_validation_stop_control(config: ProjectConfig, args: argparse.Namesp
     return 0
 
 
+@overlay_boundary('recovery','native validation recovery')
 def _handle_validation_recover(config: ProjectConfig, args: argparse.Namespace) -> int:
     """Recover only provably dead phase owners or resume a journaled rollback."""
 
@@ -6671,10 +6679,12 @@ def _handle_validation_recover(config: ProjectConfig, args: argparse.Namespace) 
         reason="recovery_required" if exit_code else "",
         data=data,
     )
+    overlay_recovery_result(payload,exit_code)
     if _validation_json_requested(args):
         _emit_validation_control_payload(payload, args)
     else:
-        console.print(("[green]" if exit_code == 0 else "[red]") + message + ("[/green]" if exit_code == 0 else "[/red]"))
+        with native_prompt_display():
+            console.print(("[green]" if exit_code == 0 else "[red]") + message + ("[/green]" if exit_code == 0 else "[/red]"))
     return exit_code
 
 
@@ -6848,6 +6858,7 @@ def _handle_validation_finalize(
     )
 
 
+@overlay_boundary('evidence','native history publication')
 def _record_apply_history(config: ProjectConfig, args: argparse.Namespace, results: list[OperationResult]) -> None:
     if args.command not in APPLY_COMMANDS or getattr(args, "validate_only", False) or getattr(args, "preview", False):
         return
@@ -7282,6 +7293,7 @@ def _git_commit_with_optional_log(
 
 
 
+@overlay_boundary('commit','native Git operation')
 def _git_commit_policy_with_optional_log(
     repo_root: Path,
     message: str,
@@ -7369,6 +7381,7 @@ def _artifact_execution_repo_root(
     return config.repo_root
 
 
+@overlay_boundary('commit','policy and finalize hooks',optional=True,appended_results=True)
 def _maybe_commit_after_apply(
     config: ProjectConfig,
     args: argparse.Namespace,
@@ -8944,7 +8957,7 @@ def _show_and_confirm_artifact_manifest(args: argparse.Namespace, manifest: dict
     if not decision.required:
         return
     if console.is_interactive and sys.stdin.isatty():
-        if not Confirm.ask(decision.prompt, default=decision.default, console=console):
+        if not native_confirm(Confirm.ask, decision.prompt, default=decision.default, console=console):
             raise SystemExit(1)
         console.print(artifact_confirmation_text(manifest))
         return
@@ -9032,6 +9045,7 @@ def _append_run_log(log_path: Path | str | None, text: str) -> None:
         pass
 
 
+@overlay_boundary('artifact','prepare and apply')
 def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artifact: object, *, log_path: Path | str | None = None, tasker_progress: TaskerProgressSink | None = None) -> tuple[list[OperationResult], str]:
     snapshot = "snapshot" in name
     artifact_type = "snapshot" if snapshot else "overlay"
@@ -9176,7 +9190,8 @@ def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artif
     # or snapshot overwrite prompts.  --yes/-y confirms this prompt too.
     preview_only = getattr(args, "preview", False) or (getattr(args, "diff", False) and not getattr(args, "interactive", False))
     try:
-        _show_and_confirm_artifact_manifest(args, artifact_manifest, confirm=not preview_only, ui_config=config.ui_config)
+        with native_prompt_display():
+            _show_and_confirm_artifact_manifest(args, artifact_manifest, confirm=not preview_only, ui_config=config.ui_config)
     except SystemExit as exc:
         result = OperationResult(
             "artifact-cancelled",
@@ -9190,7 +9205,8 @@ def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artif
         return _return_apply(result, "$ " + " ".join(result.argv) + "\n" + result.output)
 
     try:
-        _ensure_safe_repo(config.repo_root, force=args.force, yes=args.yes, command=name, ui_config=config.ui_config)
+        with native_prompt_display():
+            _ensure_safe_repo(config.repo_root, force=args.force, yes=args.yes, command=name, ui_config=config.ui_config)
     except SystemExit as exc:
         result = OperationResult(
             "apply-cancelled",
@@ -9233,7 +9249,9 @@ def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artif
         if getattr(args, "diff", False) and diff_text:
             console.print(diff_text.rstrip())
         if not getattr(args, "yes", False):
-            if not Confirm.ask("Apply this artifact?", default=True, console=console):
+            with native_prompt_display():
+                confirmed = native_confirm(Confirm.ask, "Apply this artifact?", default=True, console=console)
+            if not confirmed:
                 result = OperationResult(
                     "apply-cancelled",
                     [name, artifact],
@@ -9246,14 +9264,8 @@ def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artif
                 return _return_apply(result, "$ " + " ".join(result.argv) + "\n" + result.output)
 
     _artifact_lifecycle_steps: list[dict[str, object]] = []
-    from .m6_live import OverlayLiveProjection
-    m6_overlay = OverlayLiveProjection(
-        source={'repository':str(config.repo_root),
-                'artifact':str(artifact_path),
-                'artifact_sha256':str(getattr(args,'_devtool_artifact_sha','') or '')},
-        enabled=False if (_machine_safe_execution_presentation(args) or
-                          bool(getattr(args,'trace',False)) or bool(getattr(args,'verbose',False))) else None,
-    )
+    overlay_identity(repository=str(config.repo_root), artifact=str(artifact_path),
+                     artifact_sha256=str(getattr(args,'_devtool_artifact_sha','') or ''))
     render_hook_progress, stream_hook_output = _artifact_hook_presentation(args)
 
     def _artifact_lifecycle_progress(kind: str, phase: str, result: OperationResult | None) -> None:
@@ -9265,7 +9277,7 @@ def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artif
                     argv=[f"artifact-{kind}", phase, artifact],
                     metadata={"validation_phase_name": display, "hook_kind": kind, "hook_phase": phase},
                 )
-            m6_overlay.stage(kind, phase, None)
+            overlay_hook(kind, phase, None)
             return
         result.metadata.setdefault("validation_phase_name", display)
         result.metadata.setdefault("hook_kind", kind)
@@ -9281,7 +9293,7 @@ def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artif
         })
         if tasker_progress is not None:
             tasker_progress.phase_finished(result)
-        m6_overlay.stage(kind, phase, result)
+        overlay_hook(kind, phase, result)
 
     _previous_transaction_commit_mode = os.environ.get("DEVTOOL_TRANSACTION_COMMIT_MODE")
     _previous_transaction_isolation = os.environ.get("DEVTOOL_TRANSACTION_ISOLATION")
@@ -9289,7 +9301,6 @@ def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artif
     os.environ["DEVTOOL_TRANSACTION_COMMIT_MODE"] = str(getattr(args, "commit_mode", "none") or "none")
     os.environ["DEVTOOL_TRANSACTION_ISOLATION"] = str(getattr(args, "isolation", "worktree") or "worktree")
     os.environ["DEVTOOL_PRESERVE_DIRTY_REQUESTED"] = "1" if bool(getattr(args, "preserve_dirty", False)) else "0"
-    m6_overlay.start()
     try:
         if name in {"apply-overlays", "aos"}:
             result = apply_overlay_bundle(
@@ -9334,9 +9345,11 @@ def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artif
                 log_path=log_path,
                 preview=preview,
                 ignore_checksum=bool(getattr(args, "ignore_checksum", False)),
+                lifecycle_progress=_artifact_lifecycle_progress,
+                render_hook_progress=render_hook_progress,
+                stream_hook_output=stream_hook_output,
                 resolved_plan=getattr(args, "_devtool_resolved_artifact_plan_object", None),
             )
-        m6_overlay.finish(result)
     finally:
         if _previous_transaction_commit_mode is None:
             os.environ.pop("DEVTOOL_TRANSACTION_COMMIT_MODE", None)
@@ -9350,7 +9363,6 @@ def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artif
             os.environ.pop("DEVTOOL_PRESERVE_DIRTY_REQUESTED", None)
         else:
             os.environ["DEVTOOL_PRESERVE_DIRTY_REQUESTED"] = _previous_preserve_dirty
-        m6_overlay.close()
     if result.metadata:
         transaction_path = str(result.metadata.get("transaction_path") or "").strip()
         transaction_repo_root = str(result.metadata.get("transaction_repo_root") or "").strip()
@@ -9419,6 +9431,7 @@ def _run_apply(config: ProjectConfig, args: argparse.Namespace, name: str, artif
 
 
 
+@overlay_boundary('validation','deferred route')
 def _run_deferred_apply(
     config: ProjectConfig,
     args: argparse.Namespace,
@@ -9547,6 +9560,7 @@ def _run_deferred_apply(
     return results, apply_raw + "\n\n" + deferred.output
 
 
+@overlay_boundary('validation','resumable apply')
 def _run_resumable_apply(
     config: ProjectConfig,
     args: argparse.Namespace,
@@ -10729,6 +10743,7 @@ def _artifact_payload_hashes(artifact: object, *, snapshot: bool) -> dict[str, s
         return {}
 
 
+@overlay_boundary('transaction','postimage verification',optional=True)
 def _verify_applied_artifact_effects(config: ProjectConfig, args: argparse.Namespace) -> OperationResult | None:
     if (
         getattr(args, "dry_run", False)
@@ -10855,6 +10870,7 @@ def _artifact_cleanup_timeout_seconds() -> float:
     return max(5.0, min(value, 300.0))
 
 
+@overlay_boundary('artifact','bounded cleanup',optional=True)
 def _delete_original_artifact_after_apply(
     results: list[OperationResult],
     *,
@@ -11175,6 +11191,7 @@ def _run_transaction_keep_changes(
     return result, raw
 
 
+@overlay_boundary('transaction','complete and publish result')
 def _complete_apply_transaction(
     transaction_path: str | Path,
     *,
@@ -11391,7 +11408,7 @@ def _ensure_safe_repo(repo_root: Path, *, force: bool, yes: bool, command: str, 
         )
         if decision.required:
             if console.is_interactive and sys.stdin.isatty():
-                okay = Confirm.ask(decision.prompt, default=decision.default, console=console)
+                okay = native_confirm(Confirm.ask, decision.prompt, default=decision.default, console=console)
                 if not okay:
                     raise SystemExit(1)
             else:
@@ -11405,7 +11422,7 @@ def _ensure_safe_repo(repo_root: Path, *, force: bool, yes: bool, command: str, 
         )
         if decision.required:
             if console.is_interactive and sys.stdin.isatty():
-                okay = Confirm.ask(decision.prompt, default=decision.default, console=console)
+                okay = native_confirm(Confirm.ask, decision.prompt, default=decision.default, console=console)
                 if not okay:
                     raise SystemExit(1)
             else:
@@ -12079,7 +12096,7 @@ def _federation_command(args: argparse.Namespace) -> int:
             dry_run = bool(getattr(args, "dry_run", False))
             if not dry_run and not (bool(getattr(args, "yes", False)) or bool(getattr(args, "force", False))):
                 if console.is_interactive and sys.stdin.isatty():
-                    if not Confirm.ask(
+                    if not native_confirm(Confirm.ask,
                         "Rollback the selected integrated federation pointer(s) to their validated start commit?",
                         default=False, console=console,
                     ):
@@ -12109,7 +12126,7 @@ def _federation_command(args: argparse.Namespace) -> int:
             apply_changes = bool(getattr(args, "apply", False))
             if apply_changes and not (bool(getattr(args, "yes", False)) or bool(getattr(args, "force", False))):
                 if console.is_interactive and sys.stdin.isatty():
-                    if not Confirm.ask(
+                    if not native_confirm(Confirm.ask,
                         f"Apply federation {action} using the frozen source lock?",
                         default=False, console=console,
                     ):
@@ -12145,7 +12162,7 @@ def _federation_command(args: argparse.Namespace) -> int:
             apply_changes = bool(getattr(args, "apply", False))
             if apply_changes and not (bool(getattr(args, "yes", False)) or bool(getattr(args, "force", False))):
                 if console.is_interactive and sys.stdin.isatty():
-                    if not Confirm.ask(
+                    if not native_confirm(Confirm.ask,
                         "Integrate validated federation result commits into child user branches?",
                         default=False, console=console,
                     ):
@@ -13681,11 +13698,17 @@ def _main_impl(argv: list[str] | None = None) -> int:
         try:
             try:
                 _mark_cli_run_dispatched(args, event_run_id)
-                if bool(getattr(args, "quiet", False)) and not universal_json:
-                    with redirect_stdout(io.StringIO()):
+                overlay_enabled = (_effective_apply_command(args) in (APPLY_COMMANDS | {'validation-recover','vrec'}) and not universal_json
+                                   and not _machine_safe_execution_presentation(args)
+                                   and not any(bool(getattr(args, flag, False)) for flag in ('trace','verbose','preview','dry_run'))
+                                   and not (getattr(args,'diff',False) and not getattr(args,'interactive',False)))
+                with overlay_invocation(args, run_id=event_run_id, enabled=overlay_enabled):
+                    if bool(getattr(args, "quiet", False)) and not universal_json:
+                        with redirect_stdout(io.StringIO()):
+                            code = int(_main_after_parse(raw_argv, parse_argv, passthrough_args, parser, args))
+                    else:
                         code = int(_main_after_parse(raw_argv, parse_argv, passthrough_args, parser, args))
-                else:
-                    code = int(_main_after_parse(raw_argv, parse_argv, passthrough_args, parser, args))
+                    finish_overlay_return(code)
             except BaseException:
                 if emit_build:
                     finalize_execution_run(
@@ -17418,6 +17441,9 @@ def _main_after_parse(
     if stale_recovery_results:
         results = [*stale_recovery_results, *results]
         raw_output = stale_recovery_raw + ("\n\n" + raw_output if raw_output else "")
+
+    if args.command in APPLY_COMMANDS:
+        finish_overlay(results)
 
     validation_api_action = str(getattr(args, "_devtool_validation_api_action", "") or "")
     validation_api_session = getattr(args, "_devtool_validation_final_session", None)

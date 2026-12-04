@@ -15,6 +15,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from .overlay_observation import overlay_boundary
+
 
 class ArtifactSubtype(StrEnum):
     OVERLAY = "overlay"
@@ -763,9 +765,12 @@ def _expected_tree(mutations: MutationSet, subtype: ArtifactSubtype) -> Expected
     return ExpectedFinalTree(tuple(final[path] for path in order), exact=subtype == ArtifactSubtype.SNAPSHOT)
 
 
+
+
 class ArtifactEnvelopeResolver:
     """Compile raw delivery input into one canonical envelope/qualification/plan."""
 
+    @overlay_boundary('artifact','resolve envelope')
     def resolve(self, artifact: str | Path, *, repo_root: str | Path | None = None) -> ArtifactEnvelope:
         from .artifacts import is_overlay_bundle, read_artifact_manifest, resolve_artifact_manifest, resolve_artifact_path
 
@@ -797,6 +802,7 @@ class ArtifactEnvelopeResolver:
             manifest=manifest,
         )
 
+    @overlay_boundary('artifact','qualify envelope')
     def qualify(
         self,
         envelope: ArtifactEnvelope,
@@ -948,6 +954,7 @@ class ArtifactEnvelopeResolver:
             trust_evidence=tuple(dict(item) for item in trust_evidence),
         )
 
+    @overlay_boundary('artifact','compile verified mutation plan')
     def plan(
         self,
         envelope: ArtifactEnvelope,

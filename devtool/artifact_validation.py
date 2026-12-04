@@ -18,10 +18,12 @@ from .artifacts import (
 )
 from .hooks import EmbeddedHookEngine, HookExecutionRequest
 from .models import OperationResult
+from .overlay_observation import overlay_boundary
 
 _ENGINE = EmbeddedHookEngine()
 
 
+@overlay_boundary('hook','embedded validator',optional=True)
 def run_artifact_validation_script(
     repo_root: Path,
     artifact: str | Path,
@@ -86,6 +88,7 @@ def run_artifact_validation_script(
     )
 
 
+@overlay_boundary('hook','finalize',optional=True,phase_argument=True)
 def run_artifact_finalize_script(
     repo_root: Path,
     artifact: str | Path,

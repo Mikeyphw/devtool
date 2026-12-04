@@ -309,7 +309,10 @@ def test_pred_hf02_post_push_competing_ref_refused(session, monkeypatch):
     data, root = session
     probes = iter([None, 'b'*40])
     pushes = []
-    monkeypatch.setattr(target.time, 'sleep', lambda n: pytest.fail('unexpected ref must not be polled'))
+    # Keep the polling sentinel local: subprocess waits use the shared time module.
+    from types import SimpleNamespace
+    monkeypatch.setattr(target, 'time', SimpleNamespace(
+        sleep=lambda n: pytest.fail('unexpected ref must not be polled')))
     with pytest.raises(DeliverySessionError, match='uncertain'):
         target.push(data['id'], yes=True, state_root=root,
                     remote_probe=lambda *a: next(probes), git_push=lambda *a: pushes.append(a) or 0)

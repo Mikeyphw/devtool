@@ -49,6 +49,7 @@ from .npm_progress import NpmProgressTracker, npm_progress_plan
 from .gradle_progress import GradleProgressTracker
 from .execution_presentation import ExecutionPresentationController
 from .live_controller import native_child_handoff
+from .overlay_observation import overlay_boundary, overlay_tick, overlay_output, overlay_output_activity
 from .progress_events import RunnerExecutionAdapter
 from .gradle_reports import collect_report_metadata
 from .test_adapters import (
@@ -1697,6 +1698,7 @@ def _run_process_live(
             live_log_handle = None
 
     def _append_live_log(line: str) -> None:
+        overlay_output(line)
         if live_log_handle is None:
             return
         try:
@@ -2132,6 +2134,10 @@ def _run_process_live(
             return _command_heartbeat_message(command_name, argv, heartbeat_seconds, elapsed)
 
         completion_detector = _dotnet_test_completion_status if completion_idle_grace is not None else None
+        def _note_actual_output():
+            overlay_output_activity()
+            callback=getattr(presentation, "note_child_output", None)
+            if callback is not None:callback()
         if tracker is None:
             active_line_iterator = _iter_process_output_lines(
                 proc,
@@ -2147,7 +2153,7 @@ def _run_process_live(
                 heartbeat_message=_heartbeat_message,
                 go_spool=go_spool,
                 presentation_tick=getattr(presentation, "refresh", None),
-                output_activity=getattr(presentation, "note_child_output", None),
+                output_activity=_note_actual_output,
             )
             for raw_line in active_line_iterator:
                 line = _render_process_line(raw_line)
@@ -2185,7 +2191,7 @@ def _run_process_live(
                 heartbeat_message=_heartbeat_message,
                 go_spool=go_spool,
                 presentation_tick=getattr(presentation, "refresh", None),
-                output_activity=getattr(presentation, "note_child_output", None),
+                output_activity=_note_actual_output,
             )
             for raw_line in active_line_iterator:
                 line = _render_process_line(raw_line)
@@ -4217,6 +4223,7 @@ def _verify_mutation_source_state(execution_root: Path, mutation: object) -> Non
         )
 
 
+@overlay_boundary('artifact','extract verified plan',file_navigation=True)
 def _execute_plan_mutations(
     execution_root: Path,
     artifact_path: Path,
@@ -4256,7 +4263,8 @@ def _execute_plan_mutations(
                 target.unlink()
                 deleted.append(rel)
 
-    for mutation in selected:
+    for inspected, mutation in enumerate(selected):
+        overlay_tick(completed=inspected,total=len(selected))
         if mutation.kind == MutationKind.PRESERVE:
             continue
         if _plan_mutation_is_generated_config(mutation.source_identity):
@@ -4294,6 +4302,7 @@ def _execute_plan_mutations(
         _apply_member_mode(destination, getattr(member, "mode", None))
         applied += 1
 
+    overlay_tick(completed=len(selected),total=len(selected))
     return {"applied": applied, "deleted": deleted, "generated": skipped_generated}
 
 
@@ -4883,7 +4892,7 @@ def _apply_overlay_bundle_impl(
             temp_dir.cleanup()
 
 
-def apply_snapshot(repo_root: Path, artifact: str, *, force: bool = False, yes: bool = False, dry_run: bool = False, log_path: Path | str | None = None, preview: dict | None = None, ignore_checksum: bool = False, skip_artifact_validation: bool = False, resolved_plan: object | None = None) -> OperationResult:
+def apply_snapshot(repo_root: Path, artifact: str, *, force: bool = False, yes: bool = False, dry_run: bool = False, log_path: Path | str | None = None, preview: dict | None = None, ignore_checksum: bool = False, skip_artifact_validation: bool = False, lifecycle_progress: Callable[[str, str, OperationResult | None], None] | None = None, render_hook_progress: bool = False, stream_hook_output: bool = False, resolved_plan: object | None = None) -> OperationResult:
     with preserve_environment_keys((
         "DEVTOOL_TRANSACTION_REPO_ROOT",
         "DEVTOOL_TRANSACTION_PRIMARY_REPO_ROOT",
@@ -4906,7 +4915,7 @@ def apply_snapshot(repo_root: Path, artifact: str, *, force: bool = False, yes: 
                 failure_kind="artifact_failure",
                 metadata={"artifact_path": str(artifact_path)},
             )
-        return _apply_archive(repo_root, artifact_path, argv, delete_artifact=True, snapshot=True, force=force, yes=yes, dry_run=dry_run, log_path=log_path, preview=preview, ignore_checksum=ignore_checksum, resolved_plan=plan)
+        return _apply_archive(repo_root, artifact_path, argv, delete_artifact=True, snapshot=True, force=force, yes=yes, dry_run=dry_run, log_path=log_path, preview=preview, ignore_checksum=ignore_checksum, lifecycle_progress=lifecycle_progress, render_hook_progress=render_hook_progress, stream_hook_output=stream_hook_output, resolved_plan=plan)
 
 
 def _apply_archive(repo_root: Path, artifact_path: Path, argv: list[str], *, delete_artifact: bool, snapshot: bool, force: bool, yes: bool, dry_run: bool, log_path: Path | str | None = None, preview: dict | None = None, ignore_checksum: bool = False, lifecycle_progress: Callable[[str, str, OperationResult | None], None] | None = None, render_hook_progress: bool = False, stream_hook_output: bool = False, resolved_plan: object | None = None) -> OperationResult:
