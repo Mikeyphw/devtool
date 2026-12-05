@@ -112,7 +112,7 @@ def presentation_snapshot(snapshot, *, limit: int = 60) -> dict:
                      'child_journal_sequence': node.metadata.get('child_journal_sequence'),
                      'time_origin': node.metadata.get('time_origin'),
                      'receipt': {k: node.metadata[k] for k in ('session_id', 'commit', 'transaction_id',
-                                  'history_id', 'operation_id', 'run_id', 'run_attempt', 'head_sha', 'validation_step', 'source_tree', 'artifact_sha256', 'provider_runs', 'provider_state', 'source_sha', 'native_apply_state', 'transaction_status', 'validation_status')
+                                  'history_id', 'operation_id', 'run_id', 'run_attempt', 'head_sha', 'validation_step', 'source_tree', 'artifact_sha256', 'provider_runs', 'provider_state', 'source_sha', 'native_apply_state', 'transaction_status', 'validation_status', 'reviewed_merge')
                                  if k in node.metadata}})
     return {'schema': 'devtool.native-execution-view.v1', 'run_id': snapshot.run_id,
             'sequence': snapshot.last_sequence, 'status': snapshot.status,
@@ -468,3 +468,31 @@ def observed_run(argv, **kwargs):
         if check and proc.returncode:
             raise subprocess.CalledProcessError(proc.returncode, argv, output=stdout, stderr=stderr)
         return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+
+
+def lifecycle_observation(graph, runtime, destination, primary=None):
+    """Common protected EXO journal setup for native lifecycle routes."""
+    from .launcher_contract_v3 import safe_env
+    from .native_source_identity import separate
+    from .xdg import state_dir
+    obs = LifecycleObservation(graph)
+    try:
+        env = safe_env(devtool_root=runtime, target_root=destination)
+        root = state_dir(env)
+        projection_root = Path(env.get('DEVTOOL_EXECUTION_PROJECTION_DIR') or env.get('DEVTOOL_EXEC_PROJECTION_DIR') or root/'execution').expanduser()
+        history = Path(env.get('DEVTOOL_EXECUTION_HISTORY_DIR') or env.get('DEVTOOL_EXEC_HISTORY_DIR') or root/'history').expanduser()
+        # Never write into a protected source root or follow a symlink.
+        protected = tuple(p for p in (destination, runtime, primary) if p is not None)
+        def safe_directory(path):
+            return (path.is_absolute() and not any(p.is_symlink() for p in (path, *path.parents))
+                    and all(separate(path, p) for p in protected))
+        if safe_directory(projection_root) and safe_directory(history):
+            from .core.execution_subscribers import ExecutionProjectionSubscriber
+            obs.directory = projection_root / obs.run_id
+            obs.subscriber = ExecutionProjectionSubscriber(store=obs.bus.execution_store, run_id=obs.run_id,
+                                                            directory=obs.directory, history_directory=history)
+        else:
+            obs.degraded = True
+    except Exception:
+        obs.degraded = True
+    return obs

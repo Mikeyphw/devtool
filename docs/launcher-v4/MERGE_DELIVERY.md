@@ -66,3 +66,26 @@ rebase merge would lose the upstream ancestry; never claim synchronization from
 such a result. Independently verify both the reviewed merge and upstream parent
 are ancestors of the resulting target branch, then run any required post-merge
 CI/rehearsal. No merge, dispatch, release, or device approval is implied.
+
+## Reviewed merge Launcher data protocol (4.5.0)
+
+The standalone `devtool.launcher-reviewed-merge.v1` package admits the exact
+reviewed merge, not an overlay. `launcher_v4_author --reviewed-merge` uses
+separately pinned config, manifest and bundle files. The authoring config uses
+`devtool.launcher-merge-author.v1` and identifies the project, entry, milestone,
+roadmap, runtime commit/tree and reviewed PR text. The existing native runtime
+attestation and independently pinned bundle verify the complete graph.
+
+The shared Launcher `diagnose` verifies the bundle using an isolated object
+store. `lifecycle` requires preparation and apply approval for a missing
+candidate, and recovery plus apply approval for an exact committed candidate
+without a session. An existing exact session is continued without a new merge
+commit or overlay application. Remote approval is independent. The same native
+Git session owns push, PR and CI; unreviewed CI24 providers cannot authorize
+CI24 continuation. Ordinary `apply`, `adopt` and `recover` overlay routes are
+refused for this package. Use lifecycle for exact merge admission recovery.
+
+Shared executable, universal shim and builder admission require independently
+qualified exact bytes and canonical governing authority. Source or structure
+verification alone does not qualify a carrier, source tests, hosted CI, device
+behavior or a release. Historical standard overlay profiles are unchanged.

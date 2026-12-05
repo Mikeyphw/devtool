@@ -136,6 +136,40 @@ def author(repo: Path, runtime: Path, config: dict, *, predecessor: p.Package | 
     return result
 
 
+
+def author_reviewed_merge(repo: Path, runtime: Path, config: dict, binding: dict, bundle: Path, digest: str) -> bytes:
+    """Author a standalone, ancestry-preserving merge carrier, never an overlay."""
+    from .native_merge_delivery import verify_checkout, reviewed_bundle_objects
+    p.obj(config, {'schema','project','entry','milestone','roadmap','runtime_commit','runtime_tree','pr_title','pr_body'}, 'merge authoring config')
+    p.require(config['schema']=='devtool.launcher-merge-author.v1','unsupported merge authoring schema')
+    binding=p.merge_binding(binding)
+    target=verify_checkout(repo,binding)
+    p.require(separate(repo,runtime),'authoring runtime overlaps project')
+    rt=attest_runtime(runtime,{'major':3,'minimum':'3.2.1'})
+    p.require(rt.commit==config['runtime_commit'] and rt.tree==config['runtime_tree'],'reviewed runtime differs')
+    p.require(_git(runtime,'show',rt.commit+':devtool/launcher_v4_package.py').find("MERGE_SCHEMA = 'devtool.launcher-reviewed-merge.v1'")>=0,
+              'runtime lacks reviewed merge carrier support')
+    raw=p.pinned_read(bundle,digest,limit=p.MAX_MEMBER)
+    # Independently prove the complete Git graph and the advertised branch.
+    with reviewed_bundle_objects(repo,binding,bundle,digest):
+        pass
+    p.require(p.pinned_read(bundle,digest,limit=p.MAX_MEMBER)==raw,'bundle changed during authoring')
+    descriptor={'binding':binding,'bundle_sha256':digest,'devtool':{'repository':'Mikeyphw/devtool',
+                'source_sha':rt.commit,'source_tree':rt.tree,
+                'module_blob':_git(runtime,'rev-parse',rt.commit+':devtool/launcher_contract_v3.py'),
+                'schema_blob':_git(runtime,'rev-parse',rt.commit+':devtool/core_cli_schema.json'),
+                'runtime_compatibility':{'major':3,'minimum':'3.2.1'}},
+                'delivery':{'base':binding['base_branch'],'pr_title':config['pr_title'],'pr_body':config['pr_body']}}
+    entry=p.token(config['entry'],p.ID,'entry'); prefix='payloads/'+entry+'/'
+    members={'launcher.json':p.canonical({'project':config['project'],'repository':binding['repository']}),
+             'registry.json':p.canonical({'current':entry,'entries':[{'id':entry,'predecessor':None,
+                      'milestone':config['milestone'],'post_tree':binding['merge_tree']}]}),
+             'roadmap.json':p.canonical(config['roadmap']),prefix+'reviewed-merge.json':p.canonical(descriptor),
+             prefix+'source.bundle':raw}
+    result=p.build_data(members,protocol=p.MERGE_SCHEMA)
+    p.require(verify_checkout(repo,binding)==target,'reviewed merge changed during authoring')
+    return result
+
 def author_workflow_recovery(repo: Path, runtime: Path, config: dict, review: dict) -> tuple[bytes | None, dict]:
     """Author an add-only native overlay for exact reviewed missing workflow bytes.
 
@@ -161,6 +195,11 @@ def authoring_metrics(raw: bytes) -> dict:
     Cumulative archives are intentionally not compared to a single overlay.
     """
     package=p.load_bytes(raw,p.sha(raw))
+    if package.protocol==p.MERGE_SCHEMA:
+        reviewed,bundle=package.merge()
+        return {'protocol':package.protocol,'kind':package.kind,'entries':1,'bundle_bytes':len(bundle),
+                'bundle_sha256':reviewed['bundle_sha256'],'data_archive_bytes':len(raw),'embedded_launcher_bytes':0,
+                'comparable_single_entry':False}
     p.require(package.protocol==p.PROJECT_SCHEMA,'new delivery must use declarative data schema')
     manifest,payload=package.native()
     bootstrap=v3.bootstrap_content(manifest['devtool']).encode('utf-8')
@@ -183,6 +222,10 @@ def main(argv=None) -> int:
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--workflow-recovery',type=Path,help='Reviewed add-only workflow recovery source pins')
     parser.add_argument('--workflow-recovery-sha256')
+    parser.add_argument('--reviewed-merge',type=Path)
+    parser.add_argument('--reviewed-merge-sha256')
+    parser.add_argument('--merge-bundle',type=Path)
+    parser.add_argument('--merge-bundle-sha256')
     a=parser.parse_args(argv)
     try:
         p.require(bool(a.predecessor)==bool(a.predecessor_sha256),'independent predecessor digest required')
@@ -190,7 +233,13 @@ def main(argv=None) -> int:
         old=p.load(a.predecessor,a.predecessor_sha256) if a.predecessor else None
         p.require(bool(a.workflow_recovery)==bool(a.workflow_recovery_sha256),'independent workflow recovery digest required')
         report=None
-        if a.workflow_recovery:
+        merge_inputs=(a.reviewed_merge,a.reviewed_merge_sha256,a.merge_bundle,a.merge_bundle_sha256)
+        p.require(not any(merge_inputs) or all(merge_inputs),'reviewed merge requires independent manifest and bundle pins')
+        if a.reviewed_merge:
+            p.require(old is None and a.workflow_recovery is None,'reviewed merge cannot combine with overlay authoring')
+            binding=p.strict_json(p.pinned_read(a.reviewed_merge,a.reviewed_merge_sha256,limit=p.MAX_JSON))
+            raw=author_reviewed_merge(a.repo,a.runtime,config,binding,a.merge_bundle,a.merge_bundle_sha256)
+        elif a.workflow_recovery:
             p.require(old is None,'workflow recovery cannot rewrite a historical package')
             review=p.strict_json(p.pinned_read(a.workflow_recovery,a.workflow_recovery_sha256,limit=p.MAX_JSON))
             raw,report=author_workflow_recovery(a.repo,a.runtime,config,review)

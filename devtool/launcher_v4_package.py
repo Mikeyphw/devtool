@@ -22,9 +22,13 @@ from typing import Any
 from .launcher_runtime_compat import require_version
 from .launcher_validation_contract import verify_metadata_manifest, validation_execution_mode, MAX_NATIVE_CHANGES, MAX_NATIVE_FILE_BYTES, MAX_NATIVE_PAYLOAD_BYTES, MAX_NATIVE_RECOVERY_ARCHIVE_BYTES, MAX_TOTAL_HOOK_BYTES
 
-VERSION = '4.4.3'
+VERSION = '4.5.0'
 SCHEMA = 'devtool.launcher-data.v1'
 PROJECT_SCHEMA = 'devtool.launcher-data.v2'
+MERGE_SCHEMA = 'devtool.launcher-reviewed-merge.v1'
+MERGE_BINDING_SCHEMA = 'devtool.reviewed-merge.v1'
+MERGE_FIELDS = {'schema', 'repository', 'branch', 'base_branch', 'base_commit', 'base_tree',
+                'upstream_commit', 'upstream_tree', 'merge_commit', 'merge_tree'}
 PROFILE_SCHEMA = 'devtool.launcher-validation-profile.v1'
 RECIPE_SCHEMA = 'devtool.launcher-validation-profile.v2'
 FORWARD_SCHEMA = 'devtool.launcher-validation-profile.v3'
@@ -660,6 +664,46 @@ def validation_profile(value: dict, repository: str, changes: list[dict]) -> dic
                                     'command':['python3','-B','-m','pytest','-x','-q',*local]}]}}
 
 
+def merge_binding(value: Any) -> dict:
+    obj(value, MERGE_FIELDS, 'reviewed merge')
+    require(value['schema'] == MERGE_BINDING_SCHEMA, 'unsupported reviewed merge schema')
+    token(value['repository'], REPO, 'repository')
+    for key in ('branch', 'base_branch'):
+        _branch(value[key])
+    require(value['branch'] != value['base_branch'] and value['branch'] not in ('main', 'master'),
+            'reviewed merge requires a feature branch')
+    for key in ('base_commit', 'base_tree', 'upstream_commit', 'upstream_tree', 'merge_commit', 'merge_tree'):
+        token(value[key], GIT, key)
+    require(len({value['base_commit'], value['upstream_commit'], value['merge_commit']}) == 3,
+            'reviewed merge requires distinct parents and commit')
+    return dict(value)
+
+
+def merge_descriptor(value: Any, bundle: bytes, repository: str) -> dict:
+    obj(value, {'binding', 'bundle_sha256', 'devtool', 'delivery'}, 'reviewed merge carrier')
+    binding = merge_binding(value['binding'])
+    require(binding['repository'] == repository, 'reviewed merge repository differs')
+    require(0 < len(bundle) <= MAX_MEMBER and bundle.startswith((b'# v2 git bundle\n', b'# v3 git bundle\n')),
+            'reviewed merge bundle framing or size refused')
+    require(sha(bundle) == token(value['bundle_sha256'], SHA, 'bundle digest'), 'reviewed merge bundle digest differs')
+    runtime = obj(value['devtool'], {'repository','source_sha','source_tree','module_blob','schema_blob','runtime_compatibility'}, 'merge runtime')
+    require(runtime['repository'] == 'Mikeyphw/devtool', 'reviewed merge runtime repository differs')
+    for key in ('source_sha','source_tree','module_blob','schema_blob'):
+        token(runtime[key], GIT, 'runtime '+key)
+    require(runtime['runtime_compatibility'] == {'major':3,'minimum':'3.2.1'}, 'reviewed merge runtime compatibility differs')
+    delivery = obj(value['delivery'], {'base','pr_title','pr_body'}, 'merge delivery')
+    require(delivery['base'] == binding['base_branch'], 'reviewed merge delivery base differs')
+    label(delivery['pr_title'], 160)
+    require(isinstance(delivery['pr_body'], str) and 0 < len(delivery['pr_body']) <= 16000 and
+            not any(ord(c)<32 and c not in '\n\t' for c in delivery['pr_body']), 'invalid merge PR body')
+    return value
+
+
+def merge_source(binding: dict) -> dict:
+    return {'repository':binding['repository'], 'branch':binding['branch'],
+            'source_sha':binding['base_commit'], 'source_tree':binding['base_tree']}
+
+
 @dataclass(frozen=True)
 class Package:
     digest: str
@@ -679,18 +723,33 @@ class Package:
         return found[0]
 
     def native(self, entry_id: str | None = None) -> tuple[dict, dict[str, bytes]]:
+        require(self.protocol != MERGE_SCHEMA, 'reviewed merge cannot be interpreted as overlay')
         e = self.entry(entry_id); prefix = 'payloads/'+e['id']+'/'
         m = strict_json(self.members[prefix+'manifest.json'])
         payload = {k[len(prefix+'files/'):]:v for k,v in self.members.items() if k.startswith(prefix+'files/')}
         native_manifest(m,payload,self.repository)
         return m, payload
 
+    def merge(self, entry_id: str | None = None) -> tuple[dict, bytes]:
+        require(self.protocol == MERGE_SCHEMA, 'not a reviewed merge carrier')
+        prefix = 'payloads/'+self.entry(entry_id)['id']+'/'
+        bundle = self.members[prefix+'source.bundle']
+        return merge_descriptor(strict_json(self.members[prefix+'reviewed-merge.json']),bundle,self.repository),bundle
+
     def profile(self, entry_id: str | None = None) -> dict | None:
         if self.protocol != PROJECT_SCHEMA: return None
         return strict_json(self.members['payloads/'+self.entry(entry_id)['id']+'/profile.json'])
 
     def summary(self, entry_id: str | None = None) -> dict:
-        e = self.entry(entry_id); m, _ = self.native(e['id'])
+        e = self.entry(entry_id)
+        if self.protocol == MERGE_SCHEMA:
+            reviewed,_ = self.merge(e['id']); binding=reviewed['binding']
+            return {'schema':self.protocol,'sha256':self.digest,'kind':self.kind,'project':self.project,
+                    'repository':self.repository,'current':self.current,'selected':e['id'],'historical':False,
+                    'source':merge_source(binding),'post_tree':binding['merge_tree'],'reviewed_merge':binding,
+                    'bundle_sha256':reviewed['bundle_sha256'],'roadmap':self.roadmap,'registry':[dict(e)],
+                    'release_qualified':False,'device_qualified':False}
+        m, _ = self.native(e['id'])
         return {'schema':self.protocol,'sha256':self.digest,'kind':self.kind,'project':self.project,
                 'repository':self.repository,'current':self.current,'selected':e['id'],
                 'historical':e['id'] != self.current,'source':m['source'],'post_tree':e['post_tree'],
@@ -705,11 +764,14 @@ def load_bytes(raw: bytes, expected: str) -> Package:
     require({'manifest.json','launcher.json','registry.json','roadmap.json'} <= files.keys(), 'missing package metadata')
     manifest = obj(strict_json(files['manifest.json']), {'schema','kind','previous_package_sha256','launcher_compatibility','native_interface','members'}, 'package manifest')
     protocol=manifest['schema']
-    require(protocol in (SCHEMA,PROJECT_SCHEMA) and manifest['native_interface'] == INTERFACE, 'unsupported package protocol')
+    require(protocol in (SCHEMA,PROJECT_SCHEMA,MERGE_SCHEMA) and manifest['native_interface'] == INTERFACE, 'unsupported package protocol')
     require_version(VERSION, manifest['launcher_compatibility'])
     if protocol==PROJECT_SCHEMA:
         require_version(manifest['launcher_compatibility']['minimum'],{'major':4,'minimum':'4.1.0'})
     kind = manifest['kind']; previous = manifest['previous_package_sha256']
+    if protocol == MERGE_SCHEMA:
+        require(kind == 'standalone' and previous is None, 'reviewed merge requires standalone carrier')
+        require_version(manifest['launcher_compatibility']['minimum'],{'major':4,'minimum':'4.5.0'})
     require(kind in ('standalone','cumulative'), 'unknown package kind')
     if kind == 'standalone': require(previous is None, 'standalone predecessor refused')
     else: token(previous, SHA, 'predecessor archive')
@@ -735,6 +797,13 @@ def load_bytes(raw: bytes, expected: str) -> Package:
         key = token(e['id'], ID, 'entry id'); token(e['post_tree'], GIT, 'postimage tree')
         require(e['predecessor'] == prior and e['milestone'] in milestones and key not in [x['id'] for x in entries], 'registry history mismatch')
         prefix = 'payloads/'+key+'/'
+        if protocol == MERGE_SCHEMA:
+            name=prefix+'reviewed-merge.json'; bundle_name=prefix+'source.bundle'
+            require(name in files and bundle_name in files,'missing reviewed merge members')
+            reviewed=merge_descriptor(strict_json(files[name]),files[bundle_name],repository)
+            require(e['post_tree']==reviewed['binding']['merge_tree'],'reviewed merge postimage differs')
+            expected_names.update((name,bundle_name)); entries.append(e); prior=key
+            continue
         name = prefix+'manifest.json'; require(name in files, 'missing native manifest')
         payload = {k[len(prefix+'files/'):]:v for k,v in files.items() if k.startswith(prefix+'files/')}
         native = strict_json(files[name]); native_manifest(native,payload,repository)
@@ -764,7 +833,7 @@ def load(path: Path, expected: str) -> Package:
 
 
 def verify_transition(old: Package, new: Package) -> None:
-    require(new.protocol==old.protocol and new.kind == 'cumulative' and new.previous == old.digest and new.repository == old.repository
+    require(new.protocol != MERGE_SCHEMA and new.protocol==old.protocol and new.kind == 'cumulative' and new.previous == old.digest and new.repository == old.repository
             and new.project == old.project and new.roadmap['id'] == old.roadmap['id'], 'predecessor identity mismatch')
     require(len(new.entries) == len(old.entries)+1 and new.entries[:-1] == old.entries, 'history replaced or skipped')
     require(new.roadmap['milestones'][:len(old.roadmap['milestones'])] == old.roadmap['milestones'], 'historical roadmap changed')
@@ -776,9 +845,10 @@ def verify_transition(old: Package, new: Package) -> None:
 def build_data(members: dict[str, bytes], *, predecessor: str | None = None, protocol: str = SCHEMA) -> bytes:
     """Deterministic library primitive; qualification/publishing are separate."""
     require('manifest.json' not in members, 'manifest generated, not caller supplied')
-    require(protocol in (SCHEMA,PROJECT_SCHEMA),'unsupported build protocol')
+    require(protocol in (SCHEMA,PROJECT_SCHEMA,MERGE_SCHEMA),'unsupported build protocol')
+    require(protocol != MERGE_SCHEMA or predecessor is None, 'reviewed merge requires standalone carrier')
     schemas={strict_json(v).get('schema') for k,v in members.items() if k.startswith('payloads/') and k.endswith('/profile.json')} if protocol==PROJECT_SCHEMA else set()
-    minimum=('4.4.0' if FORWARD_SCHEMA in schemas else '4.3.0' if RECIPE_SCHEMA in schemas else
+    minimum=('4.5.0' if protocol==MERGE_SCHEMA else '4.4.0' if FORWARD_SCHEMA in schemas else '4.3.0' if RECIPE_SCHEMA in schemas else
              '4.1.0' if protocol==PROJECT_SCHEMA else '4.0.0')
     manifest = {'schema':protocol,'kind':'cumulative' if predecessor else 'standalone',
                 'previous_package_sha256':predecessor,'launcher_compatibility':{'major':4,'minimum':minimum},
