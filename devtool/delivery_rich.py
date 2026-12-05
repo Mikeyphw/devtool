@@ -177,6 +177,7 @@ class NativeRichMonitor(ForegroundLiveController):
         self._help_open=False
         self._help_viewport=FocusViewport()
         self._feedback_deadline=0.0
+        self._monitor_started=time.monotonic()
         self.log_fetcher=log_fetcher
         self.log_lines:tuple[str,...]=()
         self.log_page=0
@@ -220,9 +221,13 @@ class NativeRichMonitor(ForegroundLiveController):
         with self._state_lock:
             return self._render_locked()
 
+    def _presentation_snapshot(self):
+        # This is observation-session elapsed time, never provider run duration.
+        return {**self.last, 'monitor_elapsed': f'{max(0,time.monotonic()-self._monitor_started):.1f}s'}
+
     def _render_locked(self) -> Group:
         if self._help_open:
-            from .m6_live import BoundedLiveFrame
+            from .m6_live import BoundedLiveFrame, _compact_live_view
             from rich.text import Text
             lines=('0–5: overview, identity, stages, events, output, evidence',
                    'Tab / Shift-Tab: change page; Up / Down: select or scroll',
@@ -235,11 +240,10 @@ class NativeRichMonitor(ForegroundLiveController):
                        'v: exact identity; l: verified job log; b: back',
                        '[ / ]: previous / next content; g/G: start/end; r: explicit refresh',
                        '0–5: leave drill-down; ?: close help; q: detach')
-            height=max(1,self.console.height-3)
-            visible=self._help_viewport.update(lines,_width(self.console),max(1,height-2))
-            blocks=[Text('NATIVE LIVE · HELP',style='bold cyan',no_wrap=True,overflow='ellipsis'),
-                    *(Text(x,no_wrap=True,overflow='ellipsis') for x in visible)]
-            return BoundedLiveFrame(Group(*blocks[:max(0,height-1)],Text('? back · [] · q detach',style='reverse',no_wrap=True,overflow='ellipsis')))
+            return BoundedLiveFrame(_compact_live_view(title=Text('NATIVE LIVE · HELP',style='bold cyan'),
+                label='HELP',entries=[Text(x) for x in lines],viewport=self._help_viewport,
+                width=_width(self.console),height=self.console.height,controls='? back · [] · q detach',
+                short_controls='? back · q detach'))
         if self.kind=='ci' and self.run_fetcher is not None and self.enabled and (
                 self._drill_run is not None or (self.focus=='stages' and not self.log_requested)):
             from .m6_live import BoundedLiveFrame
@@ -251,9 +255,9 @@ class NativeRichMonitor(ForegroundLiveController):
                 'log_error':self.log_error,
                 'focus':self.focus,'focus_page':self.focus_page,'height':self.console.height if self._live is not None else None}
         if self._live is not None:
-            kwargs.update(viewport=self._viewports[self.focus], reveal_selection=self._reveal_selection)
+            kwargs.update(viewport=self._viewports[self.focus], reveal_selection=self._reveal_selection or (self._follow_stage and self.focus in ('overview','stages') and not self.log_requested))
             self._reveal_selection=False
-        presentation = dict(self.last) if self.ui_feedback or self.run_fetcher is not None else self.last
+        presentation = self._presentation_snapshot()
         if self.run_fetcher is not None:
             presentation['m6_drilldown_available']=True
         if self.ui_feedback:
@@ -649,7 +653,7 @@ class NativeRichMonitor(ForegroundLiveController):
         if self._drill_run is None:
             page=WorkflowDetail('WORKFLOW RUNS',tuple(self._selection_rows()),
                 selected=self.selected,warning=self._drill_notice or self.ui_feedback.replace('_',' '),
-                message='No observed workflow runs',reveal_selection=self._reveal_selection,
+                message='No observed workflow runs',reveal_selection=True,
                 controls='↑↓ · Enter open · 0 home · r · q')
             self._reveal_selection=False
             viewport=self._viewports['stages']
@@ -683,10 +687,10 @@ class NativeRichMonitor(ForegroundLiveController):
             else:
                 lines=self._drill_lines
                 message='No verified log lines observed'
-            page=WorkflowDetail(label,rows,lines,selected,warning,message,self._drill_reveal)
+            page=WorkflowDetail(label,rows,lines,selected,warning,message,self._drill_reveal or bool(rows))
             self._drill_reveal=False
             viewport=self._drill_viewport
-        return build_live_view('ci',self.last,width=width,height=height,
+        return build_live_view('ci',self._presentation_snapshot(),width=width,height=height,
             viewport=viewport,workflow_detail=page)
 
     def _drill_identity_lines(self):
@@ -732,7 +736,8 @@ class NativeRichMonitor(ForegroundLiveController):
             field='_drill_job' if self._drill_page=='jobs' else '_drill_step'
             count=len(self._drill_jobs if self._drill_page=='jobs' else self._drill_steps())
             setattr(self,field,max(0,min(count-1,getattr(self,field)+(1 if key in ('j','down') else -1))))
-            self._reset_drill_cursor()
+            self._drill_viewport.follow_tail=False
+            self._drill_reveal=True
         elif key in ('\r','\n','enter','right') and self._drill_jobs:
             if self._drill_page=='jobs' and self._drill_selected_job() is not None:
                 self._drill_page='steps';self._drill_step=0;self._drill_detail=False;self._reset_drill_cursor()
@@ -962,6 +967,7 @@ class NativeRichMonitor(ForegroundLiveController):
         elif key=='[':
             if self._live is not None and not (interactive_runs and self.focus=='stages' and not self.log_requested):
                 self._follow_stage=False
+                self._reveal_selection=False
                 self._viewports[self.focus].move(False)
             elif interactive_runs and self.focus=='stages' and not self.log_requested:
                 self._follow_stage=False;self.selected=max(0,self.selected-max(1,self.console.height-9));self._reveal_selection=True
@@ -970,6 +976,7 @@ class NativeRichMonitor(ForegroundLiveController):
         elif key==']':
             if self._live is not None and not (interactive_runs and self.focus=='stages' and not self.log_requested):
                 self._follow_stage=False
+                self._reveal_selection=False
                 self._viewports[self.focus].move(True)
             elif interactive_runs and self.focus=='stages' and not self.log_requested:
                 self._follow_stage=False;self.selected=min(max(0,size-1),self.selected+max(1,self.console.height-9));self._reveal_selection=True
