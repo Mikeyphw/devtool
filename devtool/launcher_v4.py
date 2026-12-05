@@ -141,6 +141,112 @@ def _startup(data: dict, action: str) -> None:
     sys.stderr.flush()
 
 
+def _completion_rows(result: dict) -> list[tuple[str, str]]:
+    """Bounded human projection of an actual result; never a second verdict.
+
+    Only fixed labels, constrained identifiers and typed exit codes are used.
+    Unknown fields, provider messages, credentials and paths are never rendered.
+    The native receipt and machine transport are unchanged.
+    """
+    rc = result.get('exit_code')
+    action = result.get('action')
+    action = action if action in ACTIONS or action == 'inspect' else 'operation'
+    verified = (result.get('schema') == NATIVE_SCHEMA or
+                result.get('native_result_verified') is True)
+    native = result if result.get('schema') == NATIVE_SCHEMA else result.get('native')
+    native = native if isinstance(native, dict) else {}
+    data = native.get('data')
+    data = data if isinstance(data, dict) else {}
+    rows = [('Devtool · ' + action, 'bold cyan')]
+    if type(rc) is int:
+        rows.append((f'Exit {rc} · ' + ('command completed' if rc == 0 else 'command did not complete successfully'),
+                     'green' if rc == 0 else 'yellow'))
+    else:
+        rows.append(('Exit unavailable', 'yellow'))
+    if action in EXECUTION or action in SESSION_ACTIONS:
+        rows.append(('Native result: ' + ('available' if verified else 'unverified; inspect retained receipts'),
+                     'default' if verified else 'yellow'))
+    if not verified:
+        data = {}
+    session = data.get('session')
+    if not isinstance(session, dict) and action in SESSION_ACTIONS:
+        session = data
+    if isinstance(session, dict) and session.get('schema') == 'devtool.delivery-session.v1':
+        applied = session.get('native_apply')
+        applied = applied if isinstance(applied, dict) else {}
+        if (session.get('source_binding') == 'matching' and applied.get('state') == 'COMMITTED'
+                and applied.get('transaction_status') == 'completed'
+                and applied.get('validation_status') in ('ok', 'passed', 'success')
+                and applied.get('commit') == session.get('head_sha')):
+            head = session.get('head_sha')
+            if isinstance(head, str) and re.fullmatch(r'[0-9a-f]{40}', head):
+                rows.append(('Native commit: ' + head[:12], 'default'))
+        sid = session.get('id')
+        if isinstance(sid, str) and re.fullmatch(r'[0-9a-f]{32}', sid):
+            rows.append(('Session: ' + sid, 'default'))
+        rows.append(('Remote: ' + ('verified by native session' if session.get('remote_verified') is True
+                                  else 'not verified'), 'default'))
+    observed = data.get('observation')
+    observed = observed if isinstance(observed, dict) else data
+    if action in EXECUTION or action in SESSION_ACTIONS:
+        required = observed.get('required_ci_exit')
+        if type(required) is int and observed.get('required_ci_selected') is not False:
+            rows.append(('Required CI: ' + ('native success' if required == 0 else f'not qualified (exit {required})'),
+                         'green' if required == 0 else 'yellow'))
+        else:
+            rows.append(('Required CI: not observed in this result', 'default'))
+        proof = observed if action == 'ci24' else observed.get('ci24')
+        if (isinstance(proof, dict) and proof.get('state') == 'PASS_CI24_VERIFIED'
+                and proof.get('ci_verified') is True and proof.get('qualification_complete') is True
+                and proof.get('qualification_scope') == 'exact-source'
+                and isinstance(proof.get('source_sha'), str) and re.fullmatch(r'[0-9a-f]{40}', proof['source_sha'])
+                and proof.get('tested_source_sha') == proof['source_sha']
+                and type(proof.get('run_id')) is int and proof['run_id'] > 0
+                and (not isinstance(session, dict) or session.get('schema') != 'devtool.delivery-session.v1'
+                     or proof['source_sha'] == session.get('head_sha'))
+                and (action == 'ci24' or observed.get('ci24_exit') == 0) and rc == 0):
+            rows.append(('CI24: exact-source native verification PASS', 'green'))
+        else:
+            rows.append(('CI24: not verified in this result', 'default'))
+        rows.append(('Device / release: not qualified', 'default'))
+    if result.get('recovery_required') is True or data.get('recovery_required') is True:
+        rows.append(('Recovery: inspect original native receipts; do not replay.', 'yellow'))
+    return rows
+
+
+def _render_completion(result: dict) -> None:
+    """Best-effort stderr only, after receipt creation and terminal restoration."""
+    try:
+        rows = _completion_rows(result)
+        color = (sys.stderr.isatty() and 'NO_COLOR' not in os.environ
+                 and os.environ.get('CLICOLOR') != '0' and os.environ.get('TERM') != 'dumb'
+                 and os.environ.get('DEVTOOL_EXECUTION_PRESENTATION') != 'plain'
+                 and os.environ.get('DEVTOOL_RICH_LIVE') != '0')
+        if color:
+            try:
+                from rich.console import Console
+                from rich.text import Text
+                console = Console(stderr=True, highlight=False)
+                # Start on a clean line even after a foreground terminal restore.
+                console.print()
+                for row, style in rows:
+                    console.print(Text(row, style=style), overflow='fold')
+                sys.stderr.flush()
+                return
+            except ImportError:
+                pass
+        try:
+            width = max(20, os.get_terminal_size(sys.stderr.fileno()).columns)
+        except (OSError, ValueError):
+            width = 80
+        print('\n' + '\n'.join(line for row, _ in rows for line in textwrap.wrap(row, width=width)),
+              file=sys.stderr, flush=True)
+    except Exception:
+        # A closed output stream or unavailable renderer cannot rewrite a receipt,
+        # change native exit status, or authorize another operation.
+        pass
+
+
 def _native_env(repo: Path, runtime: Path, cache: Path) -> dict:
     env={k:v for k,v in os.environ.items() if not k.startswith('GIT_') and not k.startswith('PYTHON')}
     env.update(GIT_NO_REPLACE_OBJECTS='1',GIT_TERMINAL_PROMPT='0',GIT_OPTIONAL_LOCKS='0',
@@ -464,6 +570,13 @@ def main(argv=None) -> int:
         details=package.refusal_details(exc,'launcher-preflight')
         print(package.refusal_line(details),file=sys.stderr)
         result={'schema':RESULT_SCHEMA,'action':args.action,'error_type':type(exc).__name__,'exit_code':2,'release_qualified':False,**details}
+    # The native runtime owns the interactive completion summary. In captured
+    # human mode or preflight refusal, this frontend renders the available result.
+    # Never insert a second stdout record: the immutable outer parser requires it.
+    if (not getattr(args, 'json', False) and args.action in (*ACTIONS, 'inspect')
+            and (not result.get('native_result_verified')
+                 or not all(x.isatty() for x in (sys.stdin, sys.stdout, sys.stderr)))):
+        _render_completion(result)
     print(json.dumps(_json_safe(result,_secrets()),sort_keys=True,allow_nan=False),flush=True)
     return result['exit_code']
 

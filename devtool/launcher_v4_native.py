@@ -482,6 +482,16 @@ def main(argv=None) -> int:
     # Caller owns an isolated private temporary directory. No state journal is written.
     with args.result.open('xb') as f:
         f.write((json.dumps(result,sort_keys=True,allow_nan=False)+'\n').encode())
+    # The separately attested runtime owns terminal presentation even when the
+    # enclosing carrier uses an older, immutable shared Launcher. In JSON mode
+    # the parent deliberately captures the child, so this branch is not selected.
+    if all(stream.isatty() for stream in (sys.stdin, sys.stdout, sys.stderr)):
+        try:
+            from .launcher_v4 import _render_completion
+            _render_completion(result)
+        except Exception:
+            # Presentation cannot change the already written native result.
+            pass
     return rc
 
 

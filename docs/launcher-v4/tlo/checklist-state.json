@@ -15,7 +15,9 @@
       "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
       "m36_evidence": "Current v1.135 contract and applicable pins verified; no governance update.",
       "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m42_evidence": "Canonical v1.136 and nine companion pins verified; 134 retained authority members match; 107 contract and nine normative tests PASS."
+      "m42_evidence": "Canonical v1.136 and nine companion pins verified; 134 retained authority members match; 107 contract and nine normative tests PASS.",
+      "m45_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m45_evidence": "Current canonical v1.136 verified; independent companion and Showcase pins retained."
     },
     {
       "id": "C02",
@@ -30,7 +32,9 @@
       "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
       "m36_evidence": "Exact signed PR #67 merged Git object and tree recovered in dedicated private Batch J worktree; owner receipt and hosted observations retained.",
       "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m42_evidence": "Authenticated PR #69 exact owner and merged Git objects restored in dedicated private worktree; no remote mutation."
+      "m42_evidence": "Authenticated PR #69 exact owner and merged Git objects restored in dedicated private worktree; no remote mutation.",
+      "m45_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m45_evidence": "Authenticated PR #70 and exact signed merge Git object restored; no remote mutation."
     },
     {
       "id": "C03",
@@ -41,7 +45,9 @@
       "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
       "m33_evidence": "CI24 #46949406185 24/24 and summary PASS; 25 artifacts listed, binary contents unverified; prior G HF01 remains pending.",
       "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m36_evidence": "PR #67 CI24 run 47209842822: all 24 shards and summary successful; 25 artifacts observed, binary verification not repeated; five post-merge checks pass."
+      "m36_evidence": "PR #67 CI24 run 47209842822: all 24 shards and summary successful; 25 artifacts observed, binary verification not repeated; five post-merge checks pass.",
+      "m45_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m45_evidence": "Batch L seven workflows, CI24 25 jobs and 25 unexpired artifacts verified; final owner CI24 receipt and binary archive verification remain independent."
     },
     {
       "id": "C04",
@@ -54,7 +60,9 @@
       "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
       "m33_evidence": "Python 3.13.5, CLI help, actual Textual/Rich from provided wheels, native fixtures and test discovery verified. Ruff, gh, Zsh and physical Termux unavailable.",
       "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m36_evidence": "Python 3.13.5, offline Ruff 0.17.6, Rich, Textual, pytest, source compilation, CLI, generated references and test discovery verified."
+      "m36_evidence": "Python 3.13.5, offline Ruff 0.17.6, Rich, Textual, pytest, source compilation, CLI, generated references and test discovery verified.",
+      "m45_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m45_evidence": "Exact Python, canonical builder CLI, offline dependencies, Git runtime, archive authoring checks exercised."
     },
     {
       "id": "C05",
@@ -194,7 +202,7 @@
     },
     {
       "id": "C17",
-      "requirement": "Up/down never auto-open/switch page; left/back and right/enter only perform documented action; pages 0–5 consistent across depths.",
+      "requirement": "Up/down never auto-open/switch page; left/back and right/enter only perform documented action; pages 0\u20135 consistent across depths.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
@@ -223,7 +231,7 @@
       "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
       "m36_evidence": "Real Linux PTY 28/40/52/60/80/120 widths plus resize; final M38 viewport and physical Termux pending.",
       "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m42_evidence": "Real PTY 80→40 resize and 28/40/80/120 bounded workflow frames; existing M6/M38 geometry regressions PASS; physical zoom pending."
+      "m42_evidence": "Real PTY 80\u219240 resize and 28/40/80/120 bounded workflow frames; existing M6/M38 geometry regressions PASS; physical zoom pending."
     },
     {
       "id": "C20",
@@ -331,7 +339,7 @@
     },
     {
       "id": "C32",
-      "requirement": "Run → Jobs → Steps → Detail/Logs/Identity uses identical M6 chrome; standalone workspace renderer not substituted as entire detail frame.",
+      "requirement": "Run \u2192 Jobs \u2192 Steps \u2192 Detail/Logs/Identity uses identical M6 chrome; standalone workspace renderer not substituted as entire detail frame.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
@@ -414,35 +422,47 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m32_observation": "DESIGN_REVIEWED",
-      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending",
+      "m45_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m45_evidence": "Existing v1.130\u2013v1.136 policy permits current single nested PYZ; author-side adapter delegates to pinned canonical builder; no self-qualification."
     },
     {
       "id": "C41",
       "requirement": "One reviewed shared source build, deterministic outer PYZ and inner strict data ZIP, all bytes/pins/size/manifest identities checked independently; no project-specific orchestration.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m45_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m45_evidence": "Exact previously qualified Batch L data/shared/inner/outer bytes reproduced twice and compared; no package-specific orchestration."
     },
     {
       "id": "C42",
       "requirement": "Rebuild exact byte-for-byte, validate actual executable/interpreter-invoked mode and ZIP safety, tamper/duplicate/path traversal/oversize/symlink/extra member/wrong version and runtime rejection.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m45_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m45_evidence": "Determinism, archive/member/digest/runtime rejection, private staging and no overwrite tested; final consolidated exact package fault behavior remains M46\u2013M48."
     },
     {
       "id": "C43",
       "requirement": "Exact inline SHA-discovery guard validated as Zsh/Python; Android renamed collisions, duplicate identical copies, missing/wrong/unsafe files and scan limits; verified immutable bytes actually executed, safe argv/no TOCTOU.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m46_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m46_evidence": "Source-side guard authors exact digest/size/name and explicit permissions; real Zsh and private pinned runner discovery controls. Final exact-package M47/M48 qualification remains."
     },
     {
       "id": "C44",
       "requirement": "One download and one command, no extra ZIP/TXT/mandatory install; optional shared install and rollback, old native ZIP/PYZ/legacy data/receipts preserved.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m46_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m46_evidence": "One guarded invocation uses existing immutable runner/outer, no separate per-delivery artifact; M47/M50 compatibility and promotion remain.",
+      "m47_observation": "SOURCE_IMPLEMENTED_WITH_QUALIFICATION_PENDING",
+      "m47_evidence": "M47_CONSUMER_COMPATIBILITY.md; exact consumer source/envelope/profile review and optional immutable installation/rollback with no replay or historical repin. External CI24 admission separate."
     },
     {
       "id": "C45",
@@ -451,21 +471,27 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m42_evidence": "Recovered DT-20261204-LIFECYCLE-TERMINAL-RESULT-FRAMING exact patch; three strict interactive JSON tests fail before, pass after; final exact package and consumer acceptance pending."
+      "m42_evidence": "Recovered DT-20261204-LIFECYCLE-TERMINAL-RESULT-FRAMING exact patch; three strict interactive JSON tests fail before, pass after; final exact package and consumer acceptance pending.",
+      "m46_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m46_evidence": "Native receipt-bound summary on stderr, strict final JSON transport and actual native PTY/JSON continuation; final exact-package and device gates remain."
     },
     {
       "id": "C46",
       "requirement": "Private exact receipt, sanitized logs, requested-output clipboard result/fallback, truthful notification; no secrets/unsolicited sensitive export and no changed primary exit.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m46_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m46_evidence": "Existing runner private receipt/clipboard boundary preserved; source summary is allowlisted and nonfatal; final exact-package/physical acceptance remain."
     },
     {
       "id": "C47",
       "requirement": "Representative real source-bound consumer packages and required test rosters, exact CI24 applicability, same-session continuation; no retroactive migration or historical repin.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m47_observation": "SOURCE_IMPLEMENTED_WITH_QUALIFICATION_PENDING",
+      "m47_evidence": "M47_CONSUMER_COMPATIBILITY.md; exact consumer source/envelope/profile review and optional immutable installation/rollback with no replay or historical repin. External CI24 admission separate."
     },
     {
       "id": "C48",

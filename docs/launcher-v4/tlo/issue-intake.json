@@ -203,7 +203,11 @@
       "owner": "Shared Launcher/authoring, v1.129/M27",
       "closure": "M45–M47/M50; one exact PYZ and one guard, explicit policy revision, no unauthorized format",
       "status": "OPEN",
-      "baseline_evidence": "v1.129 policy and exact 4.4.0 archive"
+      "baseline_evidence": "v1.129 policy and exact 4.4.0 archive",
+      "m45_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m45_evidence": "M45_CARRIER_AUTHOR.md; exact canonical deterministic nested carrier authoring; M46/M47/M48/M50 gates remain. Historical artifacts are not repacked or requalified.",
+      "m46_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m46_evidence": "Standard command authoring and pinned runner path; M47/M50 exact consumer delivery and promotion remain."
     },
     {
       "id": "TLO-21",
@@ -212,7 +216,9 @@
       "owner": "Shared Launcher `_relay_tty`, `_relay_capture`, `main`",
       "closure": "M46; actual exact invocation PTY, prompts/signals, JSON separation, native summary",
       "status": "OPEN",
-      "baseline_evidence": "characterization.json launcher_human_inspect; captured guard disables TTY"
+      "baseline_evidence": "characterization.json launcher_human_inspect; captured guard disables TTY",
+      "m46_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m46_evidence": "Native receipt-bound summary, actual PTY and strict final JSON transport; exact final production package and physical device acceptance remain."
     },
     {
       "id": "TLO-22",
@@ -230,7 +236,9 @@
       "owner": "Native Core + Launcher, M03–M08/M17; historical signal incidents",
       "closure": "M35/M36/M40/M46/M48; fault matrix, native receipts, exact rc/signal, no replay",
       "status": "OPEN",
-      "baseline_evidence": "NativeSignals and separate native receipts; fault matrix pending"
+      "baseline_evidence": "NativeSignals and separate native receipts; fault matrix pending",
+      "m46_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m46_evidence": "Existing native ownership, signal forwarding, no-replay continuation and prompt/restore regressions retained. Full exact-package fault matrix M48 remains."
     },
     {
       "id": "TLO-24",
@@ -248,7 +256,9 @@
       "owner": "Shared Launcher/M14–M17/M20/M25–M29",
       "closure": "M45/M47/M48/M50; negative archive, install, rollback, exact package and representative consumer cases",
       "status": "OPEN",
-      "baseline_evidence": "v1.129 admission and compatibility route inventory"
+      "baseline_evidence": "v1.129 admission and compatibility route inventory",
+      "m45_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m45_evidence": "M45_CARRIER_AUTHOR.md; exact canonical deterministic nested carrier authoring; M46/M47/M48/M50 gates remain. Historical artifacts are not repacked or requalified."
     }
   ],
   "m32_contract": "M32_INTERFACE.md; 52 actual producer/consumer routes and failure boundaries, no production issue closure"
