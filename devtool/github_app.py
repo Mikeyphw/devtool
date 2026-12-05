@@ -23,6 +23,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from devtool.detail_reads import check_read_budget, read_timeout, read_bounded_response
+
 _API = 'https://api.github.com'
 _VERSION = '2022-11-28'
 _SLUG = re.compile(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}\Z')
@@ -169,6 +171,7 @@ class _ProviderHTTP:
 
     def request(self, method: str, path: str, credential: str,
                 payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        check_read_budget()
         if (method not in ('GET','POST') or not path.startswith('/') or '//' in path or
                 '..' in path or '?' in path or '#' in path or not credential):
             raise GitHubAppError('APP_HTTP_REQUEST_INVALID')
@@ -187,10 +190,10 @@ class _ProviderHTTP:
             headers['Content-Type'] = 'application/json'
         request = Request(url, headers=headers, data=raw, method=method)
         try:
-            with self.opener.open(request, timeout=self.timeout) as response:
+            with self.opener.open(request, timeout=read_timeout(self.timeout)) as response:
                 if int(response.status) != (201 if method=='POST' else 200):
                     raise GitHubAppError('APP_HTTP_STATUS_UNEXPECTED')
-                data = response.read(_MAX_RESPONSE+1)
+                data = read_bounded_response(response, _MAX_RESPONSE+1)
         except HTTPError as exc:
             code = int(exc.code)
             if code in (301,302,303,307,308):
@@ -548,6 +551,7 @@ def make_app_client(repository: str, capability: str, *, role: str = 'base'):
             return super().job_log_location(slug,identity)
         @property
         def _token(self):
+            check_read_budget()
             access = provider.issue(self._bound_repository,capability)
             self._app_access = access
             return access.token

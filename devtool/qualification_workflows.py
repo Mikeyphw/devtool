@@ -27,6 +27,7 @@ from .actions_runs import _normalize_run
 from . import ci_tree_evidence as tree_evidence
 from . import ci24_profiles as ci24_profiles
 from . import ci24_receiver as receiver
+from . import ci24_presentation as presentation
 from .actions_artifacts import artifact_list, download_artifact, verify_download
 from .g3r_evidence_gate import evaluate as verify_native
 from .final_seal import final_seal_report, FINAL_SEAL_SCHEMA_VERSION
@@ -657,6 +658,7 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
     if record.get('event') == 'pull_request':
         pr = _ci24_pr_binding(client, slug, record.get('pr_number'), record['source_sha'], record['branch'])
         pr_proof = _ci24_pr_run(client, raw_run, record, pr)
+    presentation.observed(record, run=run)
     checkpoint('remote-run')
     if run['status'] != 'completed':
         return {'status': 'WAITING_REMOTE', 'run_id': identity, **({'run_attempt':run['run_attempt']} if generic else {}), 'complete': False}
@@ -690,6 +692,7 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
         job_names.append(name)
     if set(job_names)!=expected_jobs:
         raise GitHubActionsError('CI is missing or duplicating shard/summary jobs')
+    presentation.observed(record, run=run, jobs=[j for j in jobs if j.get('name') in expected_jobs])
     catalog = artifact_list(scoped_client, slug, identity)['artifacts']
     checkpoint('artifact-list')
     if event=='pull_request' and provider.artifact_prefixes:
@@ -735,6 +738,7 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
                 raise GitHubActionsError('Unexpected CI24 shard artifact identity')
             shard_receipts.append(_ci24_verified_shard_receipt(Path(proven['file']),
                                   int(match.group(1)), record['source_sha'], slug))
+        presentation.observed(record, run=run, archives=(index, len(catalog)))
         if index % 6 == 0:
             checkpoint('artifact-bytes-'+str(index))
     checkpoint('all-'+str(len(catalog))+'-artifact-archives')
@@ -898,10 +902,12 @@ def ci24_resume(root: Path, *, explicit_run_id: int | None = None,
                 # Exact-source acceptance has already succeeded. A missing
                 # optional locator cannot grant reuse or invalidate that proof.
                 print('CI24_TREE_LOCATOR_NOT_RECORDED', file=sys.stderr)
-        return {**_public_ci(record), 'verification': outcome,
+        result = {**_public_ci(record), 'verification': outcome,
                 'last_observation': record['last_observation'],
                 'observation_completed': True, 'qualification_complete': bool(outcome.get('complete')),
                 'qualification_status': ('verified' if outcome.get('complete') else 'pending')}
+        presentation.observed(record, receipt=result)
+        return result
 
 
 
@@ -938,11 +944,14 @@ def ci24_track(root: Path, *, approved: bool, explicit_run_id: int | None = None
             record = ci24_adopt_pr(root, pr_number=pr_number, **observation)
             result = (ci24_resume(root, explicit_run_id=record['run_id'], **observation)
                       if record.get('run_id') is not None else record)
+            if record.get('run_id') is None:
+                presentation.observed(record, receipt=result)
             if result.get('ci_verified') is True:
                 return result
             if check+1 < checks:
-                print('CI24 PR run or qualification pending', file=sys.stderr, flush=True)
-                sleep(interval)
+                if not presentation.message('CI24 PR run or qualification pending'):
+                    print('CI24 PR run or qualification pending', file=sys.stderr, flush=True)
+                presentation.wait(interval, sleep=sleep)
         return result
     if record is None and explicit_run_id is not None and not approved:
         record=ci24_adopt_run(root,run_id=explicit_run_id,**scoped('actions_read'))
@@ -952,8 +961,10 @@ def ci24_track(root: Path, *, approved: bool, explicit_run_id: int | None = None
         record = ci24_start(root, **scoped('actions_dispatch'))
     rid = record.get('run_id') or explicit_run_id
     if rid is None:
-        return {**_public_ci(_load(root,head,'ci24')), 'qualification_complete':False,
-                'qualification_status':'pending-explicit-run-id'}
+        pending = {**_public_ci(_load(root,head,'ci24')), 'qualification_complete':False,
+                   'qualification_status':'pending-explicit-run-id'}
+        presentation.observed(record, receipt=pending)
+        return pending
     if explicit_run_id is not None and explicit_run_id!=rid:
         raise GitHubActionsError('Explicit CI24 run contradicts saved receipt')
     observation = scoped('checks_evidence' if record.get('event') == 'pull_request' else 'actions_read')
@@ -964,8 +975,9 @@ def ci24_track(root: Path, *, approved: bool, explicit_run_id: int | None = None
         if result.get('ci_verified') is True or (result.get('state') == 'PASS_CI24_TREE_REUSED' and result.get('tree_verified') is True):
             return result
         if check+1<checks:
-            print('CI24 pending: run '+str(rid),file=sys.stderr,flush=True)
-            sleep(interval)
+            if not presentation.message('CI24 pending: run '+str(rid)):
+                print('CI24 pending: run '+str(rid),file=sys.stderr,flush=True)
+            presentation.wait(interval, sleep=sleep)
     return result
 
 def _read_hosted_g1_archive(file: Path, *, source: str, tree: str,
@@ -1289,7 +1301,9 @@ def _qualification_progress(stage: str, event: str, elapsed: float | None = None
     # stderr is consumed by Devtool's live command output. This is observability,
     # never proof or a substitute for machine receipts.
     suffix = f' ({elapsed:.3f}s)' if elapsed is not None else ''
-    print(f'[QUALIFICATION] {stage}: {event}{suffix}', file=sys.stderr, flush=True)
+    line = f'[QUALIFICATION] {stage}: {event}{suffix}'
+    if not presentation.message(line):
+        print(line, file=sys.stderr, flush=True)
 
 
 def qualify_seal(root: Path, *, client: GitHubActionsClient | None = None,
@@ -1378,7 +1392,15 @@ def main(argv: list[str] | None = None) -> int:
             output=receiver.admit(root,source,slug,client,args.review,args.review_sha256,approved=args.approve_policy)
         elif args.command == 'ci24-start': output = ci24_start(root, **kwargs)
         elif args.command == 'ci24-resume': output = ci24_resume(root, explicit_run_id=run_id, **kwargs)
-        elif args.command == 'ci24-track': output = ci24_track(root, approved=args.approve_dispatch, explicit_run_id=run_id,checks=args.checks,interval=args.interval,auth=args.auth,pr_number=args.pr_number)
+        elif args.command == 'ci24-track':
+            from .delivery_rich import terminal_rich_enabled
+            if terminal_rich_enabled():
+                from .lifecycle_live import ci24_display
+                head, _ = _identity(root)
+                with ci24_display(repository=resolve_repository('', root), source_sha=head, pr_number=args.pr_number):
+                    output = ci24_track(root, approved=args.approve_dispatch, explicit_run_id=run_id,checks=args.checks,interval=args.interval,auth=args.auth,pr_number=args.pr_number)
+            else:
+                output = ci24_track(root, approved=args.approve_dispatch, explicit_run_id=run_id,checks=args.checks,interval=args.interval,auth=args.auth,pr_number=args.pr_number)
         elif args.command == 'g3r-remote-start': output = g3r_remote_start(root)
         elif args.command == 'g3r-remote-resume': output = g3r_remote_resume(root, explicit_run_id=run_id)
         elif args.command == 'g3r-native': output = g3r_native(root)

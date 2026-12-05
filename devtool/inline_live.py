@@ -78,6 +78,11 @@ class InlineLive:
         try:
             if live is not None:
                 live.stop()
+                # Rich restores the cursor *after* its final frame newline.
+                # Leave a complete terminal line before a native caller emits
+                # its strict structured result; do not modify machine streams.
+                if self.console.is_terminal:
+                    self.console.print()
         finally:
             self._owns = False
             self._thread = None

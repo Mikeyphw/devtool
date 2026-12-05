@@ -21,6 +21,35 @@ def _browse_saved_session(payload: dict, root: Path, args: Any) -> bool:
     return browse_session(payload, root, args=args)
 
 
+def _monitor_read_adapters(monitor, repository: str, auth_mode: str) -> None:
+    """Lazy, capability-scoped reads; the native App provider owns token renewal."""
+    from .github_actions import GitHubActionsClient, resolve_token
+    from .delivery_remote_logs import fetch_selected_run_logs
+    from .workspace_actions import workspace_client, run_jobs, job_logs
+    clients = {}
+
+    def client(capability):
+        if auth_mode == 'app':
+            if capability not in clients:
+                if capability == 'actions_read':
+                    clients[capability] = workspace_client(repository, auth_mode)
+                else:
+                    from .github_app import make_app_client
+                    clients[capability] = make_app_client(repository, capability)
+            return clients[capability]
+        if capability == 'actions_read':
+            return workspace_client(repository, auth_mode)
+        token, _ = resolve_token(auth_mode)
+        return GitHubActionsClient(token)
+
+    def selected(run):
+        return {**run, 'run_attempt': run.get('attempt', run.get('run_attempt'))}
+
+    monitor.log_fetcher = lambda run: fetch_selected_run_logs(client('checks_read'), repository, run)
+    monitor.run_fetcher = lambda run: run_jobs(client('actions_read'), repository, selected(run))
+    monitor.job_log_fetcher = lambda run, job: job_logs(client('actions_read'), repository, selected(run), job)['log_lines']
+
+
 def run_delivery_command(args: Any) -> int:
     operation = str(getattr(args, 'delivery_session_command', '') or '')
     root = Path(str(getattr(args, 'repo', None) or Path.cwd())).expanduser().resolve(strict=False)
@@ -104,33 +133,7 @@ def run_delivery_command(args: Any) -> int:
                     enabled=False if bool(getattr(args,'json',False) or
                                           getattr(args,'_devtool_json',False)) else None)
                 if rich_monitor.enabled:
-                    from .github_actions import GitHubActionsClient, resolve_token
-                    from .delivery_remote_logs import fetch_selected_run_logs
-                    def _fetch_logs(run):
-                        auth_mode=str(getattr(args,'auth','auto') or 'auto')
-                        if auth_mode=='app':
-                            from .github_app import make_app_client
-                            log_client=make_app_client(repo_name,'checks_read')
-                        else:
-                            token,_=resolve_token(auth_mode)
-                            log_client=GitHubActionsClient(token)
-                        return fetch_selected_run_logs(log_client,repo_name,run)
-                    rich_monitor.log_fetcher=_fetch_logs
-                    # Reuse the native Actions read-only workspace adapter.
-                    # No client or extra provider request is created on mount.
-                    from .workspace_actions import workspace_client, run_jobs, job_logs
-                    def _read_client():
-                        return workspace_client(repo_name,str(getattr(args,'auth','auto') or 'auto'))
-                    def _fetch_run(run):
-                        selected=dict(run)
-                        selected['run_attempt']=selected.get('attempt',selected.get('run_attempt'))
-                        return run_jobs(_read_client(),repo_name,selected)
-                    def _fetch_job_logs(run,job):
-                        selected=dict(run)
-                        selected['run_attempt']=selected.get('attempt',selected.get('run_attempt'))
-                        return job_logs(_read_client(),repo_name,selected,job)['log_lines']
-                    rich_monitor.run_fetcher=_fetch_run
-                    rich_monitor.job_log_fetcher=_fetch_job_logs
+                    _monitor_read_adapters(rich_monitor,repo_name,str(getattr(args,'auth','auto') or 'auto'))
                 # Once-only M7 GET/read probe. Never promote a CI verdict from
                 # credential metadata; failure only affects the evidence pane.
                 credential_health = None
@@ -138,23 +141,18 @@ def run_delivery_command(args: Any) -> int:
                     try:
                         from .m7_credentials import inspect_app
                         health = inspect_app(repo_name, probe=True)
-                        credential_health = {
-                            'auth_mode': 'app',
-                            'installation_id': health.get('installation_id'),
-                            'repository_coverage': health.get('repository_selection'),
-                           'status': health.get('status'),
-                            'reason': health.get('reason'),
-                            'identity_verified': health.get('identity_verified') is True,
-                            'effective_read_verified': health.get('effective_read_verified') is True,
-                        }
+                        from .m6_credential_evidence import capture
+                        credential_health = capture(health, repository=repo_name,
+                                                    source_sha=bound['head_sha'], session_id=identity)
                     except (ImportError, OSError, RuntimeError, TypeError, ValueError):
-                        credential_health = {'auth_mode': 'app', 'status': 'UNVERIFIED',
-                                             'reason': 'M7_DIAGNOSTIC_UNAVAILABLE'}
+                        # An unavailable diagnostic never changes native CI authorization.
+                        credential_health = None
                 def progress(s:dict[str,Any])->None:
                     if rich_monitor.enabled:
                         # Reuse identities from the *already read* native
                         # delivery session; never perform a second provider GET.
                         view=dict(s)
+                        view.pop('credential_health', None)
                         view['repository']=repo_name
                         for display,canonical in (('repository','repository'),
                                                   ('branch','head'),
@@ -166,6 +164,7 @@ def run_delivery_command(args: Any) -> int:
                         # Re-read only that local journal, never poll GitHub a
                         # second time or project a stale initial snapshot as live.
                         view['event_stream_state'] = 'UNVERIFIED'
+                        view_health = None
                         try:
                             current = status(identity, inspect_git=False)
                             if all(current.get(k) == bound.get(k) for k in
@@ -176,11 +175,17 @@ def run_delivery_command(args: Any) -> int:
                                     if isinstance(events, list) and len(events) <= 160:
                                         view['events'] = events
                                         view['event_stream_state'] = 'JOURNAL_READBACK'
+                                from .m6_credential_evidence import bound as bound_health
+                                saved_ci = current.get('ci')
+                                if (isinstance(saved_ci, dict) and saved_ci.get('source_sha') == bound['head_sha']
+                                        and saved_ci.get('poll') == s.get('poll')):
+                                    view_health = bound_health(saved_ci.get('credential_health'),
+                                        repository=repo_name, source_sha=bound['head_sha'], session_id=identity)
                         except (DeliverySessionError, OSError, ValueError):
                             # Presentation failure does not change a native CI verdict.
                             pass
-                        if isinstance(credential_health, dict):
-                            view.setdefault('credential_health', credential_health)
+                        if view_health is not None:
+                            view['credential_health'] = view_health
                         rich_monitor.observe(view)
                         return
                     if bool(getattr(args,'json',False) or getattr(args,'_devtool_json',False)):
@@ -201,6 +206,7 @@ def run_delivery_command(args: Any) -> int:
                                          interval=float(getattr(args,'interval',5)),
                                          auth=str(getattr(args,'auth','auto') or 'auto'),
                                          progress=progress,
+                                         credential_health=credential_health,
                                          sleep=rich_monitor.wait_interval)
                     rich_monitor.review_failed()
                 guard()

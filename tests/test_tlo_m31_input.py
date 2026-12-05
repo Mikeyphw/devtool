@@ -1,5 +1,6 @@
 """M31: real PTY bytes through the shared reader and native M6 dispatcher."""
 from __future__ import annotations
+from tests.detail_read_helpers import drain_reads
 
 import os
 import pty
@@ -206,11 +207,11 @@ def test_explicit_page_key_revokes_pending_drill_and_no_implicit_enter():
     m,_,calls=_drill_fixture()
     m.key('2');m.key('right')
     assert m._drill_loading
-    m.key('5');m._consume_drill_fetch()
+    m.key('5');drain_reads(m)
     assert m.focus=='evidence' and m._drill_run is None and not calls
     m.key('right');m.key('enter')
     assert m.focus=='evidence' and m._drill_run is None and not calls
     m.key('left');assert m.focus=='evidence' and not m.detached
-    m.key('0');m.key('right');m._consume_drill_fetch()
+    m.key('0');m.key('right');drain_reads(m)
     assert len(calls)==3
     m.key('0');assert m.focus=='overview' and m._drill_run is None

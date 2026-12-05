@@ -19,6 +19,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
 
+from .detail_reads import check_read_budget, read_timeout, read_bounded_response
 from .actions_dispatch import _durable_record, _state_root, _request_root
 from .github_actions import GitHubActionsClient, GitHubActionsError, GitHubDispatchOutcomeUnknown, _slug
 
@@ -206,11 +207,11 @@ def _download_log_bytes(client: GitHubActionsClient, url: str) -> bytes:
         raise GitHubActionsError("Unsupported GitHub log archive download host; no credentials forwarded")
     req = Request(url, headers={"User-Agent":"devtool-actions-logs/1"}, method="GET")
     try:
-        with client._opener.open(req, timeout=client.timeout) as response:
+        with client._opener.open(req, timeout=read_timeout(client.timeout)) as response:
             if int(response.status) != 200:
                 raise GitHubActionsError("GitHub logs download did not succeed")
             # No redirect chaining, no Authorization header, bounded total bytes.
-            content = response.read(_LOG_LIMIT + 1)
+            content = read_bounded_response(response, _LOG_LIMIT + 1)
     except HTTPError as exc:
         raise GitHubActionsError(f"GitHub log archive HTTP {exc.code}") from None
     except (OSError, URLError, TimeoutError):
@@ -228,6 +229,7 @@ def remote_logs(client: GitHubActionsClient, slug: str, identity: int,
     url = (client.run_log_location(slug, identity) if attempt is None else
            client.run_log_location(slug, identity, attempt=attempt))
     content = _download_log_bytes(client, url)
+    check_read_budget()
     import io, zipfile
     if not zipfile.is_zipfile(io.BytesIO(content)):
         raise GitHubActionsError("GitHub logs archive is not a ZIP")
@@ -265,6 +267,7 @@ def remote_job_logs(client: GitHubActionsClient, slug: str, identity: int,
     if any(type(x) is not int or x <= 0 for x in (identity, attempt, job_id)):
         raise GitHubActionsError('Invalid job log identity')
     content = _download_log_bytes(client, client.job_log_location(slug, job_id))
+    check_read_budget()
     if not content:
         raise GitHubActionsError('Empty native job log')
     folder = root if root is not None else _state_root().parent / 'remote-logs'

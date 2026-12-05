@@ -164,11 +164,8 @@ def _watch(repo: Path, runtime: Path, m: dict, sid: str, args) -> tuple[int,dict
     data={'required_ci_exit':required_rc,'required_ci_selected':policy is not None,'ci24_selected':args.ci24}
     if args.ci24:
         with boundary('ci24') as complete:
-            # The existing native CI24 tracker still owns its polling and
-            # diagnostic stream; M44 converges its detailed read-only view.
-            from .lifecycle_live import native_terminal_handoff
-            with native_terminal_handoff():
-                ci24_rc, receipt = _ci24(repo,sid,args)
+            # Preserve the M6 parent frame; the native tracker owns all reads.
+            ci24_rc, receipt = _ci24(repo,sid,args)
             metadata=ci24_metadata(receipt,sid)
             complete(status='succeeded' if ci24_rc==0 else 'blocked',rc=ci24_rc,metadata=metadata)
         data.update(ci24_exit=ci24_rc,ci24=receipt)
@@ -187,23 +184,25 @@ def _ci24(repo: Path, sid: str, args) -> tuple[int,dict]:
     require(before['source_sha']==head and before['branch']==record['head']
             and before['repository'].casefold()==record['repository'].casefold(),
             'CI24 native session source drift')
-    result=ci24_track(repo,approved=False,pr_number=number,checks=args.ci24_checks,interval=args.interval)
-    after_record=bound_session(repo,sid)
-    after_pr=after_record.get('pr') or {}
-    require(identity(repo,clean=True)==before and after_record.get('source_binding')=='matching'
-            and after_record.get('head_sha')==head and after_record.get('head')==record['head']
-            and after_record.get('repository')==record['repository']
-            and after_pr.get('number')==number and after_pr.get('head_sha')==head,
-            'CI24 native session source drift during observation')
-    require(result.get('source_sha')==head and result.get('pr_number')==number
-            and str(result.get('repository') or '').casefold()==record['repository'].casefold()
-            and result.get('event')=='pull_request', 'CI24 receipt does not bind native PR source')
-    if result.get('ci_verified') is True:
-        require(result.get('state')=='PASS_CI24_VERIFIED' and result.get('qualification_scope')=='exact-source'
-                and result.get('tested_source_sha')==head and type(result.get('run_id')) is int
-                and result['run_id']>0 and result.get('qualification_complete') is True,
-                'CI24 receipt lacks exact native qualification')
-    return (0 if result.get('ci_verified') is True else 3), result
+    from .lifecycle_live import ci24_display
+    with ci24_display(repository=record['repository'], source_sha=head, pr_number=number, session_id=sid):
+        result=ci24_track(repo,approved=False,pr_number=number,checks=args.ci24_checks,interval=args.interval)
+        after_record=bound_session(repo,sid)
+        after_pr=after_record.get('pr') or {}
+        require(identity(repo,clean=True)==before and after_record.get('source_binding')=='matching'
+                and after_record.get('head_sha')==head and after_record.get('head')==record['head']
+                and after_record.get('repository')==record['repository']
+                and after_pr.get('number')==number and after_pr.get('head_sha')==head,
+                'CI24 native session source drift during observation')
+        require(result.get('source_sha')==head and result.get('pr_number')==number
+                and str(result.get('repository') or '').casefold()==record['repository'].casefold()
+                and result.get('event')=='pull_request', 'CI24 receipt does not bind native PR source')
+        if result.get('ci_verified') is True:
+            require(result.get('state')=='PASS_CI24_VERIFIED' and result.get('qualification_scope')=='exact-source'
+                    and result.get('tested_source_sha')==head and type(result.get('run_id')) is int
+                    and result['run_id']>0 and result.get('qualification_complete') is True,
+                    'CI24 receipt lacks exact native qualification')
+        return (0 if result.get('ci_verified') is True else 3), result
 
 
 def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], profile: dict,

@@ -13,7 +13,9 @@
       "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
       "m33_evidence": "Canonical v1.130 and active pins verified; retained authority snapshot 146 members; original roadmap preserved.",
       "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m36_evidence": "Current v1.135 contract and applicable pins verified; no governance update."
+      "m36_evidence": "Current v1.135 contract and applicable pins verified; no governance update.",
+      "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m42_evidence": "Canonical v1.136 and nine companion pins verified; 134 retained authority members match; 107 contract and nine normative tests PASS."
     },
     {
       "id": "C02",
@@ -26,7 +28,9 @@
       "m33_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
       "m33_evidence": "PR66 exact merged commit/tree reconstructed and verified; private worktree; detailed owner-native receipts still pending.",
       "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m36_evidence": "Exact signed PR #67 merged Git object and tree recovered in dedicated private Batch J worktree; owner receipt and hosted observations retained."
+      "m36_evidence": "Exact signed PR #67 merged Git object and tree recovered in dedicated private Batch J worktree; owner receipt and hosted observations retained.",
+      "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m42_evidence": "Authenticated PR #69 exact owner and merged Git objects restored in dedicated private worktree; no remote mutation."
     },
     {
       "id": "C03",
@@ -173,7 +177,9 @@
       "m32_observation": "DESIGN_REVIEWED",
       "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending",
       "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m36_evidence": "Three native adapters share ForegroundLiveController / existing InlineLive and optional POSIX lease; explicit Textual and standalone regressions preserved."
+      "m36_evidence": "Three native adapters share ForegroundLiveController / existing InlineLive and optional POSIX lease; explicit Textual and standalone regressions preserved.",
+      "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m42_evidence": "Real M42 PTY verifies one existing Live object and keyboard lease across all workflow depths; standalone workspace and Textual regression groups PASS."
     },
     {
       "id": "C16",
@@ -193,7 +199,9 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m31_observation": "LOCAL_VERIFIED",
-      "m31_evidence": "Real M6 key transitions; vertical arrows no implicit page/detail; explicit horizontal navigation; existing top-level log-selection invalidation preserved; full state persistence M38/M43"
+      "m31_evidence": "Real M6 key transitions; vertical arrows no implicit page/detail; explicit horizontal navigation; existing top-level log-selection invalidation preserved; full state persistence M38/M43",
+      "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m42_evidence": "M6 workflow selection, back, explicit page navigation and existing provider-revocation tests PASS; physical device acceptance remains pending."
     },
     {
       "id": "C18",
@@ -213,7 +221,9 @@
       "m31_observation": "PARTIAL",
       "m31_evidence": "Existing geometry and resize regression suite passes; final integrated viewport not built",
       "m36_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
-      "m36_evidence": "Real Linux PTY 28/40/52/60/80/120 widths plus resize; final M38 viewport and physical Termux pending."
+      "m36_evidence": "Real Linux PTY 28/40/52/60/80/120 widths plus resize; final M38 viewport and physical Termux pending.",
+      "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m42_evidence": "Real PTY 80→40 resize and 28/40/80/120 bounded workflow frames; existing M6/M38 geometry regressions PASS; physical zoom pending."
     },
     {
       "id": "C20",
@@ -297,7 +307,11 @@
       "requirement": "Follow-tail, manual scroll anchor, page switching, g/G, log paging, compact/verbose and contextual help work without resetting position.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m42_evidence": "Shared FocusViewport source paging, resize anchor and g/G verification; M43 stable refresh/cache remains pending.",
+      "m43_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m43_evidence": "M43_DETAIL_REFRESH.md; stable ID and cursor, native observation, single-flight, cancellation, deadline and PTY regression coverage; final Batch L acceptance pending."
     },
     {
       "id": "C30",
@@ -320,49 +334,67 @@
       "requirement": "Run → Jobs → Steps → Detail/Logs/Identity uses identical M6 chrome; standalone workspace renderer not substituted as entire detail frame.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m42_evidence": "No alternate workspace renderer entry; all workflow detail pages use build_live_view and shared bounded M6 chrome; same-owner PTY PASS."
     },
     {
       "id": "C33",
       "requirement": "Automatic refresh follows actual native observation; manual r uses same path and preserves page/depth, selected run/job/step, cursor, scroll and follow state.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m43_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m43_evidence": "M43_DETAIL_REFRESH.md; stable ID and cursor, native observation, single-flight, cancellation, deadline and PTY regression coverage; final Batch L acceptance pending."
     },
     {
       "id": "C34",
       "requirement": "Slow/failed/rate-limited provider detail, repeated r, back/detach, run attempt drift and late responses; one bounded single-flight read path, no delayed observer or stale result promotion.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m43_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m43_evidence": "M43_DETAIL_REFRESH.md; stable ID and cursor, native observation, single-flight, cancellation, deadline and PTY regression coverage; final Batch L acceptance pending."
     },
     {
       "id": "C35",
       "requirement": "Exact repository/session/head/workflow/event/run/attempt/job and step provenance validated before detail/log read; no cross-attempt evidence reuse; read-only navigation makes no mutation requests.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m42_evidence": "Existing exact identity, explicit read, revocation and in-flight refusal regressions PASS; M43/M44 transport and evidence convergence pending.",
+      "m43_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m43_evidence": "M43_DETAIL_REFRESH.md; stable ID and cursor, native observation, single-flight, cancellation, deadline and PTY regression coverage; final Batch L acceptance pending.",
+      "m44_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m44_evidence": "M44_CI24_EVIDENCE.md; native exact-source observation, public credential evidence, historical profile regressions; consolidated and owner acceptance pending."
     },
     {
       "id": "C36",
       "requirement": "CI24 integrated parent and reviewed standalone profile, unsupported/N/A, historical merged PR, explicit approval and ambiguous dispatch/recovery cases; no duplicate dispatch or false verification.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m44_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m44_evidence": "M44_CI24_EVIDENCE.md; native exact-source observation, public credential evidence, historical profile regressions; consolidated and owner acceptance pending."
     },
     {
       "id": "C37",
       "requirement": "Profile-specific required jobs/shards/artifact/summary/dependency digests verified by existing native verifier; green parent/skipped job is not independent PASS.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m44_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m44_evidence": "M44_CI24_EVIDENCE.md; native exact-source observation, public credential evidence, historical profile regressions; consolidated and owner acceptance pending."
     },
     {
       "id": "C38",
       "requirement": "Credentials only public diagnostic fields with actual freshness; live/saved receipts agree; missing read/write grant distinct from identity/authentication; no token/private key/secret leakage or paint-triggered token minting.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m44_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m44_evidence": "M44_CI24_EVIDENCE.md; native exact-source observation, public credential evidence, historical profile regressions; consolidated and owner acceptance pending."
     },
     {
       "id": "C39",
@@ -371,7 +403,9 @@
       "m30_observation": "NOT_IN_M30",
       "evidence": "Later milestone",
       "m32_observation": "DESIGN_REVIEWED",
-      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending"
+      "m32_evidence": "M32_INTERFACE.md and M32_ROUTES.json; future behavioral gates remain pending",
+      "m44_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m44_evidence": "M44_CI24_EVIDENCE.md; native exact-source observation, public credential evidence, historical profile regressions; consolidated and owner acceptance pending."
     },
     {
       "id": "C40",
@@ -415,7 +449,9 @@
       "requirement": "Normal interactive path retains actual terminal, not forced JSON or pipe capture; explicit JSON strict single stdout document; accurate native result, error reason, exit/signal and safe final summary.",
       "overall_accepted": false,
       "m30_observation": "NOT_IN_M30",
-      "evidence": "Later milestone"
+      "evidence": "Later milestone",
+      "m42_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m42_evidence": "Recovered DT-20261204-LIFECYCLE-TERMINAL-RESULT-FRAMING exact patch; three strict interactive JSON tests fail before, pass after; final exact package and consumer acceptance pending."
     },
     {
       "id": "C46",

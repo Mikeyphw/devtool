@@ -1,4 +1,5 @@
 """M38 focused viewport and exact native read ownership regressions."""
+from tests.detail_read_helpers import drain_reads
 from copy import deepcopy
 from io import StringIO
 
@@ -67,10 +68,10 @@ def test_follow_manual_and_verified_cache_identity():
     assert m.selected == 1
     m.key('k'); m.observe(deepcopy(snap)); assert m.selected == 0
     m.key('a'); assert m.selected == 1
-    m.key('l'); m._consume_log_fetch(); assert calls == [2]
+    m.key('l'); drain_reads(m); assert calls == [2]
     m.key('1'); m.key('4'); assert m.log_requested and m.log_lines == ('one','two')
     m.key('b'); assert not m.log_requested and m.focus == 'identity'
-    m.key('4'); m._consume_log_fetch(); assert calls == [2]
+    m.key('4'); drain_reads(m); assert calls == [2]
     changed = deepcopy(snap);changed['session_id']='c'*32
     m.observe(changed); assert not m.log_lines and m._log_identity is None
     assert calls == [2]
@@ -79,8 +80,8 @@ def test_follow_manual_and_verified_cache_identity():
 def test_refresh_drill_keeps_exact_job_step():
     from tests.test_m6_live import _drill_fixture
     m,_,calls = _drill_fixture()
-    m.key('enter');m._consume_drill_fetch();m.key('j');m.key('enter')
-    job=m._drill_selected_job()['id'];m.key('r');m._consume_drill_fetch()
+    m.key('enter');drain_reads(m);m.key('j');m.key('enter')
+    job=m._drill_selected_job()['id'];m.key('r');drain_reads(m)
     assert m._drill_page=='steps' and m._drill_selected_job()['id']==job
     assert len(calls)>=2
 

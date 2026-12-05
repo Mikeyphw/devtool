@@ -1,5 +1,6 @@
 """UX-RICH01 completion: verified, opt-in, bounded remote log inspection."""
 from __future__ import annotations
+from tests.detail_read_helpers import drain_reads
 import hashlib
 from io import StringIO
 from pathlib import Path
@@ -149,7 +150,7 @@ class RemoteLogTests(unittest.TestCase):
         self.assertFalse(called)
         ui.key('l')
         self.assertFalse(called)  # Keyboard thread MUST NOT call provider
-        ui._consume_log_fetch()  # Actual foreground poll thread
+        drain_reads(ui)  # Actual foreground poll thread
         self.assertEqual(called,[42])
         self.assertEqual(ui.log_lines,('remote entry one','remote entry two'))
         ui.key('l')

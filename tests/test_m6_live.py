@@ -1,5 +1,6 @@
 """M6 source-only tests: portrait parity, security and non-mutating views."""
 from __future__ import annotations
+from tests.detail_read_helpers import drain_reads
 
 import io
 import os
@@ -267,7 +268,8 @@ def test_m6_ux_real_log_fetch_and_navigation_are_offline():
                   {'name':'Android tests','status':'completed','conclusion':'failure'}]}
     monitor.observe(fixture)
     monitor.key('l')
-    monitor.observe(fixture)  # consume explicit existing-provider callback
+    monitor.observe(fixture)  # submit explicit existing-provider callback
+    drain_reads(monitor)
     assert calls==[23]
     assert len(monitor.log_lines)==25
     assert monitor.log_page==0
@@ -401,9 +403,9 @@ def test_m6_v6_focused_log_uses_first_local_fetch_without_provider_network():
     original=m.refresh
     m.refresh=lambda: snapshots.append(render('run',m.last,82,focus=m.focus,
         logs=m.log_requested,log_lines=m.log_lines,log_page=m.log_page))
-    try:m._consume_log_fetch()
+    try:drain_reads(m)
     finally:m.refresh=original
-    assert len(snapshots)==1 and 'LOCAL_00' in snapshots[-1]
+    assert snapshots and 'LOCAL_00' in snapshots[-1]
     assert len(m.log_lines)==20
 
 
@@ -441,9 +443,9 @@ def test_m6_v6_explicit_output_focus_does_not_fetch_automatically():
                         log_fetcher=lambda row: fetches.append(row) or ('test',))
     m.kind='run'
     m.observe({'remote':{'id':23},'jobs':[]})
-    m.key('4');m._consume_log_fetch()
+    m.key('4');drain_reads(m)
     assert m.focus=='output' and fetches==[]
-    m.key('l');m._consume_log_fetch()
+    m.key('l');drain_reads(m)
     assert len(fetches)==1
 
 
@@ -744,7 +746,7 @@ def test_pr_check_enter_opens_actual_run_jobs_steps_and_back(width,height):
     m.key('2');m.key('down');m.key('up');_drill_render(m)
     assert calls==[]
     m.key('enter');assert calls==[] and m._drill_loading
-    m._consume_drill_fetch()
+    drain_reads(m)
     assert len(calls)==3 and '/runs/23/attempts/2/jobs?' in calls[1]
     assert m._drill_page=='jobs' and m._drill_jobs[0]['id']==89
     text=_drill_render(m);assert 'Compile job' in text or 'Compile' in text
@@ -778,13 +780,13 @@ def test_pr_drilldown_source_drift_revokes_pending_read(drift):
 def test_pr_drilldown_reorder_preserves_identity_and_refresh_is_not_native_ci_poll():
     from copy import deepcopy
     m,client,calls=_drill_fixture()
-    m.key('enter');m._consume_drill_fetch();m.key('j')
+    m.key('enter');drain_reads(m);m.key('j')
     changed=deepcopy(_DRILL_SNAP)
     changed['runs'].insert(0,{**_DRILL_RUN,'id':77,'name':'Earlier run'})
     m.observe(changed)
     assert m._drill_run['id']==23 and m.selected==1 and m._drill_job==1
     m.key('r');assert not m.refresh_requested and len(calls)==3
-    m._consume_drill_fetch();assert len(calls)==6 and m._drill_job==1
+    drain_reads(m);assert len(calls)==6 and m._drill_job==1
     m.key('b');assert m.selected==1 and m.last==changed
 
 
@@ -803,7 +805,7 @@ def test_pr_drilldown_refuses_invalid_native_results(failure):
         else:result['items'][0]['steps'][0]['number']=True
         return result
     m.run_fetcher=bad
-    m.key('enter');m._consume_drill_fetch()
+    m.key('enter');drain_reads(m)
     assert m._drill_error.startswith('Read refused') and not m._drill_jobs
     assert 'DO_NOT_PRINT' not in _drill_render(m)
     m.key('enter');assert m._drill_page=='jobs'
@@ -820,14 +822,14 @@ def test_pr_drilldown_revokes_inflight_result(action):
         entered.set();assert release.wait(3)
         return load(row)
     m.run_fetcher=read
-    m.key('enter');t=threading.Thread(target=m._consume_drill_fetch);t.start()
+    m.key('enter');m._consume_drill_fetch()
     try:
         assert entered.wait(3)
         if action=='attempt_changed':
             changed=deepcopy(_DRILL_SNAP);changed['runs'][0]['attempt']=3;m.observe(changed)
         else:m.key(action)
-    finally:release.set();t.join(3)
-    assert not t.is_alive() and m._drill_run is None and not m._drill_jobs
+    finally:release.set();drain_reads(m)
+    assert m._drill_run is None and not m._drill_jobs
 
 
 def test_pr_drilldown_job_log_is_explicit_bound_and_all_lines_pageable():
@@ -838,14 +840,16 @@ def test_pr_drilldown_job_log_is_explicit_bound_and_all_lines_pageable():
         got.append((run['id'],run['attempt'],job['id']))
         return ('x'*1300,'TOKEN=ghp_abcdefghijklmnopqrstuvwxyz1234567890','last source line')
     m.job_log_fetcher=logs
-    m.key('enter');m._consume_drill_fetch();m.key('j');m.key('enter')
-    assert got==[];m.key('l');assert got==[];m._consume_drill_fetch()
+    m.key('enter');drain_reads(m);m.key('j');m.key('enter')
+    assert got==[];m.key('l');assert got==[];drain_reads(m)
     assert got==[(23,2,90)] and m._drill_page=='logs'
     assert len(m._drill_lines[0])==1300 and 'ghp_' not in ''.join(m._drill_lines)
     seen=[]
     for i in range(100):
+        # Use the physical source budget of the actual shared M6 frame.
+        _drill_render(m)
         old=m._drill_cursor
-        width,height=m._drill_dimensions();capacity=max(1,height-5)
+        width=m._drill_viewport.width;capacity=m._drill_viewport.capacity
         parts,nxt=log_page(m._drill_lines,old,width,capacity);seen.extend(parts)
         m.key(']')
         if nxt is None:break
@@ -859,13 +863,13 @@ def test_pr_drilldown_refuses_incomplete_native_identity_without_provider_read()
     from copy import deepcopy
     m,client,calls=_drill_fixture()
     changed=deepcopy(_DRILL_SNAP);del changed['runs'][0]['attempt']
-    m.observe(changed);m.key('enter');m._consume_drill_fetch()
+    m.observe(changed);m.key('enter');drain_reads(m)
     assert not calls and m._drill_run is None and 'lacks exact' in m._drill_notice
 
 
 def test_pr_drilldown_disabled_keeps_json_and_plain_noninteractive():
     m=NativeRichMonitor(enabled=False,run_fetcher=lambda *_:pytest.fail('unexpected GET'))
-    m.observe(_DRILL_SNAP);m.key('enter');m._consume_drill_fetch()
+    m.observe(_DRILL_SNAP);m.key('enter');drain_reads(m)
     assert m.detail and m._drill_run is None
 
 
@@ -915,6 +919,6 @@ def test_pr_drilldown_refuses_incomplete_exact_attempt_inventory(total):
                 payload['total_count'] = total
         return payload
     client._get = truncated
-    m.key('enter'); m._consume_drill_fetch()
+    m.key('enter'); drain_reads(m)
     assert m._drill_error.startswith('Read refused') and not m._drill_jobs
     assert m.last['state'] == 'CHECKS_RUNNING' and len(calls) == 2

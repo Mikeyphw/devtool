@@ -266,13 +266,74 @@ def _execution_telemetry_rows(source: Mapping[str, Any], width: int) -> list[Tex
             rows.append(_row(label, source[key]))
     return rows
 
+@dataclass(frozen=True)
+class WorkflowDetail:
+    """Read-only, identity-bound records already admitted by the native observer."""
+    label: str
+    rows: tuple[Mapping[str, Any], ...] = ()
+    lines: tuple[str, ...] | None = None
+    selected: int = 0
+    warning: str = ''
+    message: str = 'No observed records'
+    reveal_selection: bool = False
+    controls: str = '↑↓ · Enter · b · l · v · [] · g/G · r · q'
+
+
+def _compact_live_view(*, title: Text, label: str, entries: Sequence[Text],
+                       viewport: Any, width: int, height: int, controls: str,
+                       raw_lines: tuple[str, ...] = (), context: str = '',
+                       feedback: str = '', notice: str = '') -> Group:
+    """Shared M6 chrome, source anchors and physical-row budget for all pages."""
+    limit = max(1, height-3)
+    heading = title.copy()
+    heading.no_wrap=True;heading.overflow='ellipsis'
+    footer = Text(controls, style='reverse', no_wrap=True, overflow='ellipsis')
+    if limit == 1:
+        return Group(heading)
+    if limit == 2:
+        return Group(heading, footer)
+    # Context is optional chrome, never part of the paged evidence. Retain
+    # at least one body row even on a short portrait terminal.
+    context_row = (Text(safe(context,limit=200),style='dim',no_wrap=True,overflow='ellipsis')
+                   if context and limit>=5 else None)
+    # Read-state notices are chrome, not part of logical evidence. Adding
+    # or clearing a stale/read-in-progress notice must not shift source anchors.
+    notices = []
+    if notice and limit>=5:
+        text=Text(safe(notice,limit=300),style='yellow')
+        available=max(0,limit-4-int(context_row is not None))
+        notices=text.wrap(Console(width=width,color_system=None),width,overflow='fold')[:available]
+        for row in notices:row.no_wrap=True;row.overflow='ellipsis'
+    capacity = max(1, limit-3-int(context_row is not None)-len(notices))
+    logical = (*tuple(row.plain for row in entries), *raw_lines)
+    visible = viewport.update(logical, width, capacity)
+    location = Text(f'{label} · row {min(viewport.cursor.line+1,max(1,len(logical)))}/{len(logical)}'
+                    + (f' · {safe(feedback)}' if feedback else ''),
+                    style='bold cyan', no_wrap=True, overflow='ellipsis')
+    from .workspace_viewport import _chunks
+    body = []
+    for number in range(viewport.cursor.line, len(logical)):
+        offset = viewport.cursor.offset if number == viewport.cursor.line else 0
+        for fragment, end in _chunks(logical[number],width,offset):
+            styled = entries[number][offset:end] if number<len(entries) and fragment==logical[number][offset:end] else Text(fragment)
+            styled.no_wrap=True;styled.overflow='ellipsis'
+            body.append(styled)
+            offset=end
+            if len(body)>=len(visible):break
+        if len(body)>=len(visible):break
+    if limit == 3:
+        return Group(heading, *body[:1], footer)
+    return Group(heading, *([context_row] if context_row is not None else []), *notices, location, *body, footer)
+
+
 def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                     selected: int = 0, detail: bool = False, verbose: bool = False,
                     logs: bool = False, log_lines: tuple[str,...] = (),
                     log_page: int = 0, log_error: str = '',
                     icons: str | None = None, focus: str = 'overview',
                     focus_page: int = 0, height: int | None = None,
-                    viewport: Any = None, reveal_selection: bool = False) -> Group:
+                    viewport: Any = None, reveal_selection: bool = False,
+                    workflow_detail: WorkflowDetail | None = None) -> Group:
     """One projection; no I/O, source inference or mutation side effects."""
     if not isinstance(source, Mapping):
         raise TypeError('M6 native view requires existing structured evidence')
@@ -290,6 +351,10 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     native = source.get('native_apply') if isinstance(source.get('native_apply'), Mapping) else {}
     ci = source.get('ci') if isinstance(source.get('ci'), Mapping) else {}
     credential = source.get('credential_health') if isinstance(source.get('credential_health'), Mapping) else {}
+    if credential.get('schema') is not None:
+        from .m6_credential_evidence import bound as bound_health
+        credential = bound_health(credential, repository=source.get('repository'),
+                                  source_sha=source.get('source_sha'), session_id=source.get('session_id')) or {}
     state = (_facts(remote, 'conclusion','status') if kind == 'run' else
              _facts(source, 'state','completion_status','status'))
     if kind == 'overlay' and str(state or '').casefold() in _SUCCESS:
@@ -314,12 +379,42 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     else:
         status_msg = 'Native commit/session evidence required · no release claim'
     name = {'ci':'PR CHECKS','run':'GITHUB RUN','overlay':'OVERLAY APPLY','execution':'EXECUTION'}[kind]
+    if kind == 'overlay' and source.get('ci24_tracking') is True:
+        name = 'CI24 NATIVE TRACKER'
+        status_msg = 'Provider observation and native qualification independent'
     if kind == 'overlay' and source.get('lifecycle_observation') is True:
         name = 'NATIVE LIFECYCLE'
         status_msg = 'Native lifecycle receipt · owner, hosted and release gates separate'
     status_label,status_color = _status(state)
     title = Text(f'DEVTOOL · {name}', style='bold')
     title.append('  ' + status_label, style=status_color)
+
+    if workflow_detail is not None:
+        if kind != 'ci' or viewport is None or height is None:
+            raise ValueError('Workflow details require the existing bounded CI view')
+        detail_page = workflow_detail
+        entries: list[Text] = []
+        if detail_page.warning and not detail_page.rows and not detail_page.lines:
+            viewport.reset()
+        selected_detail_row = None
+        for index,item in enumerate(detail_page.rows):
+            if index == detail_page.selected:
+                selected_detail_row = len(entries)
+            label = _facts(item,'name','label','id','number')
+            provider_state = _facts(item,'conclusion','status','state')
+            _, style = _status(provider_state)
+            row = Text('› ' if index==detail_page.selected else '  ')
+            row.append(safe(provider_state,limit=36).upper()+' · ',style=style)
+            row.append(safe(label,limit=300),style='bold' if index==detail_page.selected else '')
+            entries.append(row)
+        if detail_page.reveal_selection and selected_detail_row is not None:
+            viewport.reveal_row = selected_detail_row
+        raw = _safe_log_rows(detail_page.lines) if detail_page.lines is not None else ()
+        if not entries and not raw:
+            entries.append(Text(safe(detail_page.message,limit=300),style='dim'))
+        return _compact_live_view(title=title,label=safe(detail_page.label,limit=160),
+            entries=entries,viewport=viewport,width=width,height=height,controls=detail_page.controls,
+            raw_lines=raw,context='CI '+safe(state,limit=80),notice=detail_page.warning)
 
     identity = [
         _row('Repository', _facts(source,'repository','repo_root') or _facts(remote,'repository') or 'not recorded'),
@@ -385,6 +480,8 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
             stages.append(_row('    '+indicator,style=style))
         else:
             stages.append(_row(caption,indicator,style=style))
+        if item.get('provider_status') is not None:
+            stages.append(_row('    Provider result (not qualification)', item['provider_status']))
         measured = _progress_evidence(item,width)
         if measured is not None:
             stages.append(measured)
@@ -411,6 +508,14 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         stages = telemetry + stages
         if source.get('detail'):
             stages.append(_row('Detail',source['detail']))
+    ci24_progress = source.get('ci24_observation')
+    if kind == 'overlay' and isinstance(ci24_progress, Mapping):
+        if ci24_progress.get('run_id') is not None:
+            stages.append(_row('CI24 observed run', ci24_progress['run_id']))
+        if ci24_progress.get('archive_progress') is not None:
+            stages.append(_row('CI24 verified archive bytes', ci24_progress['archive_progress']))
+        if ci24_progress.get('receipt_state') is not None:
+            stages.append(_row('CI24 native receipt', ci24_progress['receipt_state']))
     if not stages:stages=[_row('No native stages observed')]
     if len(rows)>len(visible_rows):
         stages.append(_row('Additional stages retained in native JSON'))
@@ -486,18 +591,31 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         proof.append(_row('Session',_facts(source,'session_id','native_delivery_session_id') or 'not recorded'))
         for key,label in (('native_exit','Native result exit'),('rollback_state','Rollback'),('validation_state','Validation'),('recovery_guidance','Recovery'),('validation_session_id','Validation session'),('validation_revision','Validation revision'),('recovered_phases','Recovered phases'),('recovery_result','Native recovery result'),('prompt_state','Last native confirmation'),('execution_sequence','EXO sequence'),('remote_state','Remote delivery'),('required_ci_state','Required CI'),('ci24_state','CI24')):
             if source.get(key) is not None:proof.append(_row(label,source[key]))
+    ci24_observation = source.get('ci24_observation')
+    if kind == 'overlay' and isinstance(ci24_observation, Mapping):
+        for key, label in (('source_sha','CI24 source'),('pr_number','CI24 PR'),('run_id','CI24 run'),
+                           ('attempt','CI24 attempt'),('workflow_id','CI24 workflow'),
+                           ('provider_state','CI24 provider state'),('provider_conclusion','CI24 provider conclusion'),
+                           ('archive_progress','CI24 archive bytes verified'),('receipt_state','CI24 native receipt')):
+            if ci24_observation.get(key) is not None:
+                proof.append(_row(label, ci24_observation[key]))
+        proof.append(_row('CI24 exact-source qualification', 'VERIFIED NATIVE RECEIPT' if ci24_observation.get('exact_verified') is True else 'NOT VERIFIED'))
     for key in ('pr_url','pr_head','ci_state'):
         if evidence.get(key) is not None:
             proof.append(_row(key,evidence[key]))
     if credential:
+        from .m6_credential_evidence import freshness
+        proof.append(_row('M4 evidence freshness', freshness(credential)))
         # Only explicitly supplied *public* fields from existing M4 diagnostics.
         for key in ('auth_mode','app_name','installation_id','repository_coverage',
                     'status','reason','identity_verified','effective_read_verified',
+                    'observed_at','probe_expires_at',
                     'required_capability','granted_capability','expiry_state','permission_drift',
                     'fork_access','base_access','authenticated','authorized_for_operation',
                     'remote_verified','required_ci_qualified'):
             if credential.get(key) is not None:
-                proof.append(_row('M4 '+key,credential[key],key=key))
+                label = 'M4 recorded ' if credential.get('schema') and key in ('status','reason','identity_verified','effective_read_verified') else 'M4 '
+                proof.append(_row(label+key,credential[key],key=key))
     if not credential and kind != 'execution':
         proof.append(_row('Credential health', 'UNVERIFIED; no M4 provider diagnostic supplied'))
     elif credential:
@@ -610,38 +728,11 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                 viewport.reveal_row = selected_stage_row
         if verbose and kind in ('ci','run') and focus in ('overview','stages','evidence'):
             entries.extend([Text('VERBOSE DETAILS · VERBOSE ON'), *extra])
-        # Use physical rows, not character counts. One sticky line each for
-        # identity, location and keys when the terminal has enough space.
-        limit = max(1, height-3)
-        heading = title.copy()
-        heading.no_wrap=True;heading.overflow='ellipsis'
         controls = ('0–5 · ↑↓ · [] · g/G · a · r' if source.get('overlay_navigation') else 'Native input retained · Ctrl+C native interrupt') if kind=='overlay' else '0–5 · ↑↓ · [] · g/G · a · l · r · q'
-        footer = Text(controls, style='reverse', no_wrap=True, overflow='ellipsis')
-        if limit == 1:
-            return Group(heading)
-        capacity = max(1, limit-3)
-        logical = tuple(row.plain for row in entries)
         log_view = logs and focus=='output' and bool(log_lines) and not log_error
-        if log_view:logical = (*logical, *_safe_log_rows(log_lines))
-        visible = viewport.update(logical, width, capacity)
-        location = Text(f'{focus.upper()} · row {min(viewport.cursor.line+1,max(1,len(logical)))}/{len(logical)}' + (f' · {safe(feedback)}' if feedback else ''),
-                        style='bold cyan', no_wrap=True, overflow='ellipsis')
-        from .workspace_viewport import _chunks
-        body = []
-        for number in range(viewport.cursor.line, len(logical)):
-            offset = viewport.cursor.offset if number == viewport.cursor.line else 0
-            for fragment, end in _chunks(logical[number],width,offset):
-                styled = entries[number][offset:end] if number<len(entries) and fragment==logical[number][offset:end] else Text(fragment)
-                styled.no_wrap=True;styled.overflow='ellipsis'
-                body.append(styled)
-                offset=end
-                if len(body)>=len(visible):break
-            if len(body)>=len(visible):break
-        if limit == 2:
-            return Group(heading, footer)
-        if limit == 3:
-            return Group(heading, *body[:1], footer)
-        return Group(heading, location, *body, footer)
+        return _compact_live_view(title=title,label=focus.upper(),entries=entries,
+            viewport=viewport,width=width,height=height,controls=controls,
+            raw_lines=_safe_log_rows(log_lines) if log_view else (),feedback=feedback or '')
     if focus != 'overview':
         entries = {'identity':identity, 'stages':stages, 'events':events,
                    'output':output, 'evidence':proof}[focus]
@@ -765,7 +856,7 @@ class OverlayLiveProjection(ForegroundLiveController):
 
     def _render(self) -> BoundedLiveFrame:
         with self._state_lock:
-            rows = [dict(row) for row in self.stages] + self._native_rows()
+            rows = [dict(row) for row in self.stages] + self._native_rows() + getattr(self, '_ci24_rows', [])
             now = time.monotonic()
             for row in rows:
                 if 'started_mono' in row:

@@ -10,7 +10,8 @@
       "closure": "M31/M42; actual Termux input trace and exact dispatcher PTY cases; never invent phone repro",
       "status": "PARTIALLY_VERIFIED",
       "baseline_evidence": "Owner report, Linux PTY arrow-to-Enter not reproduced",
-      "m31_evidence": "Real Linux PTY worker action-count fixture: no unintended Enter/page/detach; owner symptom not reproduced on physical Termux, remains open for device/M42"
+      "m31_evidence": "Real Linux PTY worker action-count fixture: no unintended Enter/page/detach; owner symptom not reproduced on physical Termux, remains open for device/M42",
+      "m42_observation": "M6 native workflow detail rendering now uses common bounded frame; local tests, remaining M43 and device/qualified package gates independent."
     },
     {
       "id": "TLO-02",
@@ -30,7 +31,8 @@
       "closure": "M31/M38/M42; keys select only, page unchanged",
       "status": "SOURCE_FIXED_LOCAL_VERIFIED",
       "baseline_evidence": "characterization.json forced_focus",
-      "m31_evidence": "Actual M6 key dispatcher leaves all 0–5 pages unchanged on up/down; explicit right/enter and left/back, page switching with safe invalidation. Unified viewport/selection and frame still M38/M42."
+      "m31_evidence": "Actual M6 key dispatcher leaves all 0–5 pages unchanged on up/down; explicit right/enter and left/back, page switching with safe invalidation. Unified viewport/selection and frame still M38/M42.",
+      "m42_observation": "M6 native workflow detail rendering now uses common bounded frame; local tests, remaining M43 and device/qualified package gates independent."
     },
     {
       "id": "TLO-04",
@@ -39,7 +41,8 @@
       "owner": "Core `delivery_rich.py` / `workspace_viewport`",
       "closure": "M42; same M6 chrome and page stack at all depths",
       "status": "OPEN",
-      "baseline_evidence": "characterization.json stages_render/detail_render; delivery_rich._render_drilldown"
+      "baseline_evidence": "characterization.json stages_render/detail_render; delivery_rich._render_drilldown",
+      "m42_observation": "M6 native workflow detail rendering now uses common bounded frame; local tests, remaining M43 and device/qualified package gates independent."
     },
     {
       "id": "TLO-05",
@@ -48,7 +51,9 @@
       "owner": "Core `NativeRichMonitor`",
       "closure": "M43; bounded real observation-driven refresh, no new watcher",
       "status": "OPEN",
-      "baseline_evidence": "characterization.json detail_refresh"
+      "baseline_evidence": "characterization.json detail_refresh",
+      "m43_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m43_evidence": "M43_DETAIL_REFRESH.md; stable ID and cursor, native observation, single-flight, cancellation, deadline and PTY regression coverage; final Batch L acceptance pending."
     },
     {
       "id": "TLO-06",
@@ -57,7 +62,9 @@
       "owner": "Core monitor/controller",
       "closure": "M38/M43; preserve exact stable IDs/depth/scroll/follow; drift invalidates safely",
       "status": "OPEN",
-      "baseline_evidence": "characterization.json detail_refresh"
+      "baseline_evidence": "characterization.json detail_refresh",
+      "m43_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m43_evidence": "M43_DETAIL_REFRESH.md; stable ID and cursor, native observation, single-flight, cancellation, deadline and PTY regression coverage; final Batch L acceptance pending."
     },
     {
       "id": "TLO-07",
@@ -66,7 +73,9 @@
       "owner": "Core provider detail adapter",
       "closure": "M43; blocking latency fixture, single-flight and stale-response tests",
       "status": "OPEN",
-      "baseline_evidence": "Source synchronous _consume_drill_fetch; latency fixture pending"
+      "baseline_evidence": "Source synchronous _consume_drill_fetch; latency fixture pending",
+      "m43_observation": "MILESTONE_LOCAL_VERIFIED_WITH_REMAINING_GATES",
+      "m43_evidence": "M43_DETAIL_REFRESH.md; stable ID and cursor, native observation, single-flight, cancellation, deadline and PTY regression coverage; final Batch L acceptance pending."
     },
     {
       "id": "TLO-08",
@@ -139,7 +148,9 @@
       "owner": "Core `_ci24`, `qualification_workflows`",
       "closure": "M44; same frame, verified native observer; no new poll/dispatch authority",
       "status": "OPEN",
-      "baseline_evidence": "launcher_v4_native._ci24 direct ci24_track"
+      "baseline_evidence": "launcher_v4_native._ci24 direct ci24_track",
+      "m44_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m44_evidence": "M44_CI24_EVIDENCE.md; native exact-source observation, public credential evidence, historical profile regressions; consolidated and owner acceptance pending."
     },
     {
       "id": "TLO-16",
@@ -148,7 +159,9 @@
       "owner": "Core DT-20261202-CI24-MERGED-PR-READBACK / HF01",
       "closure": "M30/M44; reconcile exact private repair + owner native result; don't assume source present or reapply",
       "status": "OPEN",
-      "baseline_evidence": "HF01 qualification archive + owner refusal; current remote absence"
+      "baseline_evidence": "HF01 qualification archive + owner refusal; current remote absence",
+      "m44_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m44_evidence": "M44_CI24_EVIDENCE.md; native exact-source observation, public credential evidence, historical profile regressions; consolidated and owner acceptance pending."
     },
     {
       "id": "TLO-17",
@@ -157,7 +170,9 @@
       "owner": "Core DT-20261201-CI24-TARGET-PROFILE, M13",
       "closure": "M30/M44; preserve already reviewed profile fixes; test applicable exact providers, unsupported refusals, historical receipts",
       "status": "OPEN",
-      "baseline_evidence": "ci24_profiles.PROFILES plus core-tests.log; reviewed scope only"
+      "baseline_evidence": "ci24_profiles.PROFILES plus core-tests.log; reviewed scope only",
+      "m44_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m44_evidence": "M44_CI24_EVIDENCE.md; native exact-source observation, public credential evidence, historical profile regressions; consolidated and owner acceptance pending."
     },
     {
       "id": "TLO-18",
@@ -166,7 +181,9 @@
       "owner": "Core `delivery_cli`, M4/M7, `m6_operation_view`; DT-20261124-28",
       "closure": "M44; public allowlist, source/expiry freshness, live/saved parity; no extra token minting",
       "status": "OPEN",
-      "baseline_evidence": "delivery_cli credential_health read once; saved projection parity pending"
+      "baseline_evidence": "delivery_cli credential_health read once; saved projection parity pending",
+      "m44_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m44_evidence": "M44_CI24_EVIDENCE.md; native exact-source observation, public credential evidence, historical profile regressions; consolidated and owner acceptance pending."
     },
     {
       "id": "TLO-19",
@@ -175,7 +192,9 @@
       "owner": "Core DT-20261124-29",
       "closure": "M30/M34/M44; verify current repair and real event coverage; no duplicate fixes",
       "status": "OPEN",
-      "baseline_evidence": "delivery_cli durable event readback; ledger SOURCE_FIXED, coverage pending"
+      "baseline_evidence": "delivery_cli durable event readback; ledger SOURCE_FIXED, coverage pending",
+      "m44_observation": "SOURCE_REPAIR_WITH_REMAINING_QUALIFICATION",
+      "m44_evidence": "M44_CI24_EVIDENCE.md; native exact-source observation, public credential evidence, historical profile regressions; consolidated and owner acceptance pending."
     },
     {
       "id": "TLO-20",

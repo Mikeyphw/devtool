@@ -1008,6 +1008,16 @@ def record_ci_observation(identity: str, observation: Mapping[str, Any], *,
         record = _read(path)
         if obs.get('source_sha') != record['head_sha']:
             raise DeliverySessionError('CI observation source SHA differs from session')
+        if 'credential_health' in obs:
+            from .m6_credential_evidence import bound as bound_health
+            public_health = bound_health(obs['credential_health'],
+                repository=record.get('base_repository', record['repository']),
+                source_sha=record['head_sha'], session_id=identity)
+            # Unknown/mismatched presentation metadata cannot change a native CI verdict.
+            if public_health is None:
+                obs.pop('credential_health')
+            else:
+                obs['credential_health'] = public_health
         record['ci'] = obs
         record['updated_at'] = _utc()
         event = {'kind':'ci_observed','at':record['updated_at'],

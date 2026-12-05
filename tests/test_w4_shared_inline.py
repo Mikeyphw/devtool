@@ -1,5 +1,6 @@
 """Real shared-host, native projection and PTY ownership regressions."""
 from __future__ import annotations
+from tests.detail_read_helpers import drain_reads
 import io
 import os
 from pathlib import Path
@@ -68,10 +69,10 @@ def test_source_or_attempt_drift_invalidates_logs_no_implicit_fetch():
     calls=[]
     m=NativeRichMonitor(enabled=True,console=Console(file=io.StringIO()),log_fetcher=lambda r: calls.append(r.copy()) or ('original',))
     old={'state':'CHECKS_FAILED','head_sha':'a'*40,'runs':[{'id':23,'attempt':1,'head_sha':'a'*40}]}
-    m.observe(old);m.key('l');m._consume_log_fetch();assert len(calls)==1 and m.log_lines
+    m.observe(old);m.key('l');drain_reads(m);assert len(calls)==1 and m.log_lines
     new={'state':'CHECKS_FAILED','head_sha':'a'*40,'runs':[{'id':23,'attempt':2,'head_sha':'a'*40}]}
     m.observe(new);assert m.log_lines==() and len(calls)==1
-    m.key('l');m.key('l');m._consume_log_fetch();assert len(calls)==2 and calls[-1]['attempt']==2
+    m.key('l');m.key('l');drain_reads(m);assert len(calls)==2 and calls[-1]['attempt']==2
 
 
 @pytest.mark.parametrize('change',['attempt','source','workflow','repository','close','detach','select','refresh'])
@@ -88,7 +89,7 @@ def test_pending_log_authorization_is_exact_and_revocable(change):
     elif change=='repository':m.observe(dict(old,repository='Other/Repo'))
     elif change=='source':m.observe(dict(old,source_sha='b'*40))
     else:m.observe(dict(old,runs=[dict(row,**({'attempt':2} if change=='attempt' else {'workflow_id':34})),dict(row,id=24)]))
-    m._consume_log_fetch()
+    drain_reads(m)
     assert calls==[] and not m.log_lines
 
 
@@ -96,12 +97,12 @@ def test_selection_reorder_preserves_exact_run_and_navigation_does_not_fetch():
     calls=[];m=NativeRichMonitor(enabled=True,console=Console(file=io.StringIO()),log_fetcher=lambda r:calls.append(r.copy()) or ('safe',))
     row={'id':23,'attempt':1,'head_sha':'a'*40,'workflow_id':33}
     old={'state':'CHECKS_RUNNING','source_sha':'a'*40,'runs':[row,dict(row,id=24)]}
-    m.observe(old);m.key('l');m.observe(dict(old,runs=list(reversed(old['runs']))))
+    m.observe(old);m.key('l');m.observe(dict(old,runs=list(reversed(old['runs']))));drain_reads(m)
     assert m.selected==1 and [r['id'] for r in calls]==[23]
-    m.key('k');m._consume_log_fetch();assert m.selected==1 and m.log_lines==('safe',) and len(calls)==1
-    m.key('2');m.key('k');m._consume_log_fetch();assert m.selected==0 and not m.log_lines and len(calls)==1
-    m.key('r');m._consume_log_fetch();assert len(calls)==1
-    m.key('l');m._consume_log_fetch();assert [r['id'] for r in calls]==[23,24]
+    m.key('k');drain_reads(m);assert m.selected==1 and m.log_lines==('safe',) and len(calls)==1
+    m.key('2');m.key('k');drain_reads(m);assert m.selected==0 and not m.log_lines and len(calls)==1
+    m.key('r');drain_reads(m);assert len(calls)==1
+    m.key('l');drain_reads(m);assert [r['id'] for r in calls]==[23,24]
 
 
 @pytest.mark.parametrize('key',['l','q','j','2','select'])
@@ -112,14 +113,14 @@ def test_inflight_log_result_discarded_after_keyboard_revokes(key):
     m=NativeRichMonitor(enabled=True,console=Console(file=io.StringIO()),log_fetcher=get)
     row={'id':23,'attempt':1,'head_sha':'a'*40}
     m.observe({'runs':[row,dict(row,id=24)]});m.key('l')
-    worker=threading.Thread(target=m._consume_log_fetch);worker.start()
+    m._consume_log_fetch()
     try:
         assert ready.wait(5)
         if key=='select':
             m.key('2');m.key('j');assert m.selected==1
         else:m.key(key)
-    finally:finish.set();worker.join(5)
-    assert not worker.is_alive() and len(calls)==1
+    finally:finish.set();drain_reads(m)
+    assert len(calls)==1
     if key=='j':
         assert m.selected==0 and m.log_requested and m.log_lines==('stale',)
     else:
@@ -218,7 +219,7 @@ def test_long_log_fragments_are_reachable_without_additional_fetch(width):
     line=''.join(f'{i:03d}' for i in range(90))+'TAIL'
     console=Console(file=io.StringIO(),width=width,height=22,color_system=None)
     calls=[];m=NativeRichMonitor(enabled=True,console=console,log_fetcher=lambda row:calls.append(row) or (line,))
-    m.observe({'runs':[{'id':23,'attempt':1,'head_sha':'a'*40}]});m.key('l');m._consume_log_fetch()
+    m.observe({'runs':[{'id':23,'attempt':1,'head_sha':'a'*40}]});m.key('l');drain_reads(m)
     rows=log_display_rows(m.log_lines,width)
     assert ''.join(r.plain[2:] for _,r in rows)==line
     seen=''
