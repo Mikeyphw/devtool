@@ -181,6 +181,11 @@ def _completion_rows(result: dict) -> list[tuple[str, str]]:
             head = session.get('head_sha')
             if isinstance(head, str) and re.fullmatch(r'[0-9a-f]{40}', head):
                 rows.append(('Native commit: ' + head[:12], 'default'))
+        reviewed = session.get('reviewed_merge')
+        if isinstance(reviewed, dict) and session.get('source_binding') == 'matching' and reviewed.get('merge_commit') == session.get('head_sha'):
+            head = session.get('head_sha')
+            if isinstance(head, str) and re.fullmatch(r'[0-9a-f]{40}', head):
+                rows.append(('Reviewed merge: ' + head[:12], 'default'))
         sid = session.get('id')
         if isinstance(sid, str) and re.fullmatch(r'[0-9a-f]{32}', sid):
             rows.append(('Session: ' + sid, 'default'))
@@ -262,6 +267,8 @@ def _native_env(repo: Path, runtime: Path, cache: Path) -> dict:
 
 def _authorize(args, p: package.Package) -> tuple[dict, bytes|None]:
     selected=p.entry(args.entry)['id']; action=args.action
+    if p.protocol == package.MERGE_SCHEMA:
+        package.require(action not in ('recover','adopt','apply'), 'reviewed merge uses lifecycle, not overlay mutation routes')
     package.require(action not in EXECUTION or selected==p.current,'historical registry entry is read-only')
     package.require(action!='apply' or args.approve_apply,'explicit --approve-apply required')
     package.require(action!='deliver' or args.approve_remote,'explicit --approve-remote required')
@@ -285,10 +292,10 @@ def _authorize(args, p: package.Package) -> tuple[dict, bytes|None]:
         package.verify_transition(package.load_bytes(previous,p.previous),p)
     else: package.require(not args.approve_transition and args.predecessor is None,'unexpected transition approval')
     if action in ('diagnose','lifecycle'):
-        package.require(p.protocol==package.PROJECT_SCHEMA,'lifecycle requires reviewed declarative v2 package; legacy routes remain available')
+        package.require(p.protocol in (package.PROJECT_SCHEMA,package.MERGE_SCHEMA),'lifecycle requires reviewed declarative package; legacy routes remain available')
         package.require(action=='lifecycle' or not getattr(args,'approve_prepare',False),'read-only diagnosis cannot prepare')
         package.require(not getattr(args,'approve_prepare',False) or getattr(args,'primary',None) is not None,'preparation requires explicit primary repository')
-    m,_=p.native(selected)
+    m,_=p.merge(selected) if p.protocol==package.MERGE_SCHEMA else p.native(selected)
     return m,previous
 
 
@@ -429,10 +436,17 @@ def run_native(args, p: package.Package, raw: bytes) -> dict:
     package.require(attested.commit==args.runtime_commit and attested.tree==args.runtime_tree,'authorized runtime commit/tree mismatch')
     blobs=runtime_inventory(runtime,attested.commit,mutation=args.action in EXECUTION)
     package.require('devtool/launcher_v4_native.py' in blobs and 'devtool/launcher_v4_package.py' in blobs,'native v4 interface unavailable; no fallback/repin')
-    _, payload = p.native(args.entry)
-    payload_bytes = sum(len(payload[item['path']]) for item in m['inventory'])
-    if len(m['inventory']) > 48 or payload_bytes > 6 * 1024 * 1024:
-        package.require_inventory_runtime(_git(runtime, 'show', attested.commit+':devtool/launcher_v4_package.py'), len(m['inventory']), payload_bytes)
+    if p.protocol==package.MERGE_SCHEMA:
+        package.require('devtool/launcher_v4_merge.py' in blobs and 'devtool/native_merge_delivery.py' in blobs,
+                        'native reviewed merge interface unavailable; no fallback')
+        package.require("MERGE_SCHEMA = 'devtool.launcher-reviewed-merge.v1'" in
+                        _git(runtime,'show',attested.commit+':devtool/launcher_v4_package.py'),
+                        'native reviewed merge protocol unavailable; no fallback')
+    else:
+        _, payload = p.native(args.entry)
+        payload_bytes = sum(len(payload[item['path']]) for item in m['inventory'])
+        if len(m['inventory']) > 48 or payload_bytes > 6 * 1024 * 1024:
+            package.require_inventory_runtime(_git(runtime, 'show', attested.commit+':devtool/launcher_v4_package.py'), len(m['inventory']), payload_bytes)
     if args.action in ('diagnose','lifecycle'):
         package.require('devtool/launcher_v4_lifecycle.py' in blobs,'runtime does not support lifecycle v1; no silent upgrade')
     if p.protocol==package.PROJECT_SCHEMA:

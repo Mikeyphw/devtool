@@ -8,6 +8,7 @@ pr and ci; no package-controlled code or shell commands are evaluated here.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import sys
@@ -22,24 +23,12 @@ from .native_source_identity import separate
 from .single_run import SingleRunLock
 from .host_capabilities import canonical_host_path
 
-SCHEMA = 'devtool.reviewed-merge.v1'
-FIELDS = {'schema', 'repository', 'branch', 'base_branch', 'base_commit',
-          'base_tree', 'upstream_commit', 'upstream_tree', 'merge_commit', 'merge_tree'}
+SCHEMA = p.MERGE_BINDING_SCHEMA
+FIELDS = p.MERGE_FIELDS
 
 
 def normalize(value: Any) -> dict:
-    p.obj(value, FIELDS, 'reviewed merge')
-    p.require(value['schema'] == SCHEMA, 'unsupported reviewed merge schema')
-    p.token(value['repository'], p.REPO, 'repository')
-    for key in ('branch', 'base_branch'):
-        p.token(value[key], p.BRANCH, key)
-    p.require(value['branch'] != value['base_branch'] and value['branch'] not in ('main', 'master'),
-              'reviewed merge requires a feature branch')
-    for key in ('base_commit', 'base_tree', 'upstream_commit', 'upstream_tree', 'merge_commit', 'merge_tree'):
-        p.token(value[key], p.GIT, key)
-    p.require(len({value['base_commit'], value['upstream_commit'], value['merge_commit']}) == 3,
-              'reviewed merge requires distinct parents and commit')
-    return dict(value)
+    return p.merge_binding(value)
 
 
 def load(path: Path, digest: str) -> dict:
@@ -77,6 +66,39 @@ def verify_objects(repo: Path, binding: dict) -> None:
     raw = _git(repo, 'cat-file', '-p', m['merge_commit']).split('\n\n', 1)[0].splitlines()
     p.require([line[7:] for line in raw if line.startswith('parent ')]
               == [m['base_commit'], m['upstream_commit']], 'raw merge parent identity differs')
+
+
+@contextmanager
+def reviewed_bundle_objects(root: Path, binding: dict, bundle: Path, digest: str):
+    """Verify exact bundle and graph in a disposable object store before mutation.
+
+    The selected repository's objects are read through Git alternates. No refs,
+    index, checkout or objects in that repository are created by diagnosis.
+    """
+    m = normalize(binding)
+    root = _regular_root(root, 'merge source repository')
+    actual = identity(root, clean=False, branch_required=False)
+    p.require(actual['repository'].casefold() == m['repository'].casefold(), 'merge source origin differs')
+    p.require(_git(root, 'rev-parse', '--is-shallow-repository') == 'false', 'shallow merge source refused')
+    grafts = Path(_git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'info/grafts'))
+    p.require(not grafts.exists() and not grafts.is_symlink(), 'grafted merge source refused')
+    p.require(not _git(root, 'for-each-ref', '--format=%(refname)', 'refs/replace'), 'replacement objects refused')
+    p.require(_git(root, 'rev-parse', m['base_commit']+'^{tree}') == m['base_tree'], 'reviewed base tree differs')
+    alternate = Path(_git(root, 'rev-parse', '--path-format=absolute', '--git-path', 'objects'))
+    p.require(alternate.is_dir() and not any(c in str(alternate) for c in '\r\n'), 'unsafe alternate object path')
+    raw = p.pinned_read(bundle, digest, limit=p.MAX_MEMBER)
+    with tempfile.TemporaryDirectory(prefix='devtool-reviewed-merge-proof-') as folder:
+        scratch = Path(folder); snapshot = scratch/'source.bundle'; snapshot.write_bytes(raw)
+        isolated = scratch/'objects.git'; isolated.mkdir()
+        _git(isolated, 'init', '--bare', '--template=', timeout=30)
+        (isolated/'objects/info/alternates').write_text(str(alternate)+'\n',encoding='utf-8')
+        expected = m['merge_commit']+' refs/heads/'+m['branch']
+        p.require(_git(isolated,'bundle','list-heads',str(snapshot)) == expected, 'bundle must advertise only the reviewed merge branch')
+        _git(isolated, 'bundle', 'verify', str(snapshot), timeout=90)
+        p.require(_git(isolated,'bundle','unbundle',str(snapshot),timeout=180) == expected, 'imported bundle head differs')
+        verify_objects(isolated,m)
+        p.require(identity(root,clean=False,branch_required=False) == actual, 'merge source changed during review')
+        yield isolated
 
 
 def prepare(repo: Path, destination: Path, binding: dict, bundle: Path, digest: str) -> dict:

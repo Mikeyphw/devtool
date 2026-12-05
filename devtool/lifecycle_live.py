@@ -47,6 +47,9 @@ class LifecycleLiveProjection(OverlayLiveProjection):
                                      native_apply_state='COMMITTED')
                     if proof.get('transaction_id'):
                         self.data['transaction_id'] = proof['transaction_id']
+                elif (node['name']=='session' and proof.get('reviewed_merge') is True
+                      and proof.get('session_id') and proof.get('commit') == self.observation.binding.get('merge_commit')):
+                    self.data.update(session_id=proof['session_id'], commit=proof['commit'], reviewed_merge=True)
             state = node['status']
             if self._node_states.get(node['node_id']) != state:
                 self._node_states[node['node_id']] = state

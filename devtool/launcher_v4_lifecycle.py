@@ -125,29 +125,8 @@ def operate(args, package):
     graph.preflight_permissions()
     # Attach only after graph admission; diagnosis and rejected permissions
     # remain read-only. Use the same existing EXO subscriber as CLI runs.
-    from .native_lifecycle_events import LifecycleObservation
-    from .launcher_contract_v3 import safe_env
-    from .xdg import state_dir
-    obs = LifecycleObservation(graph)
-    try:
-        env = safe_env(devtool_root=runtime, target_root=destination)
-        root = state_dir(env)
-        projection_root = Path(env.get('DEVTOOL_EXECUTION_PROJECTION_DIR') or env.get('DEVTOOL_EXEC_PROJECTION_DIR') or root/'execution').expanduser()
-        history = Path(env.get('DEVTOOL_EXECUTION_HISTORY_DIR') or env.get('DEVTOOL_EXEC_HISTORY_DIR') or root/'history').expanduser()
-        # Never write into a protected source root or follow a symlink.
-        protected = tuple(p for p in (destination, runtime, primary) if p is not None)
-        def safe_directory(path):
-            return (path.is_absolute() and not any(p.is_symlink() for p in (path, *path.parents))
-                    and all(separate(path, p) for p in protected))
-        if safe_directory(projection_root) and safe_directory(history):
-            from .core.execution_subscribers import ExecutionProjectionSubscriber
-            obs.directory = projection_root / obs.run_id
-            obs.subscriber = ExecutionProjectionSubscriber(store=obs.bus.execution_store, run_id=obs.run_id,
-                                                            directory=obs.directory, history_directory=history)
-        else:
-            obs.degraded = True
-    except Exception:
-        obs.degraded = True
+    from .native_lifecycle_events import lifecycle_observation
+    obs = lifecycle_observation(graph, runtime, destination, primary)
     from .lifecycle_live import lifecycle_display
     with lifecycle_display(obs), obs:
         for stage in ('startup','runtime','source','preparation-plan','postimage','validation-policy'):

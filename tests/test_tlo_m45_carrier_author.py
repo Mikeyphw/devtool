@@ -64,7 +64,14 @@ def assets(tmp_path, reference, runtime):
     repo, config = reference
     data = author(repo, runtime, config)
     # Test-only source-built engine, not an admitted production engine.
-    shared = build(runtime)
+    # Preserve the historical 4.4.3 fixture identity when the source version advances.
+    # The test builder never executes this synthetic executable.
+    raw = p.zip_members(build(runtime))
+    raw['devtool/launcher_v4_package.py'] = raw['devtool/launcher_v4_package.py'].replace(
+        ("VERSION = '"+p.VERSION+"'").encode(), b"VERSION = '4.4.3'", 1)
+    meta=p.strict_json(raw['launcher-build.json']);meta['version']='4.4.3'
+    meta['members']['devtool/launcher_v4_package.py']=p.sha(raw['devtool/launcher_v4_package.py'])
+    raw['launcher-build.json']=p.canonical(meta);shared=p.archive_bytes(raw)
     builder = p.archive_bytes({'__main__.py': BUILDER.encode(), 'ordenator/native_carrier.py': b'print("fixture only")\n'})
     foundation = p.archive_bytes({'__main__.py': b'print("fixture only")\n', 'manifest.json': p.canonical({'reference': True}), 'payload/native.pyz': b'fixture'})
     showcase = tmp_path / 'showcase'; showcase.mkdir(mode=0o700)

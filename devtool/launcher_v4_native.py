@@ -17,7 +17,7 @@ import zipfile
 from . import launcher_contract_v3 as v3
 from .launcher_v4_package import (GIT, SHA, INTERFACE, Package, PackageError,
                                   load, require, token, pinned_read, sha, strict_json,
-                                  PROJECT_SCHEMA, CI24_PROVIDER, CI24_BLOBS,
+                                  PROJECT_SCHEMA, MERGE_SCHEMA, CI24_PROVIDER, CI24_BLOBS,
                                   MissingValidationDependencies, refusal_details, refusal_line)
 from .native_runtime_preflight import attest_runtime, _git, _git_env, _trusted_git_binary
 from .native_source_identity import separate
@@ -281,6 +281,9 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
 
 
 def execute(args, package: Package) -> tuple[int,dict]:
+    if package.protocol == MERGE_SCHEMA:
+        from .launcher_v4_merge import execute_merge
+        return execute_merge(args,package)
     repo=args.repo; runtime=args.runtime; entry=args.entry or package.current
     m,payload=package.native(entry)
     v3.verify_manifest(m)

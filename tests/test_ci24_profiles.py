@@ -148,3 +148,78 @@ def test_unknown_repository_cannot_self_authorize_reviewed_verifier(tmp_path):
     declaration.write_text(json.dumps({'schema':1,'repository':'owner/unknown','provider':p.DEVTOOL.id}))
     source=commit(root)
     with pytest.raises(GitHubActionsError,match='no reviewed provider'):p.select(root,source,'owner/unknown')
+
+
+# Named historical receipts may contain a statically recognized stdlib helper.
+# This exception is intentionally not available to the legacy roster.
+_HTML_HELPER = """from html.parser import HTMLParser
+class Surface(HTMLParser):
+    def __init__(self, path):
+        super().__init__()
+        self.feed(path.read_text())
+    def handle_starttag(self, tag, attrs):
+        self.attrs = attrs
+"""
+
+
+def _helper_fixture(tmp_path, helper, shadow=None):
+    root = tmp_path / 'repo'
+    init(root)
+    (root / 'tests').mkdir()
+    (root / 'tests/__init__.py').write_bytes(b'')
+    (root / 'tests/test_demo.py').write_text(
+        'import unittest\n' + helper + '\nclass Fixture(unittest.TestCase):\n'
+        + ''.join(f'    def test_{i:02d}(self): pass\n' for i in range(24)))
+    if shadow:
+        path = root / shadow
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('import unittest\nHTMLParser = unittest.TestCase\n')
+    return root, commit(root)
+
+
+def test_named_roster_admits_only_reviewed_html_helper(tmp_path):
+    root, source = _helper_fixture(tmp_path, _HTML_HELPER)
+    assert p.unittest_roster(root, source, named_receipts=True) == [
+        f'tests.test_demo.Fixture.test_{i:02d}' for i in range(24)]
+    with pytest.raises(GitHubActionsError, match='unsupported unittest inheritance'):
+        p.unittest_roster(root, source)
+    # Committed source, never the working tree, is authoritative.
+    (root / 'tests/test_demo.py').write_text('raise RuntimeError("not executed")')
+    assert len(p.unittest_roster(root, source, named_receipts=True)) == 24
+
+
+@pytest.mark.parametrize('helper', [
+    _HTML_HELPER.replace('from html.parser import HTMLParser', 'from evil import HTMLParser'),
+    _HTML_HELPER.replace('from html.parser import HTMLParser', 'from .html.parser import HTMLParser'),
+    _HTML_HELPER.replace('from html.parser import HTMLParser', 'from html.parser import HTMLParser as Other'),
+    _HTML_HELPER.replace('class Surface', 'HTMLParser = unittest.TestCase\nclass Surface'),
+    _HTML_HELPER + '\nHTMLParser = unittest.TestCase\n',
+    _HTML_HELPER.replace('class Surface', 'from unittest import TestCase as HTMLParser\nclass Surface'),
+    _HTML_HELPER.replace('class Surface', 'import unittest as HTMLParser\nclass Surface'),
+    _HTML_HELPER.replace('class Surface', 'def HTMLParser(): pass\nclass Surface'),
+    _HTML_HELPER.replace('class Surface', 'class HTMLParser: pass\nclass Surface'),
+    _HTML_HELPER.replace('HTMLParser\nclass', 'HTMLParser, ParserBase as HTMLParser\nclass'),
+    _HTML_HELPER.replace('Surface(HTMLParser)', 'Surface(HTMLParser, unittest.TestCase)'),
+    _HTML_HELPER.replace('Surface(HTMLParser)', 'Surface(HTMLParser, metaclass=type)'),
+    _HTML_HELPER.replace('class Surface', '@decorate\nclass Surface'),
+    _HTML_HELPER.replace('    def handle_starttag', '    @decorate\n    def handle_starttag'),
+    _HTML_HELPER.replace('handle_starttag', 'test_hidden'),
+    _HTML_HELPER.replace('handle_starttag', 'testHidden'),
+    _HTML_HELPER.replace('handle_starttag', '__getattribute__'),
+    _HTML_HELPER.replace('handle_starttag', '__init_subclass__'),
+    _HTML_HELPER.replace('self, path', 'self, path=mutate()'),
+    _HTML_HELPER.replace('self, path', 'self, path: mutate()'),
+    _HTML_HELPER.replace('class Surface(HTMLParser):', 'class Surface(HTMLParser):\n    __bases__ = (unittest.TestCase,)'),
+    _HTML_HELPER.replace('class Surface(HTMLParser):', 'class Surface(HTMLParser):\n    alias = unittest.TestCase'),
+])
+def test_named_roster_refuses_unproved_helpers(tmp_path, helper):
+    root, source = _helper_fixture(tmp_path, helper)
+    with pytest.raises(GitHubActionsError):
+        p.unittest_roster(root, source, named_receipts=True)
+
+
+@pytest.mark.parametrize('shadow', ['html.py', 'html/__init__.py', 'tools/html.py', 'tests/html.py', 'html.pyc', 'tools/html.abi3.so'])
+def test_named_roster_refuses_committed_stdlib_shadow(tmp_path, shadow):
+    root, source = _helper_fixture(tmp_path, _HTML_HELPER, shadow)
+    with pytest.raises(GitHubActionsError, match='unsupported unittest inheritance'):
+        p.unittest_roster(root, source, named_receipts=True)

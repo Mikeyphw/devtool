@@ -225,6 +225,77 @@ def blob(root: Path, source: str, path: str, *, limit=2*1024*1024):
     return data
 
 
+def _named_non_test_helper(root: Path, source: str, module: ast.Module, node: ast.ClassDef) -> bool:
+    """Recognize only reviewed static non-TestCase declarations in named receipts.
+
+    HTMLParser is a standard-library non-test base. Do not infer that an
+    arbitrary imported class, alias, mixin or decorated declaration is inert.
+    This is a restricted source grammar, not a sandbox for consumer Python.
+    """
+    if node.keywords or node.decorator_list or not all(
+            isinstance(n, ast.FunctionDef) and not n.name.startswith('test_')
+            and not n.decorator_list for n in node.body):
+        return False
+    if not node.bases:
+        return True
+    if any(n.name.startswith('test') for n in node.body):
+        return False
+    if len(node.bases) != 1 or not isinstance(node.bases[0], ast.Name):
+        return False
+    base = node.bases[0]
+    if base.id != 'HTMLParser':
+        return False
+    imports = [n for n in module.body if isinstance(n, ast.ImportFrom)
+               and n.level == 0 and n.module == 'html.parser'
+               and any(a.name == 'HTMLParser' and a.asname is None for a in n.names)]
+    if (len(imports) != 1 or imports[0].lineno >= node.lineno
+            or sum((a.asname or a.name) == base.id for a in imports[0].names) != 1
+            or getattr(node, 'type_params', ())):
+        return False
+    # Do not admit a locally supplied module under the reviewed stdlib name.
+    for prefix in ('', 'tools/', 'tests/'):
+        raw = git_bytes(root, 'ls-tree', '-z', source, *(['--', prefix] if prefix else []))
+        for record in raw.split(b'\0'):
+            if not record:
+                continue
+            path = record.split(b'\t', 1)[1].decode('utf-8')
+            name = path.removeprefix(prefix)
+            if name == 'html' or name.startswith('html.'):
+                return False
+    # No alternate binding or use of the imported symbol except as a direct
+    # base of a declaration. Each such declaration is checked separately.
+    bases = {id(b) for cls in module.body if isinstance(cls, ast.ClassDef)
+             for b in cls.bases if isinstance(b, ast.Name) and b.id == base.id}
+    for n in ast.walk(module):
+        if isinstance(n, ast.Name) and n.id == base.id and id(n) not in bases:
+            return False
+        if isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == base.id:
+            return False
+        if isinstance(n, ast.arg) and n.arg == base.id:
+            return False
+        if isinstance(n, (ast.Global, ast.Nonlocal)) and base.id in n.names:
+            return False
+        if isinstance(n, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)) and n.name == base.id:
+            return False
+        if isinstance(n, ast.MatchMapping) and n.rest == base.id:
+            return False
+        if isinstance(n, (ast.Import, ast.ImportFrom)) and n is not imports[0]:
+            if any((a.asname or a.name.split('.')[0]) == base.id for a in n.names):
+                return False
+    # Helper class creation must not execute decorators, custom metaclass
+    # machinery, annotations or default expressions. Only ordinary methods.
+    for method in node.body:
+        if ((method.name.startswith('__') and method.name != '__init__') or method.returns is not None
+                or getattr(method, 'type_params', ())):
+            return False
+        args = method.args
+        if args.defaults or any(x is not None for x in args.kw_defaults):
+            return False
+        if any(a.annotation is not None for a in ast.walk(args) if isinstance(a, ast.arg)):
+            return False
+    return True
+
+
 def unittest_roster(root: Path, source: str, *, named_receipts=False):
     """Conservative static inventory of ordinary unittest.TestCase classes.
 
@@ -245,8 +316,7 @@ def unittest_roster(root: Path, source: str, *, named_receipts=False):
             if isinstance(node,ast.ImportFrom):
                 require(not any(a.name=='*' or a.name.endswith('TestCase') for a in node.names),'imported test classes require review')
             if isinstance(node,ast.ClassDef):
-                if (named_receipts and not node.bases and not node.keywords and not node.decorator_list
-                        and all(isinstance(n,ast.FunctionDef) and not n.name.startswith('test_') and not n.decorator_list for n in node.body)):
+                if named_receipts and _named_non_test_helper(root,source,module,node):
                     continue  # reviewed, non-TestCase helper class; never execute it
                 require(not node.decorator_list and not node.keywords and len(node.bases)==1 and ast.unparse(node.bases[0])=='unittest.TestCase','unsupported unittest inheritance or decorator')
                 methods=[n.name for n in node.body if isinstance(n,ast.FunctionDef) and n.name.startswith('test_')]

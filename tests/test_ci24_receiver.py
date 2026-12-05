@@ -211,10 +211,12 @@ def test_evidence_xml_refuses_entities_and_non_utf8(encoding):
     with pytest.raises(GitHubActionsError):r.evidence_xml(raw)
 
 
-def test_historical_exact_run_only_and_generic_schema(tmp_path,monkeypatch):
+@pytest.mark.parametrize('with_helper', [False, True])
+def test_historical_exact_run_only_and_generic_schema(tmp_path,monkeypatch,with_helper):
     from devtool import ci24_historical as h
     root=tmp_path/'repo';init(root);monkeypatch.setenv('DEVTOOL_XDG_DIR',str(tmp_path/'operator'))
-    repo='unknown/history';put(root,'tests/__init__.py',b'');put(root,'tests/test_case.py',('import unittest\nclass Fixture(unittest.TestCase):\n'+''.join(f'    def test_{i:02d}(self): pass\n' for i in range(24))).encode())
+    from tests.test_ci24_profiles import _HTML_HELPER
+    repo='unknown/history';put(root,'tests/__init__.py',b'');put(root,'tests/test_case.py',('import unittest\n'+(_HTML_HELPER if with_helper else '')+'class Fixture(unittest.TestCase):\n'+''.join(f'    def test_{i:02d}(self): pass\n' for i in range(24))).encode())
     put(root,'.github/workflows/legacy.yml',b'name: immutable historical fixture\n');source=commit(root);tree=r._tree(root,source)
     identity={'repository':repo,'source_sha':source,'source_tree':tree,'run_id':77,'run_attempt':1,'scope':'reviewed-named-tests'}
     names=profiles.unittest_roster(root,source,named_receipts=True);paths={};digests={}

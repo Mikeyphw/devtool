@@ -97,7 +97,7 @@ def test_native_receipt_error_binding(monkeypatch, tmp_path, capsys, error):
 
 def test_exact_shared_build_frontend(tmp_path):
     raw = build(ROOT); assert raw == build(ROOT)
-    assert verify_build(raw)['version'] == '4.4.3'
+    assert verify_build(raw)['version'] == p.VERSION
     exe = tmp_path/'launcher.pyz'; exe.write_bytes(raw)
     data = tmp_path/'data.zip'; data.write_bytes(p.build_data(members(), protocol=p.PROJECT_SCHEMA))
     args = [sys.executable, '-I', '-B', str(exe), 'diagnose', '--package', str(data), '--sha256', p.sha(data.read_bytes()), '--repo', str(tmp_path/'target'), '--runtime', str(tmp_path/'missing-runtime'), '--runtime-commit', '1'*40, '--runtime-tree', '2'*40, '--json']
