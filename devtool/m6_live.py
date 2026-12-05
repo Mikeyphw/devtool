@@ -282,31 +282,51 @@ class WorkflowDetail:
 def _compact_live_view(*, title: Text, label: str, entries: Sequence[Text],
                        viewport: Any, width: int, height: int, controls: str,
                        raw_lines: tuple[str, ...] = (), context: str = '',
-                       feedback: str = '', notice: str = '') -> Group:
-    """Shared M6 chrome, source anchors and physical-row budget for all pages."""
+                       identity: Sequence[Text] = (), feedback: str = '',
+                       notice: str = '', color: str = 'cyan',
+                       short_controls: str = '', supplemental: Sequence[Text] = ()) -> Group:
+    """One height-budgeted M6 frame; identity and controls are sticky chrome."""
     limit = max(1, height-3)
+    # Only physically tiny terminals fall back to bare lines.
+    framed = width >= 12 and limit >= 5
+    inner_width = max(1, width-4 if framed else width)
+    inner_limit = limit-2 if framed else limit
     heading = title.copy()
     heading.no_wrap=True;heading.overflow='ellipsis'
+    if short_controls and cell_len(controls) > inner_width:
+        controls = short_controls
     footer = Text(controls, style='reverse', no_wrap=True, overflow='ellipsis')
-    if limit == 1:
+    if inner_limit == 1:
         return Group(heading)
-    if limit == 2:
+    if inner_limit == 2:
         return Group(heading, footer)
-    # Context is optional chrome, never part of the paged evidence. Retain
-    # at least one body row even on a short portrait terminal.
-    context_row = (Text(safe(context,limit=200),style='dim',no_wrap=True,overflow='ellipsis')
-                   if context and limit>=5 else None)
-    # Read-state notices are chrome, not part of logical evidence. Adding
-    # or clearing a stale/read-in-progress notice must not shift source anchors.
+    # Preserve a body row even when the keyboard reduces terminal height.
+    chrome = []
+    if cell_len(heading.plain) > inner_width and inner_limit >= 5 and '  ' in heading.plain:
+        split = heading.plain.index('  ')
+        status = heading[split+2:]
+        status.no_wrap=True;status.overflow='ellipsis'
+        heading = heading[:split]
+        heading.no_wrap=True;heading.overflow='ellipsis'
+        chrome.append(status)
+    if context and inner_limit >= 5 and len(chrome) < inner_limit-4:
+        chrome.append(Text(safe(context,limit=200),style='dim',no_wrap=True,overflow='ellipsis'))
+    identity_budget = max(0, min(6 if inner_limit >= 22 else 3,
+                                 inner_limit-6-len(chrome)))
+    if identity and identity_budget >= 3 and inner_limit >= 17:
+        chrome.append(Text('IDENTITY', style='bold cyan', no_wrap=True, overflow='ellipsis'))
+        identity_budget -= 1
+    chrome.extend(row.copy() for row in identity[:identity_budget])
     notices = []
-    if notice and limit>=5:
+    if notice and inner_limit >= 5:
         text=Text(safe(notice,limit=300),style='yellow')
-        available=max(0,limit-4-int(context_row is not None))
-        notices=text.wrap(Console(width=width,color_system=None),width,overflow='fold')[:available]
+        available=max(0,min(3,inner_limit-4-len(chrome)))
+        notices=text.wrap(Console(width=inner_width,color_system=None),inner_width,overflow='fold')[:available]
         for row in notices:row.no_wrap=True;row.overflow='ellipsis'
-    capacity = max(1, limit-3-int(context_row is not None)-len(notices))
+    has_location = inner_limit >= 4
+    capacity = max(1, inner_limit-2-int(has_location)-len(chrome)-len(notices))
     logical = (*tuple(row.plain for row in entries), *raw_lines)
-    visible = viewport.update(logical, width, capacity)
+    visible = viewport.update(logical, inner_width, capacity)
     location = Text(f'{label} · row {min(viewport.cursor.line+1,max(1,len(logical)))}/{len(logical)}'
                     + (f' · {safe(feedback)}' if feedback else ''),
                     style='bold cyan', no_wrap=True, overflow='ellipsis')
@@ -314,16 +334,25 @@ def _compact_live_view(*, title: Text, label: str, entries: Sequence[Text],
     body = []
     for number in range(viewport.cursor.line, len(logical)):
         offset = viewport.cursor.offset if number == viewport.cursor.line else 0
-        for fragment, end in _chunks(logical[number],width,offset):
+        for fragment, end in _chunks(logical[number],inner_width,offset):
             styled = entries[number][offset:end] if number<len(entries) and fragment==logical[number][offset:end] else Text(fragment)
             styled.no_wrap=True;styled.overflow='ellipsis'
             body.append(styled)
             offset=end
             if len(body)>=len(visible):break
         if len(body)>=len(visible):break
-    if limit == 3:
-        return Group(heading, *body[:1], footer)
-    return Group(heading, *([context_row] if context_row is not None else []), *notices, location, *body, footer)
+    # When a short stage list fits, use otherwise blank rows for actual
+    # adjacent observations. These never alter the page's logical anchors.
+    spare = capacity-len(body)
+    if spare > 1:
+        for row in supplemental[:spare]:
+            copy = row.copy()
+            copy.no_wrap=True;copy.overflow='ellipsis'
+            body.append(copy)
+    blocks = [heading, *chrome, *notices, *([location] if has_location else []), *body, footer]
+    if framed:
+        return Group(shared_panel('M6 · NATIVE LIVE',blocks,color=color,width=width))
+    return Group(*blocks)
 
 
 def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
@@ -389,6 +418,31 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     title = Text(f'DEVTOOL · {name}', style='bold')
     title.append('  ' + status_label, style=status_color)
 
+    sticky_identity = []
+    repository = _facts(source,'repository','repo_root') or _facts(remote,'repository')
+    if repository is not None:
+        sticky_identity.append(_row('Repository',repository))
+    elapsed = _facts(source,'elapsed')
+    if elapsed is not None:
+        sticky_identity.append(_row('Elapsed',elapsed))
+    elif _facts(source,'monitor_elapsed') is not None:
+        sticky_identity.append(_row('Monitor elapsed',source['monitor_elapsed']))
+    if kind == 'execution':
+        sticky_identity.insert(0,_row('Command',_facts(source,'command') or 'not recorded'))
+        for key, label in (('target','Target'),('pid','PID'),('last_output_age','Last output')):
+            if _facts(source,key) is not None:
+                sticky_identity.append(_row(label,source[key]))
+    else:
+        for label, value in (('Branch',_facts(source,'branch','head_branch') or _facts(remote,'head_branch')),
+                             ('Source',_facts(source,'source_sha','head_sha') or _facts(remote,'head_sha'))):
+            if value is not None:
+                sticky_identity.append(_row(label,value))
+        if kind == 'run' and _facts(remote,'id','run_id') is not None:
+            sticky_identity.append(_row('Run',_facts(remote,'id','run_id')))
+    if kind == 'ci' and source.get('poll') is not None:
+        sticky_identity.append(_row('Native poll',source['poll']))
+    color='red' if str(state or '').casefold() in _FAILURE else 'cyan'
+
     if workflow_detail is not None:
         if kind != 'ci' or viewport is None or height is None:
             raise ValueError('Workflow details require the existing bounded CI view')
@@ -404,8 +458,9 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
             provider_state = _facts(item,'conclusion','status','state')
             _, style = _status(provider_state)
             row = Text('› ' if index==detail_page.selected else '  ')
-            row.append(safe(provider_state,limit=36).upper()+' · ',style=style)
+            # Keep the selected name readable before the status on narrow PTYs.
             row.append(safe(label,limit=300),style='bold' if index==detail_page.selected else '')
+            row.append(' · '+safe(provider_state,limit=36).upper(),style=style)
             entries.append(row)
         if detail_page.reveal_selection and selected_detail_row is not None:
             viewport.reveal_row = selected_detail_row
@@ -414,7 +469,9 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
             entries.append(Text(safe(detail_page.message,limit=300),style='dim'))
         return _compact_live_view(title=title,label=safe(detail_page.label,limit=160),
             entries=entries,viewport=viewport,width=width,height=height,controls=detail_page.controls,
-            raw_lines=raw,context='CI '+safe(state,limit=80),notice=detail_page.warning)
+            raw_lines=raw,context='CI '+safe(state,limit=80),notice=detail_page.warning,
+            identity=sticky_identity,color=color,
+            short_controls='↑↓ Enter 0 r q ?' if detail_page.label=='WORKFLOW RUNS' else '↑↓ Enter b l r q ?')
 
     identity = [
         _row('Repository', _facts(source,'repository','repo_root') or _facts(remote,'repository') or 'not recorded'),
@@ -702,6 +759,18 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     # Overlay navigation is leased only within input-free native file loops.
     page_labels={'identity':'IDENTITY','stages':'STAGES','events':'EVENTS',
                  'output':'OUTPUT','evidence':'EVIDENCE'}
+    if kind == 'execution' and height is not None and focus == 'overview' and viewport is None:
+        from .workspace_viewport import FocusViewport
+        # Execution owns no navigation keys; prioritize actual progress and
+        # current output, never imply that hidden journal data is absent.
+        viewport = FocusViewport()
+        entries = [*stages, _header('OUTPUT','logs',mode), *output[1:],
+                   _header('EVENTS','events',mode), *events,
+                   _header('EVIDENCE','evidence',mode), *proof,
+                   _header('IDENTITY','repo',mode), *identity]
+        return _compact_live_view(title=title,label='STAGES',entries=entries,
+            viewport=viewport,width=width,height=height,controls=hints,
+            identity=sticky_identity,color=color,short_controls='Ctrl+C native interrupt')
     if viewport is not None and height is not None:
         # Live-only compact frame: source anchors survive reflow and all
         # retained rows are reachable. Keep critical controls outside body.
@@ -730,9 +799,22 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
             entries.extend([Text('VERBOSE DETAILS · VERBOSE ON'), *extra])
         controls = ('0–5 · ↑↓ · [] · g/G · a · r' if source.get('overlay_navigation') else 'Native input retained · Ctrl+C native interrupt') if kind=='overlay' else '0–5 · ↑↓ · [] · g/G · a · l · r · q'
         log_view = logs and focus=='output' and bool(log_lines) and not log_error
+        supplemental = []
+        if focus == 'stages':
+            # Default stage focus should still expose nearby real observations
+            # when there is room, rather than an almost empty terminal.
+            if provided:
+                supplemental.extend((_header('EVENTS','events',mode), *events[-3:]))
+            if log_lines and kind == 'overlay':
+                supplemental.extend((_header('OUTPUT','logs',mode), *output[-3:]))
+            supplemental.extend((_header('EVIDENCE','evidence',mode), *proof[:4]))
+        short_controls = ('Ctrl+C native interrupt' if kind=='overlay' and not source.get('overlay_navigation')
+                          else '0–5 ↑↓ [] a r' if kind=='overlay' else '0–5 ↑↓ [] a l r q ?')
         return _compact_live_view(title=title,label=focus.upper(),entries=entries,
             viewport=viewport,width=width,height=height,controls=controls,
-            raw_lines=_safe_log_rows(log_lines) if log_view else (),feedback=feedback or '')
+            raw_lines=_safe_log_rows(log_lines) if log_view else (),feedback=feedback or '',
+            identity=sticky_identity,color=color,short_controls=short_controls,
+            supplemental=supplemental)
     if focus != 'overview':
         entries = {'identity':identity, 'stages':stages, 'events':events,
                    'output':output, 'evidence':proof}[focus]
@@ -885,7 +967,7 @@ class OverlayLiveProjection(ForegroundLiveController):
                                    selected=self.selected,detail=self._detail,
                                    viewport=self._viewports[self.focus],
                                    log_lines=tuple(self._output),
-                                   reveal_selection=self._reveal)
+                                   reveal_selection=self._reveal or (self._follow and self.focus in ('overview','stages')))
             self._reveal = False
             return BoundedLiveFrame(view)
 
@@ -1067,7 +1149,7 @@ class OverlayLiveProjection(ForegroundLiveController):
                 self.selected=max(0,min(self.selected+(1 if key in ('j','down') else -1),len(self._rows)-1))
                 self._selected_id=self._rows[self.selected]['id'];self._reveal=True
             elif key in ('j','down',']','k','up','['):
-                self._follow=False;self._viewports[self.focus].move(key in ('j','down',']'))
+                self._follow=False;self._reveal=False;self._viewports[self.focus].move(key in ('j','down',']'))
             elif key=='g':
                 self._follow=False;self._viewports[self.focus].reset()
             elif key=='G':

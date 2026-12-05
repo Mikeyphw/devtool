@@ -80,16 +80,22 @@ class FocusViewport:
     capacity: int = 1
     reveal_row: int | None = None
     follow_tail: bool = False
+    selection_row: int | None = None
 
     def update(self, lines: Sequence[str], width: int, capacity: int) -> list[str]:
         self.lines = tuple(lines)
+        geometry_changed = (self.width, self.capacity) != (max(1, width), max(1, capacity))
         self.width, self.capacity = max(1, width), max(1, capacity)
         if not self.lines:
             self.cursor = LogCursor()
+            self.selection_row = None
             return []
-        if self.reveal_row is not None:
-            self.cursor = LogCursor(max(0, min(self.reveal_row, len(self.lines)-1)))
-            self.reveal_row = None
+        reveal = self.reveal_row
+        self.reveal_row = None
+        if reveal is not None:
+            self.selection_row = reveal
+        elif geometry_changed and not self.follow_tail:
+            reveal = self.selection_row
         line = min(max(0, self.cursor.line), len(self.lines)-1)
         offset = min(max(0, self.cursor.offset), max(0, len(self.lines[line])-1))
         # A refreshed row may no longer contain the old cluster boundary.
@@ -101,13 +107,43 @@ class FocusViewport:
         self.cursor = LogCursor(line, pos)
         if self.follow_tail:
             self.cursor = self._previous(None)
+        elif reveal is not None:
+            self._reveal(reveal)
         return log_page(self.lines, self.cursor, self.width, self.capacity)[0]
 
-    def _previous(self, stop: LogCursor | None) -> LogCursor:
-        recent: deque[LogCursor] = deque(maxlen=self.capacity)
+    def _reveal(self, row: int) -> None:
+        """Reveal selection without discarding preceding context or manual pages."""
+        row = max(0, min(row, len(self.lines)-1))
+        target = LogCursor(row)
+        visible, end = log_page(self.lines, self.cursor, self.width, self.capacity)
+        start_key = (self.cursor.line, self.cursor.offset)
+        target_key = (row, 0)
+        end_key = (end.line, end.offset) if end is not None else (len(self.lines), 0)
+        selected, after = log_page(self.lines, target, self.width, self.capacity)
+        own = sum(1 for _ in _chunks(self.lines[row], self.width))
+        following = min(2, max(0, len(selected)-own))
+        required = min(self.capacity, own+following)
+        _, needed_end = log_page(self.lines, target, self.width, required)
+        # Keep the existing full page if both the selection and its available
+        # adjacent status/progress rows fit. Do not shift merely to center it.
+        enough = end is None or (needed_end is not None and
+                                 end_key >= (needed_end.line, needed_end.offset))
+        if start_key <= target_key < end_key and len(visible) == self.capacity and enough:
+            return
+        preceding = max(0, self.capacity-required)
+        self.cursor = self._previous(target, capacity=preceding) if preceding else target
+        if len(selected) < self.capacity and after is None:
+            # Near the end, prefer a full page so completed stages stay visible.
+            tail = self._previous(None)
+            if (tail.line, tail.offset) <= target_key:
+                self.cursor = tail
+
+    def _previous(self, stop: LogCursor | None, *, capacity: int | None = None) -> LogCursor:
+        capacity = self.capacity if capacity is None else capacity
+        recent: deque[LogCursor] = deque(maxlen=capacity)
         last = len(self.lines)-1 if stop is None else min(stop.line,len(self.lines)-1)
         # Visit only enough preceding source rows to fill a viewport.
-        remaining = self.capacity
+        remaining = capacity
         for number in range(last, -1, -1):
             line = self.lines[number]
             if stop is not None and number == stop.line:
@@ -129,6 +165,7 @@ class FocusViewport:
     def move(self, forward: bool) -> None:
         self.follow_tail = False
         self.reveal_row = None
+        self.selection_row = None
         if forward:
             _, next_cursor = log_page(self.lines, self.cursor, self.width, self.capacity)
             if next_cursor is not None:
@@ -145,12 +182,15 @@ class FocusViewport:
             self.cursor = LogCursor(start)
         if self.reveal_row is not None and self.reveal_row >= start:
             self.reveal_row = max(start,self.reveal_row-count)
+        if self.selection_row is not None and self.selection_row >= start:
+            self.selection_row = max(start,self.selection_row-count)
         self.lines = self.lines[:start] + self.lines[start+count:]
 
     def reset(self) -> None:
         self.cursor = LogCursor()
         self.lines = ()
         self.reveal_row = None
+        self.selection_row = None
         self.follow_tail = False
 
 
