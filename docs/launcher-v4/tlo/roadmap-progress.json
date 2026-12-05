@@ -1,10 +1,10 @@
 {
   "schema": "devtool.tlo.roadmap-progress.v1",
-  "scope": "M30–M50; previous A–G historical statuses unchanged",
+  "scope": "M30\u2013M50; previous A\u2013G historical statuses unchanged",
   "roadmap_sha256": "ef08a0b491def7e96f64f189db287e38139c69209c75feb7491ac0fb43c67b40",
-  "source_implemented": 15,
+  "source_implemented": 17,
   "independently_accepted": 0,
-  "next": "Consolidated Batch L source and exact-package qualification; after qualified delivery and reconciliation M45.",
+  "next": "Consolidated Batch M source and exact-package qualification; then M48 after native delivery and merge reconciliation.",
   "milestones": [
     {
       "id": "M30",
@@ -156,9 +156,10 @@
       "dependencies": "M38, M41",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M42_WORKFLOW_DETAIL.md; tests/test_tlo_m42_workflow_detail.py; exact HookLab terminal-framing regression recovered and reverified",
-      "pending": "Private milestone; consolidated Batch L package, source, owner, hosted CI/CI24 and physical/release acceptance pending after M44. M43 automatic detail refresh remains separate."
+      "pending": "Native CI24 final receipt and binary artifact-content verification not supplied to this agent; device/release/consumer acceptance independent.",
+      "merged_evidence": "PR #70; authenticated merge e96dd8b75d6a8437894635cf986e4171c3701535, tree b7120b068ed70e174e78433c0f3bdf0ac9d54b5e; seven hosted workflows PASS, CI24 24 shards + aggregate PASS, 25 unexpired artifacts, four post-merge workflows PASS"
     },
     {
       "id": "M43",
@@ -167,9 +168,10 @@
       "dependencies": "M42, M35",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M43_DETAIL_REFRESH.md; tests/test_tlo_m43_detail_refresh.py; affected native and real PTY regressions",
-      "pending": "Private source milestone; consolidated Batch L source, exact package, owner, hosted CI/CI24 and device/release acceptance remain after M44."
+      "pending": "Native CI24 final receipt and binary artifact-content verification not supplied to this agent; device/release/consumer acceptance independent.",
+      "merged_evidence": "PR #70; authenticated merge e96dd8b75d6a8437894635cf986e4171c3701535, tree b7120b068ed70e174e78433c0f3bdf0ac9d54b5e; seven hosted workflows PASS, CI24 24 shards + aggregate PASS, 25 unexpired artifacts, four post-merge workflows PASS"
     },
     {
       "id": "M44",
@@ -178,42 +180,49 @@
       "dependencies": "M35, M41, M43",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M44_CI24_EVIDENCE.md; tests/test_tlo_m44_ci24_projection.py; tests/test_m6_credential_evidence.py; native CI24 and journal regressions",
-      "pending": "Consolidated Batch L exact-source and package qualification, native owner, hosted CI/CI24 and device/release acceptance independent."
+      "pending": "Native CI24 final receipt and binary artifact-content verification not supplied to this agent; device/release/consumer acceptance independent.",
+      "merged_evidence": "PR #70; authenticated merge e96dd8b75d6a8437894635cf986e4171c3701535, tree b7120b068ed70e174e78433c0f3bdf0ac9d54b5e; seven hosted workflows PASS, CI24 24 shards + aggregate PASS, 25 unexpired artifacts, four post-merge workflows PASS"
     },
     {
       "id": "M45",
       "batch": "M",
       "name": "Deterministic self-contained Launcher PYZ",
       "dependencies": "M32, M44; explicit format policy approval/admission",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M45_CARRIER_AUTHOR.md; tests/test_tlo_m45_carrier_author.py; pinned canonical builder double rebuild and byte-identical historical Batch L reconstruction",
+      "pending": "Private milestone; final M46/M47, exact consolidated source/inner/outer native behavioral and owner/hosted/device/release gates remain."
     },
     {
       "id": "M46",
       "batch": "M",
       "name": "One guarded invocation, terminal fidelity and summary",
       "dependencies": "M45, M40",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M46_TERMINAL_FIDELITY.md; tests/test_tlo_m46_terminal_fidelity.py; real native PTY commit/JSON continuation and private exact pinned canonical runner fixture",
+      "pending": "Private milestone; consolidated M47 source/inner/outer, actual final guarded invocation, owner native/hosted/device/release and shared-engine promotion remain separate."
     },
     {
       "id": "M47",
       "batch": "M",
       "name": "Compatibility, authoring, installation and consumer integration",
       "dependencies": "M45, M46",
-      "implementation": "PLANNED",
+      "implementation": "SOURCE_COMPLETE",
       "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M47_CONSUMER_COMPATIBILITY.md; tests/test_tlo_m47_consumer_compatibility.py; source-bound HookLab UXM05 and IceravenX UX08 consumer reviews; optional native installation and recovery controls",
+      "pending": "Consolidated source and package qualification; IceravenX independent CI24 producer admission and physical/hosted acceptance remain separate."
     },
     {
       "id": "M48",
       "batch": "N",
       "name": "Exact final source/package and fault qualification",
-      "dependencies": "M31–M47",
+      "dependencies": "M31\u2013M47",
       "implementation": "PLANNED",
       "acceptance": "PENDING",
       "delivery": "NOT_DELIVERED"
