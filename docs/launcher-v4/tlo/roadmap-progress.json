@@ -2,9 +2,9 @@
   "schema": "devtool.tlo.roadmap-progress.v1",
   "scope": "M30–M50; previous A–G historical statuses unchanged",
   "roadmap_sha256": "ef08a0b491def7e96f64f189db287e38139c69209c75feb7491ac0fb43c67b40",
-  "source_implemented": 12,
+  "source_implemented": 15,
   "independently_accepted": 0,
-  "next": "Qualify consolidated Batch K (M39–M41) and preserve separate owner, hosted and device acceptance; M42 follows Batch K merge.",
+  "next": "Consolidated Batch L source and exact-package qualification; after qualified delivery and reconciliation M45.",
   "milestones": [
     {
       "id": "M30",
@@ -120,9 +120,10 @@
       "dependencies": "M35, M36, M38",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M39_OVERLAY_LIFECYCLE.md; tests/test_tlo_m39_overlay_lifecycle.py; completed grouped native transaction, real PTY and adoption regressions; private checkpoint",
-      "pending": "M41 overlay-to-delivery transition; consolidated Batch K source/package and owner/hosted/device/release gates."
+      "pending": "Physical device/release and universal consumer v2 rollout independent; UX07 historical owner recovery PASS for that occurrence only.",
+      "merged_evidence": "PR #69 merged e15c48c7690ad49f1a396f98b47b839d40da84fd; exact tree 146c641b300e2a6caaf1fbcd05258f9f64b4f083; owner native and 7 required workflows PASS, CI24 #47436963445 native PASS; independent 25 jobs/artifacts inventory PASS; physical/release separate."
     },
     {
       "id": "M40",
@@ -131,9 +132,10 @@
       "dependencies": "M36, M37, M39",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M40_NATIVE_HANDOFF.md; CI24_EVIDENCE_PROTOCOL.md; native prompt/output and shared receiver regression tests; private recovery",
-      "pending": "M41 final source/package qualification; actual consumer v2 migration, UX07 owner native reconciliation, hosted/device/release acceptance."
+      "pending": "Physical device/release and universal consumer v2 rollout independent; UX07 historical owner recovery PASS for that occurrence only.",
+      "merged_evidence": "PR #69 merged e15c48c7690ad49f1a396f98b47b839d40da84fd; exact tree 146c641b300e2a6caaf1fbcd05258f9f64b4f083; owner native and 7 required workflows PASS, CI24 #47436963445 native PASS; independent 25 jobs/artifacts inventory PASS; physical/release separate."
     },
     {
       "id": "M41",
@@ -142,36 +144,43 @@
       "dependencies": "M39, M40",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M41_LIFECYCLE_TRANSITION.md; tests/test_tlo_m41_lifecycle_live.py; native lifecycle route and real PTY handoff regressions",
-      "pending": "Exact final Batch K qualification; owner native remote/CI24/device acceptance separate. M44 retains native CI24 detail convergence."
+      "pending": "Physical device/release and universal consumer v2 rollout independent; UX07 historical owner recovery PASS for that occurrence only.",
+      "merged_evidence": "PR #69 merged e15c48c7690ad49f1a396f98b47b839d40da84fd; exact tree 146c641b300e2a6caaf1fbcd05258f9f64b4f083; owner native and 7 required workflows PASS, CI24 #47436963445 native PASS; independent 25 jobs/artifacts inventory PASS; physical/release separate."
     },
     {
       "id": "M42",
       "batch": "L",
       "name": "Workflow details inside existing M6 frame",
       "dependencies": "M38, M41",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M42_WORKFLOW_DETAIL.md; tests/test_tlo_m42_workflow_detail.py; exact HookLab terminal-framing regression recovered and reverified",
+      "pending": "Private milestone; consolidated Batch L package, source, owner, hosted CI/CI24 and physical/release acceptance pending after M44. M43 automatic detail refresh remains separate."
     },
     {
       "id": "M43",
       "batch": "L",
       "name": "Bounded automatic detail refresh and stable context",
       "dependencies": "M42, M35",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M43_DETAIL_REFRESH.md; tests/test_tlo_m43_detail_refresh.py; affected native and real PTY regressions",
+      "pending": "Private source milestone; consolidated Batch L source, exact package, owner, hosted CI/CI24 and device/release acceptance remain after M44."
     },
     {
       "id": "M44",
       "batch": "L",
       "name": "CI24, credential and evidence convergence",
       "dependencies": "M35, M41, M43",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "NOT_DELIVERED",
+      "evidence": "M44_CI24_EVIDENCE.md; tests/test_tlo_m44_ci24_projection.py; tests/test_m6_credential_evidence.py; native CI24 and journal regressions",
+      "pending": "Consolidated Batch L exact-source and package qualification, native owner, hosted CI/CI24 and device/release acceptance independent."
     },
     {
       "id": "M45",

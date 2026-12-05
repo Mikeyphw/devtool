@@ -149,3 +149,24 @@ def test_system_level_symlink_ancestor_does_not_break_termux_like_home(repo, tmp
     state = alias / "files" / "home" / ".local" / "state" / "devtool" / "delivery" / "sessions"
     identity = start(repo, state_root=state)["id"]
     assert status(identity, state_root=state)["resumable"] is True
+
+
+def test_ci_credential_evidence_is_durable_and_bound(repo,tmp_path):
+    from devtool.delivery_session import record_ci_observation
+    from devtool.m6_credential_evidence import capture
+    state=tmp_path/'state'
+    saved=start(repo,state_root=state)
+    sid=saved['id']; sha=saved['head_sha']; name=saved['repository']
+    snapshot=capture({'repository':name,'status':'VALID','identity_verified':True,
+                      'effective_read_verified':True,'token_expiry_verified':True,
+                      'probe_token_capability':'repository_read','observed_at':'2026-12-04T00:00:00Z',
+                      'probe_token_expires_at':'2026-12-04T01:00:00Z'},
+                     repository=name,source_sha=sha,session_id=sid)
+    observation={'state':'CHECKS_RUNNING','checks_qualified':False,'runs':[],
+                 'required':['CI'],'source_sha':sha,'credential_health':snapshot}
+    record_ci_observation(sid,observation,state_root=state)
+    assert status(sid,state_root=state)['ci']['credential_health']==snapshot
+    for altered in ({**snapshot,'token':'ghp_'+'x'*40},{**snapshot,'source_sha':'c'*40}):
+        record_ci_observation(sid,{**observation,'credential_health':altered},state_root=state)
+        result=status(sid,state_root=state)['ci']
+        assert 'credential_health' not in result and result['checks_qualified'] is False

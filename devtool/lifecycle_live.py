@@ -133,3 +133,99 @@ def native_terminal_handoff():
                 yield
         finally:
             view._handoff_depth -= 1
+
+
+@contextmanager
+def ci24_display(*, repository, source_sha, pr_number=None, session_id=None):
+    """Retain the parent M6 lease; standalone tracking uses the same projection.
+
+    The native tracker is synchronous and owns the only polling loop. No GET,
+    dispatch, credential access or qualification decision is reachable here.
+    """
+    from .ci24_presentation import project
+    from .delivery_rich import terminal_rich_enabled
+    from .live_controller import ForegroundLiveController
+    from .m6_live import safe
+    observation = active_observation()
+    view = observation.presentation if observation is not None else None
+    owned = False
+    if view is None and ForegroundLiveController._active is None and terminal_rich_enabled():
+        view = OverlayLiveProjection(source={'repository': repository, 'source_sha': source_sha,
+                                             'ci24_tracking': True}, enabled=True)
+        view.start()
+        owned = True
+    if view is None or not view.live_active:
+        yield
+        return
+    context = (repository.casefold(), source_sha, pr_number)
+    snapshot = {}
+    candidate_verified = False
+    view.data['ci24_observation'] = snapshot
+    view._ci24_rows = []
+
+    def update(data):
+        nonlocal candidate_verified
+        if not view.live_active or view._broken:
+            return False
+        if data.get('redraw') is True:
+            view._refresh(force=False)
+            return True
+        if 'message' in data:
+            view.notice(safe(data['message']))
+            return True
+        if (str(data.get('repository')).casefold(), data.get('source_sha'), data.get('pr_number')) != context:
+            return False
+        with view._state_lock:
+            run = data.get('run_id')
+            attempt = data.get('attempt')
+            if run != snapshot.get('run_id') or (attempt is not None and snapshot.get('attempt') != attempt):
+                snapshot.clear()
+                candidate_verified = False
+                view._ci24_rows = []
+            if 'provider_state' in data and 'jobs' not in data and 'archives' not in data:
+                # A fresh native run observation revokes prior qualification display.
+                snapshot.pop('receipt_state', None)
+                snapshot.pop('archive_progress', None)
+                snapshot.pop('provider_conclusion', None)
+                snapshot['exact_verified'] = False
+                candidate_verified = False
+                view._ci24_rows = []
+            snapshot.update({k: v for k, v in data.items() if k not in ('jobs', 'repository', 'archives') and v is not None})
+            snapshot['session_id'] = session_id
+            if 'exact_verified' in data:
+                candidate_verified = data['exact_verified'] is True
+                if session_id is not None and candidate_verified:
+                    # The tracker receipt is not yet the parent session's
+                    # exact-source acceptance. Its final guard must return.
+                    snapshot['exact_verified'] = False
+                    snapshot['receipt_state'] = 'TRACKER_VERIFIED_SESSION_RECHECK_PENDING'
+            if 'jobs' in data:
+                view._ci24_rows = [{'name': 'CI24 · ' + safe(j['name'], limit=150),
+                    'id': ('ci24-job', run, attempt, j['id']),
+                    'status': 'observed', 'provider_status': safe(j.get('conclusion') or j.get('status')),
+                    'attempt': attempt, 'provider_job_id': j['id']} for j in data['jobs']]
+            if 'archives' in data:
+                done, total = data['archives']
+                if type(done) is int and type(total) is int and 0 <= done <= total:
+                    snapshot['archive_progress'] = f'{done}/{total}'
+            view._event('CI24 native observation', 'observed')
+        view._refresh()
+        return True
+
+    try:
+        with project(update), view.file_navigation():
+            yield
+        if session_id is not None and candidate_verified:
+            with view._state_lock:
+                snapshot['exact_verified'] = True
+                snapshot['receipt_state'] = 'PASS_CI24_VERIFIED'
+            view._refresh()
+    except BaseException:
+        with view._state_lock:
+            snapshot['exact_verified'] = False
+            snapshot['receipt_state'] = 'OBSERVATION_INTERRUPTED_OR_FAILED'
+        view._refresh()
+        raise
+    finally:
+        if owned:
+            view.close()

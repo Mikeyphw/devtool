@@ -15,6 +15,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlsplit, urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .detail_reads import check_read_budget, read_timeout, read_bounded_response
+
 API_ORIGIN = "https://api.github.com"
 API_VERSION = "2022-11-28"
 _OWNER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\Z")
@@ -54,6 +56,7 @@ def retry_gateway_read(request: Request, operation: Callable[[], Any], *,
     Each attempt keeps the existing per-request timeout and origin guards.
     """
     for attempt in range(len(_GATEWAY_RETRY_DELAYS) + 1):
+        check_read_budget()
         try:
             return operation()
         except (HTTPError, URLError, TimeoutError, OSError) as exc:
@@ -144,7 +147,7 @@ def resolve_token(mode: str = "auto", *, environ: Mapping[str, str] | None = Non
             # No logging of stdout/stderr: stdout contains a secret.
             proc = subprocess.run(
                 ["gh", "auth", "token", "--hostname", "github.com"],
-                capture_output=True, text=True, timeout=8, check=False,
+                capture_output=True, text=True, timeout=read_timeout(8), check=False,
             )
         except (OSError, subprocess.TimeoutExpired):
             proc = None
@@ -211,6 +214,7 @@ class GitHubActionsClient:
         self._opener = opener if opener is not None else build_opener(_NoRedirect())
 
     def _request(self, path: str, *, expect_list: bool = False) -> tuple[Any, Mapping[str, str]]:
+        check_read_budget()
         parsed = urlsplit(path)
         if (parsed.scheme != "https" or parsed.netloc != "api.github.com"
                 or parsed.username or parsed.password or parsed.fragment):
@@ -224,13 +228,13 @@ class GitHubActionsClient:
             headers["Authorization"] = f"Bearer {self._token}"
         req = Request(path, headers=headers, method="GET")
         def read_once():
-            with self._opener.open(req, timeout=self.timeout) as response:
+            with self._opener.open(req, timeout=read_timeout(self.timeout)) as response:
                 status = int(response.status)
                 if status in _TRANSIENT_GATEWAY_CODES:
                     raise HTTPError(req.full_url, status, 'gateway unavailable', {}, None)
                 if status != 200:
                     raise GitHubActionsError(f"GitHub API returned HTTP {status}")
-                return response.read(_MAX_BODY_BYTES + 1), dict(response.headers.items())
+                return read_bounded_response(response, _MAX_BODY_BYTES + 1), dict(response.headers.items())
         try:
             data, response_headers = retry_gateway_read(req, read_once)
         except HTTPError as exc:
@@ -635,13 +639,14 @@ class GitHubActionsClient:
         return self._log_location(slug, f"jobs/{identity}/logs")
 
     def _log_location(self, slug: str, suffix: str) -> str:
+        check_read_budget()
         req=Request(f"{API_ORIGIN}/repos/{slug}/actions/{suffix}",
                     headers={"Accept":"application/vnd.github+json",
                              "X-GitHub-Api-Version":API_VERSION,
                              "User-Agent":"devtool-actions-logs/1",
                              **({"Authorization":f"Bearer {self._token}"} if self._token else {})},method="GET")
         try:
-            with self._opener.open(req,timeout=self.timeout) as response:
+            with self._opener.open(req,timeout=read_timeout(self.timeout)) as response:
                 raise GitHubActionsError(f"GitHub log URL response unexpectedly returned {response.status}")
         except HTTPError as exc:
             if exc.code == 302:

@@ -360,3 +360,23 @@ def test_pred_hf02_pr_post_projection_lag_never_reposts(session,monkeypatch):
     monkeypatch.setattr(target,'_github_request',post)
     assert target.pr(data['id'],yes=True,client=cli,state_root=root)['created_now']
     assert cli.posts==1
+
+
+def test_observer_persists_bound_read_health_without_changing_ci_verdict(session):
+    from devtool.m6_credential_evidence import capture
+    data,root=session
+    snap=capture({'repository':data['repository'],'status':'VALID','identity_verified':True,
+                  'effective_read_verified':True,'token_expiry_verified':True,
+                  'probe_token_capability':'repository_read','observed_at':'2026-12-04T00:00:00Z',
+                  'probe_token_expires_at':'2026-12-04T01:00:00Z'},repository=data['repository'],
+                 source_sha=data['head_sha'],session_id=data['id'])
+    observed=[]
+    result=target.observe_ci(data['id'],client=Client(data),state_root=root,auth='app',
+        required=('Unit CI',),checks=2,interval=1,sleep=lambda _:None,
+        credential_health=snap,progress=observed.append)
+    assert result['checks_qualified'] is False and result['state']=='WAITING_REGISTRATION'
+    assert len(observed)==2 and all(o['credential_health']==snap for o in observed)
+    assert status(data['id'],state_root=root)['ci']['credential_health']==snap
+    result=target.observe_ci(data['id'],client=Client(data),state_root=root,auth='auto',
+        required=('Unit CI',),credential_health=snap)
+    assert 'credential_health' not in result

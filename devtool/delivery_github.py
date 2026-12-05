@@ -682,7 +682,8 @@ def observe_ci(session_id: str, *, required: tuple[str,...] = (),
                sleep: Callable[[float], None] = time.sleep,
                strict_registration: bool = False, registration_horizon_seconds: int = 1800,
                dispatch_run_ids: Mapping[int, int] | None = None,
-               clock: Callable[[], datetime] | None = None) -> dict[str, Any]:
+               clock: Callable[[], datetime] | None = None,
+               credential_health: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if type(checks) is not int or checks < 1 or checks > 60 or interval < 1 or interval > 120:
         raise DeliverySessionError('CI polling limits: 1..60 checks, 1..120 seconds between polls')
     required = tuple(dict.fromkeys(str(x).strip() for x in required))
@@ -705,6 +706,14 @@ def observe_ci(session_id: str, *, required: tuple[str,...] = (),
     # Required PR CI executes in the upstream repository, but the branch
     # source is independently checked in the fork on every observation.
     item = {**item, 'repository': base_repo}
+    from .m6_credential_evidence import bound as bound_health
+    public_health = bound_health(credential_health, repository=base_repo,
+                                 source_sha=item['head_sha'], session_id=session_id) if auth == 'app' else None
+
+    def retain_health(summary):
+        if public_health is not None:
+            summary['credential_health'] = public_health
+
     if auth == 'app':
         from .github_app import make_app_client
     if client is None:
@@ -739,6 +748,7 @@ def observe_ci(session_id: str, *, required: tuple[str,...] = (),
             summary['registration']['read_attempts'] = exc.attempts
         from .delivery_ci_diagnostics import diagnose_snapshot
         summary['diagnosis'] = diagnose_snapshot(summary, slug=item['repository'], client=None)
+        retain_health(summary)
         record_ci_observation(session_id, summary, state_root=state_root)
         snapshots.append({'poll':poll,'state':'REGISTRATION_PROVIDER_UNAVAILABLE', 'run_count':0})
         if progress:
@@ -984,6 +994,7 @@ def observe_ci(session_id: str, *, required: tuple[str,...] = (),
         summary['diagnosis'] = diagnose_snapshot(
             summary, slug=item['repository'], client=client,
             fetch_logs=(state == 'CHECKS_FAILED'))
+        retain_health(summary)
         record_ci_observation(session_id, summary, state_root=state_root)
         snapshots.append({'poll':i+1,'state':state,'run_count':len(records)})
         if progress:

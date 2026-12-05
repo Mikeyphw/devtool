@@ -269,14 +269,21 @@ def session_pages(payload: Mapping[str, Any], *, tx_state: str = 'not inspected'
     credential = _mapping(payload.get('credential'))
     if credential:
         pages[5] += credential_rows(credential)
-    else:
-        pages[5].append(('Credential health', 'Not recorded in this session; no provider probe performed'))
-    current = payload.get('credential_health')
+    from .m6_credential_evidence import bound as bound_health
+    saved_ci = _mapping(payload.get('ci'))
+    saved_health = None
+    if saved_ci.get('source_sha') == payload.get('head_sha'):
+        saved_health = bound_health(saved_ci.get('credential_health'),
+                                   repository=payload.get('base_repository', payload.get('repository')),
+                                   source_sha=payload.get('head_sha'), session_id=payload.get('id'))
+    current = saved_health or payload.get('credential_health')
     if not isinstance(current, Mapping):
         current = op.get('credential_health')
-    if isinstance(current, Mapping):
+    if isinstance(current, Mapping) and (current.get('schema') is None or saved_health is not None):
         pages[5].extend(credential_health_rows(current))
     else:
+        if not credential:
+            pages[5].append(('Credential health', 'No bound read evidence recorded in this snapshot'))
         pages[5].append(('Current credential authorization', 'UNVERIFIED; no live M4 diagnostic supplied'))
     if tx:
         for page, rows in transaction_pages(tx).items():
@@ -300,9 +307,13 @@ def credential_health_rows(health: Mapping[str, Any]) -> list[tuple[str, str]]:
     """Project native M4 diagnostics only, never infer approval from token presence."""
     fields = ('auth_mode', 'app_name', 'installation_id', 'repository_coverage',
               'required_capability', 'granted_capability', 'expiry_state',
+              'status', 'reason', 'identity_verified', 'effective_read_verified',
+              'observed_at', 'probe_expires_at',
               'permission_drift', 'fork_access', 'base_access', 'authenticated',
               'authorized_for_operation', 'remote_verified', 'required_ci_qualified')
-    rows = _fields(health, fields, 'M4 observed · ')
+    from .m6_credential_evidence import freshness
+    rows = [('M4 evidence freshness', freshness(health, historical=True))]
+    rows.extend(_fields(health, fields, 'M4 observed · '))
     for key in ('authenticated', 'authorized_for_operation', 'remote_verified', 'required_ci_qualified'):
         if key not in health:
             rows.append(('M4 ' + key, 'UNVERIFIED; no evidence'))

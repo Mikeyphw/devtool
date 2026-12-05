@@ -49,12 +49,12 @@ def test_ci_route_refreshes_saved_events_and_keeps_read_health_separate(tmp_path
     bound={'id':'a'*32,'repo_root':str(tmp_path),'head_sha':'b'*40,'head':'feature/test',
            'base':'main','base_repository':'Owner/project','head_repository':'Owner/project','repository':'Owner/project'}
     saved=[{'kind':'ci_observed','at':'2026-11-25T00:00:00Z','historical':True,'state':'CHECKS_RUNNING'}]
-    reads=[];views=[];probe=[]
+    reads=[];views=[];probe=[];native_ci={}
     def status(identity, *, inspect_git=True):
         reads.append((identity,inspect_git))
         if inspect_git:return {**bound,'event_stream':{'source_sha':'b'*40,'events':[]}}
         if len(reads)==3:return {**bound,'head_sha':'c'*40,'event_stream':{'source_sha':'c'*40,'events':saved}}
-        return {**bound,'event_stream':{'source_sha':'b'*40,'events':list(saved)}}
+        return {**bound,'event_stream':{'source_sha':'b'*40,'events':list(saved)},'ci':native_ci}
     class Monitor:
         enabled=True
         def __init__(self,**kw):pass
@@ -65,11 +65,15 @@ def test_ci_route_refreshes_saved_events_and_keeps_read_health_separate(tmp_path
         def review_failed(self):pass
     def observe(identity,**kw):
         for poll in (1,2,3):
+            native_ci.update(source_sha=bound['head_sha'],poll=poll,credential_health=kw['credential_health'])
             kw['progress']({'poll':poll,'state':'CHECKS_RUNNING','source_sha':'b'*40,'runs':[],'missing':[]})
         return {'state':'CHECKS_RUNNING','checks_qualified':False}
     def health(repo,**kw):
         probe.append((repo,kw))
-        return {'installation_id':13,'repository_selection':'selected','status':'VALID','identity_verified':True,'effective_read_verified':True}
+        return {'repository':repo,'installation_id':13,'repository_selection':'selected','status':'VALID',
+                'identity_verified':True,'effective_read_verified':True,'token_expiry_verified':True,
+                'probe_token_capability':'repository_read','observed_at':'2026-11-25T00:00:00Z',
+                'probe_token_expires_at':'2026-11-25T01:00:00Z'}
     monkeypatch.setattr(cli,'status',status);monkeypatch.setattr(cli,'NativeRichMonitor',Monitor)
     monkeypatch.setattr(github,'observe_ci',observe);monkeypatch.setattr(m7_credentials,'inspect_app',health)
     monkeypatch.setattr(policy,'load_policy',lambda *a,**k:SimpleNamespace(names=('CI',),workflow_ids={'CI':1},sha256='f'*64))
@@ -80,6 +84,7 @@ def test_ci_route_refreshes_saved_events_and_keeps_read_health_separate(tmp_path
     assert len(probe)==1 and probe[0][1]=={'probe':True}
     assert views[0]['events']==saved and views[2]['events']==saved
     assert 'events' not in views[1] and views[1]['event_stream_state']=='UNVERIFIED'
+    assert 'credential_health' not in views[1]
     assert views[0]['credential_health']['effective_read_verified'] is True
     assert 'authorized_for_operation' not in views[0]['credential_health']
     assert 'CHECKS_RUNNING' in draw(views[0],width=120,focus='events')
