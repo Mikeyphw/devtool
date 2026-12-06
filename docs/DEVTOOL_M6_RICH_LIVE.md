@@ -10,8 +10,11 @@ an overlay nor display of a provider's green check qualifies a release.
 
 `devtool delivery session ci` and `devtool actions watch` retain the **same**
 `NativeRichMonitor` and the native bounded registrar/provider observations, but
-render a single-column stack: identity → stages → events → output → evidence →
-keyboard hints. `devtool apply overlay` and the native overlay lifecycle use the
+render a portrait-first stage summary with concise sticky context and keyboard hints.
+The existing focus pages retain complete identity, observed events, logs and
+native evidence. Noninteractive execution prioritizes progress and recent output;
+remaining diagnostic fields stay in the body and native logs. Plain, non-live
+rendering retains the detailed single-column stack. `devtool apply overlay` and the native overlay lifecycle use the
 same `devtool.m6_live` components, fed only by existing artifact lifecycle
 callbacks. This layer never polls GitHub, creates a journal, performs Git
 mutations or validates native results. Native stdout/stderr and exit codes are

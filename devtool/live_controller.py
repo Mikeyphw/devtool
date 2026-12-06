@@ -51,9 +51,11 @@ class ForegroundLiveController:
         self._render_frame, self._key_owner = render, key_owner
         self._owner = threading.get_ident()
         try:
-            self._live = InlineLive(render(), console=self.console)
-            if self._live.resize():
-                self._live.frame = render()
+            # Bind the live owner and measure the terminal before the first
+            # projection, so adapters select bounded live pages immediately.
+            self._live = InlineLive(None, console=self.console)
+            self._live.resize()
+            self._live.frame = render()
             self._live.start()
             ForegroundLiveController._active = self
             if key_owner is not None:
