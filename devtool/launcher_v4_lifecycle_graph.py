@@ -62,6 +62,8 @@ def reviewed_ci_policy(root: Path, manifest: dict, payload: dict[str, bytes], *,
     committed file before remote writes. Absence is optional, not CI success.
     """
     source = manifest['source']
+    from .launcher_validation_contract import deletion_paths
+    require(POLICY_PATH not in deletion_paths(manifest), 'required CI policy deletion refused')
     try:
         parent = git_bytes(root, 'ls-tree', '-z', source['source_sha'], '--', 'config')
         if parent:
@@ -105,6 +107,9 @@ class LifecyclePlan:
         """Refuse known missing approvals before *any* native mutation."""
         if self.selection['snapshot_only']:
             return
+        if 'merge' in self.permissions:
+            self.authorize('merge-write')
+            return
         if self.selection['preparation'].startswith('CREATE_'):
             self.authorize('prepare')
         if self.selection['recovery_required']:
@@ -121,6 +126,11 @@ class LifecyclePlan:
     def authorize(self, stage: str) -> None:
         """Admission only; never execute graph nodes or replace native checks."""
         node = next((n for n in self.graph.nodes if n.ref.name == stage), None)
+        if 'merge' in self.permissions:
+            require(node is not None and stage in ('merge-intent', 'merge-write', 'merge-confirm')
+                    and not self.selection['snapshot_only'] and self.selection['operation'] == 'merge'
+                    and self.permissions['merge'], 'separate native merge approval required')
+            return
         require(node is not None and stage in ('prepare','recover','apply','adopt','deliver'),
                 'unknown lifecycle mutation stage')
         permission = node.metadata['permission']
@@ -238,3 +248,63 @@ def build_plan(args, package, manifest: dict, post: str, destination: Path,
                           'native_local': 'PENDING', 'owner_native': 'PENDING',
                           'required_ci_acceptance': 'PENDING', 'ci24_acceptance': 'PENDING',
                           'device': 'PENDING', 'release': 'PENDING'})
+
+
+# A separately selected continuation, never an ordinary apply/deliver successor.
+# Conditional predecessors represent the observed route (new write or readback).
+_MERGE_STAGES = (
+    ('session', (), 'delivery_pr_merge._binding', 'read-only', None),
+    ('provider', ('session',), 'delivery_pr_merge._repo/_pr', 'read-only', None),
+    ('merge-plan', ('provider',), 'delivery_pr_merge._open_plan', 'read-only', None),
+    ('merge-approval', ('merge-plan',), 'delivery_pr_merge.run', 'read-only', 'merge'),
+    ('required-ci', ('merge-approval',), 'delivery_github.observe_ci', 'external-observation', None),
+    ('ci24', ('required-ci',), 'qualification_workflows.ci24_track', 'external-observation', None),
+    ('final-ci', ('ci24',), 'delivery_github.observe_ci', 'external-observation', None),
+    ('merge-intent', ('final-ci',), 'delivery_session.record_intent', 'native-boundary', 'merge'),
+    ('merge-write', ('merge-intent',), 'delivery_provider.merge_pr_once', 'native-boundary', 'merge'),
+    ('merge-readback', ('provider', 'merge-write'), 'delivery_pr_merge._merged', 'external-observation', None),
+    ('merge-confirm', ('merge-readback',), 'delivery_session.confirm_intent', 'native-boundary', 'merge'),
+    ('postmerge', ('merge-readback',), 'delivery_pr_merge._postmerge', 'external-observation', None),
+    ('reconcile', ('provider', 'merge-plan', 'merge-readback', 'merge-confirm', 'postmerge'),
+     'delivery_pr_merge.run', 'native-boundary', None),
+)
+
+
+def build_merge_continuation(operation, binding, record, *, approved=False, acknowledged=False):
+    require(operation in ('merge-plan', 'merge', 'merge-status', 'postmerge'), 'unknown merge continuation')
+    identity = {**binding, 'source_sha': binding['head_sha'],
+                'branch': binding['head'], 'expected_post_tree': binding['source_tree'],
+                'runtime_sha': None,
+                'package_sha256': (record.get('native_apply') or {}).get('artifact_sha256')}
+    root = 'merge-continuation-' + sha(canonical(identity))[:24]
+    permissions = {'preparation': False, 'application': False, 'recovery': False,
+                   'remote_delivery': False, 'ci24_dispatch': False,
+                   'merge': operation == 'merge' and approved is True and acknowledged is True}
+    selected = {'session', 'provider', 'reconcile'}
+    conditional = {'merge-readback'}
+    if operation == 'merge-plan':
+        conditional.add('merge-plan')
+    elif operation == 'merge':
+        conditional.update({'merge-plan', 'merge-approval', 'required-ci', 'ci24', 'final-ci',
+                            'merge-intent', 'merge-write', 'merge-confirm'})
+    elif operation == 'postmerge':
+        conditional.add('postmerge')
+    ids = {name: str(NodeId.dynamic(parent_id=root, kind='stage', key=name))
+           for name, *_ in _MERGE_STAGES}
+    nodes = tuple(WorkflowNode(ids[name], root, 'native-lifecycle', index,
+                               WorkflowStepRef(raw=name, kind='native-boundary', name=name, step_id=name),
+                               tuple(ids[dep] for dep in deps),
+                               {'authority': authority, 'class': kind,
+                                'write_scope': 'remote-pr' if name == 'merge-write' else
+                                'native-session' if name in ('merge-intent', 'merge-confirm') else 'none',
+                                'permission': permission,
+                                'applicability': 'selected' if name in selected else
+                                'conditional' if name in conditional else 'not-selected',
+                                'dependency_mode': 'selected-predecessors', 'scheduler_eligible': False,
+                                'parallel_eligible': False, 'on_refusal': 'no-implicit-retry'})
+                  for index, (name, deps, authority, kind, permission) in enumerate(_MERGE_STAGES))
+    return LifecyclePlan(ExecutionGraph(root, 'native-lifecycle', nodes), identity, permissions,
+                         {'operation': operation, 'snapshot_only': operation != 'merge',
+                          'session_id': binding['session_id']},
+                         {'required_ci_acceptance': 'PENDING', 'ci24_acceptance': 'PENDING',
+                          'postmerge': 'PENDING', 'device': 'PENDING', 'release': 'PENDING'})

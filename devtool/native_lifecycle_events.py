@@ -112,7 +112,7 @@ def presentation_snapshot(snapshot, *, limit: int = 60) -> dict:
                      'child_journal_sequence': node.metadata.get('child_journal_sequence'),
                      'time_origin': node.metadata.get('time_origin'),
                      'receipt': {k: node.metadata[k] for k in ('session_id', 'commit', 'transaction_id',
-                                  'history_id', 'operation_id', 'run_id', 'run_attempt', 'head_sha', 'validation_step', 'source_tree', 'artifact_sha256', 'provider_runs', 'provider_state', 'source_sha', 'native_apply_state', 'transaction_status', 'validation_status', 'reviewed_merge')
+                                  'history_id', 'operation_id', 'run_id', 'run_attempt', 'head_sha', 'validation_step', 'source_tree', 'artifact_sha256', 'provider_runs', 'provider_state', 'source_sha', 'native_apply_state', 'transaction_status', 'validation_status', 'reviewed_merge', 'merge_intent_id', 'merge_plan_sha256')
                                  if k in node.metadata}})
     return {'schema': 'devtool.native-execution-view.v1', 'run_id': snapshot.run_id,
             'sequence': snapshot.last_sequence, 'status': snapshot.status,

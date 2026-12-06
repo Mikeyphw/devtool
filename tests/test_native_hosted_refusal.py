@@ -51,12 +51,21 @@ def test_fresh_native_state_preserved(monkeypatch, tmp_path, state):
     assert 'private_fixture' not in json.dumps(data)
 
 
-@pytest.mark.parametrize('kind', ['stale', 'foreign', 'policy', 'badstate', 'pr', 'noevent', 'readerror', 'stale_without_baseline'])
+@pytest.mark.parametrize('kind', ['stale', 'foreign', 'policy', 'badstate', 'pr', 'noevent', 'readerror', 'stale_without_baseline', 'unchanged_count_without_ci',
+                                    'regressed_count_without_ci', 'future_event', 'invalid_baseline_count'])
 def test_unproven_diagnosis_never_promoted(monkeypatch, tmp_path, kind):
     before = snapshot('REQUIRED_CHECKS_PASSED')
     after = deepcopy(before) if kind == 'stale' else snapshot('CHECKS_RUNNING', count=3)
     if kind == 'stale_without_baseline':
         before = snapshot(count=4)
+    if kind in ('unchanged_count_without_ci', 'regressed_count_without_ci', 'invalid_baseline_count'):
+        before = snapshot()
+        if kind == 'invalid_baseline_count':
+            before['events_count'] = True
+        else:
+            after['events_count'] = before['events_count'] - (kind == 'regressed_count_without_ci')
+    if kind == 'future_event':
+        after['event_stream']['events'][0]['at'] = '2026-12-05T00:00:09Z'
     if kind == 'foreign': after['head_sha'] = 'f' * 40
     if kind == 'policy': after['ci']['policy_sha256'] = '0' * 64
     if kind == 'badstate': after['ci']['state'] = 'ghp_private_fixture'

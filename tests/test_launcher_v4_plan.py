@@ -39,3 +39,14 @@ def test_no_unreviewed_or_oversized_placement(repo):
     with pytest.raises(ValueError,match='mandatory'):planner.plan(root,base,post,mandatory=[],local_budget=3)
     (root/'devtool/a.py').write_text('dirty')
     with pytest.raises(RuntimeError,match='DIRTY'):planner.plan(root,base,post,mandatory=['tests/test_00.py'],local_budget=3)
+
+
+def test_removed_module_and_test_are_postimage_aware(repo):
+    root,base,post=repo
+    git(root,'rm','devtool/a.py','tests/test_25.py');git(root,'commit','--amend','--no-edit')
+    result=planner.plan(root,base,git(root,'rev-parse','HEAD'),mandatory=['tests/test_00.py'],local_budget=3)
+    assert result['affected_modules']==['tests/test_00.py','tests/test_01.py','tests/test_02.py']
+    assert result['native_validation']['changes']==[{'path':'devtool/a.py','action':'delete'},{'path':'tests/test_25.py','action':'delete'}]
+    assert 'tests/test_25.py' not in result['profile']['hosted_pytest']+result['profile']['local_pytest']
+    with pytest.raises(ValueError,match='mandatory'):
+        planner.plan(root,base,git(root,'rev-parse','HEAD'),mandatory=['tests/test_25.py'],local_budget=3)

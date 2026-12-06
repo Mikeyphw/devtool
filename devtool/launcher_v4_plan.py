@@ -43,7 +43,7 @@ def _imports(raw: bytes, path: str) -> set[str]:
 
 
 def _affected(root: Path, post: str, changed: set[str], test_paths: set[str], production: set[str]) -> set[str]:
-    changed_modules={_module_name(p) for p in changed if p in production}
+    changed_modules={_module_name(p) for p in changed if p in production or (p.startswith('devtool/') and p.endswith('.py'))}
     deps={}
     for path in sorted(production|test_paths):
         try:deps[path]=_imports(ci.blob(root,post,path),path)
@@ -88,7 +88,8 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
     profile={'schema':package.PROFILE_SCHEMA,'dependencies':dependencies or ['pytest'],
              'local_pytest':sorted(local),'hosted_pytest':sorted(hosted),'hosted_provider':provider.id}
     # The existing native package validator remains the owner of exact argv.
-    changes=[{'path':p,'action':'modify' if p in ci.tree_entries(root,base,p) else 'add'} for p in sorted(changed)]
+    changes=[{'path':p,'action':('delete' if p not in ci.tree_entries(root,post,p) else
+                                  'modify' if p in ci.tree_entries(root,base,p) else 'add')} for p in sorted(changed)]
     validation=package.validation_profile(profile,actual['repository'],changes)
     return {'schema':'devtool.launcher-test-placement.v1','source_sha':base,'post_sha':post,'post_tree':actual['source_tree'],
             'provider':provider.id,'local_budget':local_budget,'affected_modules':sorted(affected),

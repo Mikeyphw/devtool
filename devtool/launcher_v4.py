@@ -455,7 +455,9 @@ def run_native(args, p: package.Package, raw: bytes) -> dict:
                         'native reviewed merge protocol unavailable; no fallback')
     else:
         _, payload = p.native(args.entry)
-        payload_bytes = sum(len(payload[item['path']]) for item in m['inventory'])
+        payload_bytes = sum(map(len,payload.values()))
+        if 'deletion_contract' in m:
+            package.require_deletion_runtime(_git(runtime,'show',attested.commit+':devtool/launcher_v4_package.py'))
         if len(m['inventory']) > 48 or payload_bytes > 6 * 1024 * 1024:
             package.require_inventory_runtime(_git(runtime, 'show', attested.commit+':devtool/launcher_v4_package.py'), len(m['inventory']), payload_bytes)
     if args.action in ('diagnose','lifecycle'):

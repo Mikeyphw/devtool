@@ -20,6 +20,7 @@ from .launcher_v4_package import (GIT, SHA, INTERFACE, Package, PackageError,
                                   PROJECT_SCHEMA, MERGE_SCHEMA, CI24_PROVIDER, CI24_BLOBS,
                                   MissingValidationDependencies, refusal_details, refusal_line)
 from .native_runtime_preflight import attest_runtime, _git, _git_env, _trusted_git_binary
+from .launcher_validation_contract import deletion_paths, MAX_NATIVE_FILE_BYTES
 from .native_source_identity import separate
 from .launcher_validation_contract import MAX_NATIVE_RECOVERY_ARCHIVE_BYTES
 from .native_repository import identity
@@ -73,9 +74,21 @@ def verify_native_artifact(path: Path, digest: str, m: dict, payload: dict[str,b
         inventory=meta.get('inventory') or {}; entries=inventory.get('entries')
         require(meta.get('schema_version')==2 and meta.get('type')=='overlay' and inventory.get('format')==1
                 and isinstance(entries,list) and len(entries)==len(m['inventory']), 'native artifact change roster differs')
-        require([(x.get('path'),x.get('action'),x.get('size'),x.get('sha256')) for x in entries]
-                ==[(x['path'],x['action'],len(payload[x['path']]),x['payload_sha256']) for x in m['inventory']],
-                'native artifact change actions or bytes differ')
+        for native, reviewed in zip(entries, m['inventory']):
+            name=reviewed['path'];action=reviewed['action']
+            require(isinstance(native,dict) and native.get('path')==name and native.get('action')==action,
+                    'native artifact change actions or bytes differ')
+            if action=='delete':
+                require(set(native)=={'path','action','source_sha256','source_mode'}
+                        and native['source_sha256']==reviewed['source_sha256']
+                        and native['source_mode']==reviewed['source_mode']
+                        and (meta.get('source_sha256') or {}).get(name)==reviewed['source_sha256']
+                        and name in (meta.get('expected_post_sha256') or {})
+                        and meta['expected_post_sha256'][name] is None,
+                        'native artifact deletion preimage or postimage differs')
+            else:
+                require(native.get('size')==len(payload[name]) and native.get('sha256')==reviewed['payload_sha256'],
+                        'native artifact change actions or bytes differ')
         require(meta.get('touched_paths')==[x['path'] for x in m['inventory']], 'native artifact touched paths differ')
         for name,data in payload.items():
             require(z.getinfo(name).file_size==len(data) and z.read(name)==data, 'native artifact payload differs')
@@ -100,10 +113,15 @@ def derive_post_tree(repo: Path, manifest: dict, payload: dict[str,bytes]) -> st
         isolated('read-tree',source)
         for item in manifest['inventory']:
             name=item['path'];before=isolated('ls-tree','-z',source,'--',name)
-            if item['action']=='modify':
+            if item['action'] in ('modify','delete'):
                 require(before.count(b'\0')==1,'ambiguous source path')
                 metadata,path=before.rstrip(b'\0').split(b'\t',1); mode,kind,blob=metadata.decode('ascii').split()
                 require(path.decode('ascii')==name and kind=='blob' and mode in ('100644','100755') and blob==item['source_blob_sha'],'source mode or blob differs')
+                if item['action']=='delete':
+                    require(name not in payload and mode==item['source_mode'] and int(isolated('cat-file','-s',blob))<=MAX_NATIVE_FILE_BYTES, 'deletion mode, size or payload differs')
+                    require(sha(isolated('cat-file','blob',blob))==item['source_sha256'], 'deletion preimage digest differs')
+                    isolated('update-index','--force-remove','--',name)
+                    continue
             else:
                 require(not before,'add path already exists');mode='100644'
             blob=isolated('hash-object','-w','--stdin',data=payload[name]).decode().strip()
@@ -178,7 +196,13 @@ def _ci_failure_snapshot(repo: Path, sid: str, policy: dict) -> dict | None:
         updated = datetime.fromisoformat(row['updated_at'].replace('Z', '+00:00'))
         if updated.tzinfo is None:
             return None
-        snapshot = {'session': session, 'event': None, 'ci': None, 'updated': updated}
+        count = row.get('events_count')
+        if type(count) is not int or count < 0:
+            return None
+        # Preserve the journal count even if the earlier CI projection is absent
+        # or invalid. A later CI snapshot must prove a new durable event.
+        snapshot = {'session': session, 'event': None, 'ci': None,
+                    'updated': updated, 'events_count': count}
         ci = row.get('ci')
         digest = policy.get('policy_sha256')
         names = [x.get('name') for x in policy.get('required_workflows', [])]
@@ -198,8 +222,7 @@ def _ci_failure_snapshot(repo: Path, sid: str, policy: dict) -> dict | None:
         # An event timestamp and durable journal count distinguish newly saved
         # evidence from a stale pass or observation from a prior invocation.
         at = datetime.fromisoformat(last['at'].replace('Z', '+00:00'))
-        count = row.get('events_count')
-        if at.tzinfo is None or type(count) is not int or count < 1:
+        if at.tzinfo is None or at > updated or count < 1:
             return snapshot
         snapshot['event'] = (at, count)
         snapshot['ci'] = {'state': ci['state'], 'source_sha': head}
@@ -224,7 +247,8 @@ def _observe_required_ci(repo: Path, runtime: Path, sid: str, policy: dict, args
         if (before is not None and after is not None and before['session'] == after['session']
                 and after['ci'] is not None and after['event'] is not None
                 and after['event'][0] > before['updated']
-                and (before['event'] is None or after['event'][1] > before['event'][1])):
+                and after['updated'] > before['updated']
+                and after['events_count'] > before['events_count']):
             observation['state'] = 'BOUND_CI_OBSERVED'
             observation['ci'] = after['ci']
         # A failed child cannot establish qualification, including when a
@@ -302,6 +326,7 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
     import importlib.util
     source=manifest['source']['source_sha']
     from . import launcher_v4_package as contract
+    deleted=deletion_paths(manifest)
     if profile.get('schema')==contract.FORWARD_SCHEMA:
         repository=manifest['source']['repository']
         require(manifest['plan']==contract.validation_profile(profile,repository,manifest['plan']['changes']),
@@ -314,6 +339,7 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
             baseline_manifest={**manifest,'plan':contract.validation_profile(baseline,repository,[])}
             verify_profile_source(repo,baseline_manifest,payload,baseline,dependencies=False)
         for path in profile['local_unittest']:
+            require(path not in deleted, 'declared unittest module deleted from reviewed postimage')
             if path not in payload:
                 result=_git(repo,'ls-tree',source,'--',path).splitlines()
                 require(len(result)==1 and result[0].split('\t',1)[-1]==path
@@ -340,7 +366,7 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
                 meta,name=row.split(b'\t',1);mode,kind,_=meta.decode('ascii').split()
                 if mode in ('100644','100755') and kind=='blob':
                     result.add(name.decode('utf-8'))
-            return result
+            return result-deleted
         for script in scripts:
             require(script in payload or script in regular_paths(script),'required recipe script absent')
         for root,pattern in discovery:
@@ -350,6 +376,7 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
                 'hosted_modules':0,'hosted_provider':'none','hosted_acceptance':'NOT_APPLICABLE'}
     modules={x.split('::')[0] for x in profile['local_pytest']}|set(profile['hosted_pytest'])
     for path in sorted(modules):
+        require(path not in deleted, 'declared test module deleted from reviewed postimage')
         if path not in payload:
             result=_git(repo,'ls-tree',source,'--',path).splitlines()
             require(len(result)==1 and result[0].split('\t',1)[-1]==path
@@ -358,7 +385,7 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
     if profile['hosted_provider']==CI24_PROVIDER:
         require(manifest['source']['repository'].casefold()=='mikeyphw/devtool','hosted provider repository differs')
         for path,blob in CI24_BLOBS.items():
-            require(path not in payload and _git(repo,'rev-parse',source+':'+path)==blob,
+            require(path not in payload and path not in deleted and _git(repo,'rev-parse',source+':'+path)==blob,
                     'reviewed hosted provider source differs; no deferral allowed')
     if dependencies:
         missing=[name for name in profile['dependencies'] if importlib.util.find_spec(name) is None]
@@ -394,6 +421,9 @@ def execute(args, package: Package) -> tuple[int,dict]:
     require(separate(repo,runtime),'native runtime overlaps target')
     attested=attest_runtime(runtime,m['devtool']['runtime_compatibility'],mutation=action in MUTATING)
     require(attested.commit==args.runtime_commit and attested.tree==args.runtime_tree,'authorized native runtime changed')
+    if 'deletion_contract' in m:
+        from .launcher_v4_package import require_deletion_runtime
+        require_deletion_runtime(_git(runtime,'show',attested.commit+':devtool/launcher_v4_package.py'))
     provenance=m['devtool']
     require(_git(runtime,'rev-parse',provenance['source_sha']+'^{tree}')==provenance['source_tree']
             and _git(runtime,'rev-parse',provenance['source_sha']+':devtool/launcher_contract_v3.py')==provenance['module_blob']
@@ -474,10 +504,13 @@ def execute(args, package: Package) -> tuple[int,dict]:
             provider=providers.select(repo,m['source']['source_sha'],m['source']['repository'])
             require(not isinstance(provider,HistoricalProfile),'historical review cannot authorize fresh apply')
             providers.bind(repo,m['source']['source_sha'],provider)
-            require(not set(payload).intersection(dict(provider.pins)), 'CI24 producer changes require separate review')
-            if isinstance(provider,EvidenceProfile): validate_transition(repo,m['source']['source_sha'],provider,payload)
+            deleted=deletion_paths(m)
+            changed=set(payload)|deleted
+            require(not changed.intersection(dict(provider.pins)), 'CI24 producer changes require separate review')
+            if isinstance(provider,EvidenceProfile):
+                validate_transition(repo,m['source']['source_sha'],provider,payload,**({'deleted':deleted} if deleted else {}))
             if provider.id==providers.ICERAVEN.id:
-                require(not any(path.startswith('tests/') and path.endswith('.py') for path in payload),
+                require(not any(path.startswith('tests/') and path.endswith('.py') for path in changed),
                         'CI24 unittest roster changes require separate review')
             if action=='deliver': providers.bind(repo,actual['source_sha'],provider)
     if action=='apply':

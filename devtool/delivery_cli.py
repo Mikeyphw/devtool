@@ -81,18 +81,12 @@ def run_delivery_command(args: Any) -> int:
         elif operation in ('merge-plan','merge','merge-status','postmerge'):
             from .delivery_pr_merge import run
             identity = str(getattr(args,'delivery_id','') or '')
-            # Existing CI observation controller, not a second provider watcher.
-            if operation == 'merge':
-                rich_monitor = NativeRichMonitor(kind='ci', enabled=False if
-                    bool(getattr(args,'json',False) or getattr(args,'_devtool_json',False)) else None)
-                with rich_monitor:
-                    payload = run(operation, identity, root,
-                                  approved=getattr(args,'approve_merge',False),
-                                  expected_plan=getattr(args,'expected_plan',None),
-                                  acknowledge_base_race=getattr(args,'acknowledge_base_race',False),
-                                  progress=rich_monitor.observe if rich_monitor.enabled else None)
-            else:
-                payload = run(operation, identity, root)
+            machine = bool(getattr(args,'json',False) or getattr(args,'_devtool_json',False))
+            payload = run(operation, identity, root,
+                          approved=getattr(args,'approve_merge',False),
+                          expected_plan=getattr(args,'expected_plan',None),
+                          acknowledge_base_race=getattr(args,'acknowledge_base_race',False),
+                          display=operation in ('merge', 'postmerge') and not machine, durable=True)
         elif operation in ('push','pr','ci'):
             from .delivery_github import push, pr, observe_ci
             identity = str(getattr(args,'delivery_id','') or '')
@@ -241,6 +235,9 @@ def run_delivery_command(args: Any) -> int:
             print(f'Devtool delivery: GitHub observation failed ({exc})',file=sys.stderr,flush=True)
             return 2
         raise
+    if operation in ('merge-plan', 'merge', 'merge-status', 'postmerge'):
+        from .delivery_merge_result import merge_exit, publish_merge_result
+        publish_merge_result(operation, root, payload, merge_exit(operation, payload))
     if bool(getattr(args,'json',False) or getattr(args,'_devtool_json',False)):
         print(json.dumps(payload,indent=2,sort_keys=True,ensure_ascii=False))
     elif operation in ('status','resume','report') and _browse_saved_session(payload, root, args):
@@ -256,6 +253,8 @@ def run_delivery_command(args: Any) -> int:
             print('Expected head guarded; atomic base guard unavailable.', flush=True)
         if payload.get('merge'):
             print('Verified merge commit: '+payload['merge']['merge_commit'], flush=True)
+        if operation == 'postmerge':
+            print('Postmerge push policy: '+('QUALIFIED' if payload.get('postmerge_policy_qualified') is True else 'PENDING'), flush=True)
         print('Release qualification: NOT PERFORMED', flush=True)
     elif operation in ('push','pr','ci'):
         print(f'Devtool delivery {operation}: {payload["state"]}',flush=True)
@@ -322,8 +321,8 @@ def run_delivery_command(args: Any) -> int:
                   f"aggregate={diagnosis.get('aggregate', 'unverified')}", flush=True)
             print(f"Report run identities: {len(diagnosis.get('matrix', []))}", flush=True)
         print('Release qualification: NOT PERFORMED — not verified',flush=True)
-    if operation in ('merge','merge-status','postmerge') and payload['state'] not in ('MERGED_VERIFIED','POSTMERGE_PUSH_OBSERVED'):
-        return 2
+    if operation in ('merge-plan', 'merge', 'merge-status', 'postmerge'):
+        return merge_exit(operation, payload)
     if operation=='ci':
         if payload['state']=='CHECKS_FAILED':
             return 1

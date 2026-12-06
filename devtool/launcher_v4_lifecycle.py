@@ -13,6 +13,7 @@ from .native_repository import candidate_worktree, identity
 from .native_runtime_preflight import _git, _regular_root
 from .native_source_identity import separate
 from .host_capabilities import canonical_host_path
+from .launcher_validation_contract import deletion_paths
 
 
 def _child(args, action, **overrides):
@@ -95,10 +96,13 @@ def operate(args, package):
         if historical is None:
             from .ci24_historical import Profile as HistoricalProfile
             require(not isinstance(provider,HistoricalProfile),'historical review cannot authorize fresh apply')
-            require(not set(payload).intersection(dict(provider.pins)), 'CI24 provider changes require separate review')
-            if isinstance(provider,EvidenceProfile): validate_transition(read_root,source['source_sha'],provider,payload)
+            deleted=deletion_paths(manifest)
+            changed=set(payload)|deleted
+            require(not changed.intersection(dict(provider.pins)), 'CI24 provider changes require separate review')
+            if isinstance(provider,EvidenceProfile):
+                validate_transition(read_root,source['source_sha'],provider,payload,**({'deleted':deleted} if deleted else {}))
             if provider.id==ICERAVEN.id:
-                require(not any(path.startswith('tests/') and path.endswith('.py') for path in payload),
+                require(not any(path.startswith('tests/') and path.endswith('.py') for path in changed),
                         'CI24 unittest roster changes require separate review')
     # Committed candidates have an exclusive continuation/adoption route.
     # Preview it only when native recovery has proved the checkout ready;

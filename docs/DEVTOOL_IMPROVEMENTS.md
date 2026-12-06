@@ -1768,3 +1768,32 @@ stale, mismatched or unverifiable observations cannot imply success; raw provide
 messages and credentials are not exposed in the safe projection. This improves
 failure diagnosis without claiming to know the cause of an earlier generic
 `NATIVE_CHILD_FAILED` receipt or retrying the owner's transaction.
+
+### NLS01 — current native lifecycle stabilization and hosted refusal freshness
+
+The exact PR #76 merged source is the baseline for NLS01–NLS05. See
+[`launcher-v4/nls/NLS01_TRIAGE.md`](launcher-v4/nls/NLS01_TRIAGE.md) for the
+current stable-ID triage, regression coverage and retained evidence boundaries.
+`DT-20261206-NATIVE-CI-REFUSAL-FRESHNESS` repairs the diagnostic-only native
+required-CI child-refusal projection: require monotonic durable journal event
+count and update timestamp even when the initial CI projection is absent or
+invalid, and reject observations dated beyond the journal update. Preserve the
+original nonzero child exit, safe fields and independent CI qualification.
+Four negative controls cover unchanged/regressed count, invalid initial count
+and future event time. NLS02 owns the still-reproduced deletion-carrier gap;
+NLS03/04 own the existing direct merge lane's native graph/runner integration.
+NLS05 performs consolidated source and final-package qualification. This private
+source milestone is not a claim of hosted, owner-native or release acceptance.
+
+### NLS02 — explicit native tracked-file deletion
+
+The launcher data author and native verifier now represent a reviewed deletion
+without replacement bytes, pinning original Git blob, mode and SHA-256. The
+native scaffold delegates actual file removal and rollback to existing Core
+transactions. Exact isolated-index postimage proof, postimage-aware test/CI24
+selection, protected producer/policy admission, retained native artifact
+verification and committed continuation are part of the same path. See
+[`launcher-v4/nls/NLS02_DELETION.md`](launcher-v4/nls/NLS02_DELETION.md).
+The deletion-capable shared reader is a private candidate; historical shared
+carrier authority still refuses deletion packages until separately admitted.
+NLS02 is not an operator delivery or consumer application.

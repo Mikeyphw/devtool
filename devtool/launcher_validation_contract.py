@@ -19,6 +19,44 @@ MAX_NATIVE_FILE_BYTES = 5 * 1024 * 1024
 MAX_NATIVE_PAYLOAD_BYTES = 16 * 1024 * 1024
 # Allow ZIP/manifest framing above the bounded payload and hooks during recovery.
 MAX_NATIVE_RECOVERY_ARCHIVE_BYTES = 24 * 1024 * 1024
+# Versioned opt-in deletion representation. Older readers reject its extra
+# manifest field/action; a matching ordinary version string is not admission.
+DELETE_CONTRACT = 'devtool.launcher-delete.v1'
+
+
+def deletion_paths(manifest: Mapping[str, Any]) -> set[str]:
+    return {item['path'] for item in manifest.get('inventory', []) if item.get('action') == 'delete'}
+
+
+def validate_deletion_path(path: str) -> None:
+    folded = path.casefold()
+    if (folded in ('config/delivery-required-ci.json', '.devtool-delete',
+                   '.devtool-artifact.json', 'manifest.json', '__main__.py')
+            or folded == '.devtool-artifact' or folded.startswith('.devtool-artifact/')
+            or any(part == '.git' for part in folded.split('/'))):
+        raise ValidationContractError('Protected deletion path refused: ' + path)
+
+
+def validate_deletion_roster(changes: list[dict]) -> None:
+    """Reject case aliases and file/directory replacement in deletion plans."""
+    if not any(item['action'] == 'delete' for item in changes):
+        return
+    seen = set()
+    for item in changes:
+        path = item['path']
+        if item['action'] == 'delete':
+            validate_deletion_path(path)
+        key = path.casefold()
+        if (key in ('.devtool-artifact.json', '.devtool-delete', '.devtool-artifact')
+                or key.startswith('.devtool-artifact/') or '.git' in key.split('/')):
+            raise ValidationContractError('Reserved metadata in deletion inventory')
+        if key in seen:
+            raise ValidationContractError('Duplicate or aliased deletion inventory path')
+        seen.add(key)
+    if any('/'.join(path.split('/')[:i]) in seen for path in seen
+           for i in range(1, len(path.split('/')))):
+        raise ValidationContractError('File/directory deletion inventory collision')
+
 MAX_HOOK_BYTES = 128 * 1024
 MAX_TOTAL_HOOK_BYTES = 512 * 1024
 _ALLOWED_TOP = frozenset({"schema_version", "changes", "delivery_validation_mode", "delivery_static_justification",

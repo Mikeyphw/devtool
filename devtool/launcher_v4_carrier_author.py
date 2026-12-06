@@ -76,6 +76,8 @@ class Authority:
     historical_shared_sha256: str
     merge_shared_sha256: str | None = None
     merge_shared_size: int = 0
+    delete_shared_sha256: str | None = None
+    delete_shared_size: int = 0
 
 
 def authority(baseline: Path, expected: str, showcase: Path) -> Authority:
@@ -109,14 +111,30 @@ def authority(baseline: Path, expected: str, showcase: Path) -> Authority:
         merge_shared = asset(row['shared_file'], MAX_LAUNCHER)
         p.require(p.sha(merge_shared) not in (p.sha(shared), historical) and
                   verify_build(merge_shared)['version'] == '4.5.0', 'reviewed merge shared pair differs')
+    delete_shared = None
+    if 'deletion_compatibility' in doc:
+        row = doc['deletion_compatibility']
+        p.require(row['protocol'] == p.DELETE_CONTRACT and row['standard_protocol_unchanged'] is True,
+                  'deletion common compatibility differs')
+        delete_shared = asset(row['shared_file'], MAX_LAUNCHER)
+        p.require(p.sha(delete_shared) not in (p.sha(shared), historical, p.sha(merge_shared) if merge_shared else None)
+                  and verify_build(delete_shared)['version'] == '4.5.0', 'deletion shared pair differs')
+        evidence = p.strict_json(asset(row['qualification'], MAX_SMALL))
+        p.require(evidence.get('schema') == 'agent.ordenator.deletion-compatibility.v1'
+                  and evidence.get('status') == 'PASS' and evidence.get('standard_protocol_unchanged') is True
+                  and evidence.get('shared') == _pin(delete_shared)
+                  and evidence.get('builder') == _pin(builder) and evidence.get('foundation') == _pin(foundation),
+                  'deletion compatibility evidence differs')
     return Authority(expected, builder, foundation, p.sha(runner), p.sha(shared), len(shared), historical,
-                     p.sha(merge_shared) if merge_shared else None, len(merge_shared) if merge_shared else 0)
+                     p.sha(merge_shared) if merge_shared else None, len(merge_shared) if merge_shared else 0,
+                     p.sha(delete_shared) if delete_shared else None, len(delete_shared) if delete_shared else 0)
 
 
 def _package(data: bytes, shared: bytes, auth: Authority, runtime: Path) -> tuple[p.Package, dict]:
     package = p.load_bytes(data, p.sha(data))
     p.require(package.protocol in (p.PROJECT_SCHEMA,p.MERGE_SCHEMA) and package.kind == 'standalone'
               and len(package.entries) == 1 and package.previous is None, 'standalone data v2 required')
+    deletes = False
     if package.protocol==p.MERGE_SCHEMA:
         descriptor,bundle=package.merge()
         manifest={**descriptor,'source':p.merge_source(descriptor['binding'])}
@@ -124,14 +142,18 @@ def _package(data: bytes, shared: bytes, auth: Authority, runtime: Path) -> tupl
         p.require(auth.merge_shared_sha256 is not None and p.sha(shared)==auth.merge_shared_sha256 and len(shared)==auth.merge_shared_size and verify_build(shared)['version']=='4.5.0','reviewed merge shared pair not admitted')
     else:
         manifest, payload = package.native()
+        deletes = manifest.get('deletion_contract') == p.DELETE_CONTRACT
+        if deletes:
+            p.require(auth.delete_shared_sha256 is not None and p.sha(shared)==auth.delete_shared_sha256
+                      and len(shared)==auth.delete_shared_size, 'deletion-capable shared carrier requires separate common admission')
     pin = manifest['devtool']
     shared_hash = p.sha(shared)
-    if package.protocol!=p.MERGE_SCHEMA:
+    if package.protocol!=p.MERGE_SCHEMA and not deletes:
         p.require(shared_hash in (auth.shared_sha256, auth.historical_shared_sha256), 'unreviewed shared Launcher')
     expanded = shared_hash == auth.shared_sha256
     p.require(not expanded or len(shared) == auth.shared_size, 'shared size differs')
     build = verify_build(shared)
-    p.require(build['version'] == ('4.5.0' if package.protocol==p.MERGE_SCHEMA else '4.4.3' if expanded else '4.4.0'), 'shared version/pair mismatch')
+    p.require(build['version'] == ('4.5.0' if package.protocol==p.MERGE_SCHEMA or deletes else '4.4.3' if expanded else '4.4.0'), 'shared version/pair mismatch')
     rt = attest_runtime(runtime, pin['runtime_compatibility'])
     p.require((rt.commit, rt.tree, rt.module_blob, rt.schema_blob) ==
               (pin['source_sha'], pin['source_tree'], pin['module_blob'], pin['schema_blob']),
@@ -145,7 +167,9 @@ def _package(data: bytes, shared: bytes, auth: Authority, runtime: Path) -> tupl
         return package,manifest
     count = len(manifest['inventory'])
     payload_bytes = sum(map(len, payload.values()))
-    if not expanded:
+    if deletes:
+        p.require_deletion_runtime(source)
+    if not expanded and not deletes:
         p.require(count <= 48 and payload_bytes <= 6 * 1024 * 1024, 'historical shared capacity exceeded')
     p.require_inventory_runtime(source, count, payload_bytes)
     if package.profile().get('schema') == p.FORWARD_SCHEMA:
@@ -160,6 +184,9 @@ def _inner(raw: bytes, data: bytes, shared: bytes, auth: Authority, package: p.P
         expected_code = z.read('ordenator/native_carrier.py')
     if package.protocol==p.MERGE_SCHEMA:
         expected_code = expected_code.replace(auth.shared_sha256.encode(), auth.merge_shared_sha256.encode())
+    elif manifest.get('deletion_contract') == p.DELETE_CONTRACT:
+        p.require(auth.delete_shared_sha256 is not None, 'deletion shared pair not admitted')
+        expected_code = expected_code.replace(auth.shared_sha256.encode(), auth.delete_shared_sha256.encode())
     elif p.sha(shared) == auth.historical_shared_sha256:
         expected_code = expected_code.replace(auth.shared_sha256.encode(), auth.historical_shared_sha256.encode())
     p.require(members['__main__.py'] == expected_code, 'carrier bootstrap differs from reviewed builder')
