@@ -175,7 +175,8 @@ def execute_merge(args,package):
         p.require(row.get('source_binding')=='matching','native merge session source drift')
         if action=='deliver':return _deliver(args,repo,runtime,manifest,b,args.session_id)
         if action=='ci24':return native._ci24(repo,args.session_id,args)
-        rc=3 if v3.required_ci_preflight(repo,runtime,manifest) is None else v3.observe_delivery_ci(repo,runtime,args.session_id,checks=args.checks,interval=args.interval)
+        policy=v3.required_ci_preflight(repo,runtime,manifest)
+        rc=3 if policy is None else native._observe_required_ci(repo,runtime,args.session_id,policy,args)
         return rc,{'session':_session(repo,b,args.session_id),'required_ci_exit':rc}
     missing=not repo.exists();primary=_regular_root(args.primary,'primary') if args.primary else None
     p.require(not missing or primary is not None,'missing target requires explicit primary repository')

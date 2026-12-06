@@ -7020,6 +7020,74 @@
     {
       "aliases": [],
       "canonical_path": [
+        "delivery",
+        "session",
+        "merge"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "delivery",
+        "stability": "experimental",
+        "summary": "Execute one separately approved native PR merge",
+        "wrapper_native": false
+      },
+      "options": [],
+      "stable_id": "cli.command.delivery.session.merge"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "delivery",
+        "session",
+        "merge-plan"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "delivery",
+        "stability": "experimental",
+        "summary": "Read exact native PR merge plan without mutation",
+        "wrapper_native": false
+      },
+      "options": [],
+      "stable_id": "cli.command.delivery.session.merge-plan"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "delivery",
+        "session",
+        "merge-status"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "delivery",
+        "stability": "experimental",
+        "summary": "Observe and verify exact native PR merge without mutation",
+        "wrapper_native": false
+      },
+      "options": [],
+      "stable_id": "cli.command.delivery.session.merge-status"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "delivery",
+        "session",
+        "postmerge"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "delivery",
+        "stability": "experimental",
+        "summary": "Inspect exact merged tree and push CI evidence",
+        "wrapper_native": false
+      },
+      "options": [],
+      "stable_id": "cli.command.delivery.session.postmerge"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
         "native"
       ],
       "metadata": {
@@ -68551,6 +68619,344 @@
       "value_kind": "_StoreAction"
     },
     {
+      "aliases": [],
+      "canonical": "--id",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "delivery_id",
+        "help": "Exact 32-character session ID",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "delivery",
+          "session",
+          "merge-plan"
+        ],
+        "required": true
+      },
+      "scope": "delivery session merge-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge-plan.delivery_id",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "delivery",
+          "session",
+          "merge-plan"
+        ],
+        "required": false
+      },
+      "scope": "delivery session merge-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge-plan.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit machine-readable result",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "delivery",
+          "session",
+          "merge-plan"
+        ],
+        "required": false
+      },
+      "scope": "delivery session merge-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge-plan.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--id",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "delivery_id",
+        "help": "Exact 32-character session ID",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "delivery",
+          "session",
+          "merge-status"
+        ],
+        "required": true
+      },
+      "scope": "delivery session merge-status",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge-status.delivery_id",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "delivery",
+          "session",
+          "merge-status"
+        ],
+        "required": false
+      },
+      "scope": "delivery session merge-status",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge-status.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit machine-readable result",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "delivery",
+          "session",
+          "merge-status"
+        ],
+        "required": false
+      },
+      "scope": "delivery session merge-status",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge-status.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--acknowledge-base-race",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "acknowledge_base_race",
+        "help": "Acknowledge provider has no atomic expected-base guard",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "delivery",
+          "session",
+          "merge"
+        ],
+        "required": false
+      },
+      "scope": "delivery session merge",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge.acknowledge_base_race",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--approve-merge",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "approve_merge",
+        "help": "Separately approve exact PR merge",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "delivery",
+          "session",
+          "merge"
+        ],
+        "required": false
+      },
+      "scope": "delivery session merge",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge.approve_merge",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--id",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "delivery_id",
+        "help": "Exact 32-character session ID",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "delivery",
+          "session",
+          "merge"
+        ],
+        "required": true
+      },
+      "scope": "delivery session merge",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge.delivery_id",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--expected-plan",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "expected_plan",
+        "help": "Expected exact merge plan SHA-256",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "delivery",
+          "session",
+          "merge"
+        ],
+        "required": true
+      },
+      "scope": "delivery session merge",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge.expected_plan",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "delivery",
+          "session",
+          "merge"
+        ],
+        "required": false
+      },
+      "scope": "delivery session merge",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit machine-readable result",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "delivery",
+          "session",
+          "merge"
+        ],
+        "required": false
+      },
+      "scope": "delivery session merge",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.merge.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--id",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "delivery_id",
+        "help": "Exact 32-character session ID",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "delivery",
+          "session",
+          "postmerge"
+        ],
+        "required": true
+      },
+      "scope": "delivery session postmerge",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.postmerge.delivery_id",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "delivery",
+          "session",
+          "postmerge"
+        ],
+        "required": false
+      },
+      "scope": "delivery session postmerge",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.postmerge.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit machine-readable result",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "delivery",
+          "session",
+          "postmerge"
+        ],
+        "required": false
+      },
+      "scope": "delivery session postmerge",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.postmerge.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
       "aliases": [
         "--help"
       ],
@@ -100022,6 +100428,273 @@
                             ],
                             "add_help": true,
                             "allow_abbrev": true,
+                            "defaults": {},
+                            "description": null,
+                            "epilog": null,
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Read exact native PR merge plan without mutation",
+                          "help_present": true,
+                          "name": "merge-plan",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "delivery_id",
+                                "group": null,
+                                "help": "Exact 32-character session ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--id"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit machine-readable result",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": null,
+                            "epilog": null,
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Execute one separately approved native PR merge",
+                          "help_present": true,
+                          "name": "merge",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "delivery_id",
+                                "group": null,
+                                "help": "Exact 32-character session ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--id"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit machine-readable result",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "approve_merge",
+                                "group": null,
+                                "help": "Separately approve exact PR merge",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--approve-merge"
+                                ],
+                                "required": false,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "expected_plan",
+                                "group": null,
+                                "help": "Expected exact merge plan SHA-256",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--expected-plan"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "acknowledge_base_race",
+                                "group": null,
+                                "help": "Acknowledge provider has no atomic expected-base guard",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--acknowledge-base-race"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": null,
+                            "epilog": null,
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Observe and verify exact native PR merge without mutation",
+                          "help_present": true,
+                          "name": "merge-status",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "delivery_id",
+                                "group": null,
+                                "help": "Exact 32-character session ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--id"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit machine-readable result",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": null,
+                            "epilog": null,
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Inspect exact merged tree and push CI evidence",
+                          "help_present": true,
+                          "name": "postmerge",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "delivery_id",
+                                "group": null,
+                                "help": "Exact 32-character session ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--id"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit machine-readable result",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
                             "defaults": {},
                             "description": null,
                             "epilog": null,

@@ -146,6 +146,93 @@ def current_source(repo: Path, m: dict, *, clean: bool) -> dict:
     return found
 
 
+_CI_STATES = frozenset({
+    'OBSERVED_ONLY','WAITING_REGISTRATION','CHECKS_RUNNING','CHECKS_FAILED',
+    'REQUIRED_CHECKS_PASSED','BLOCKED_AMBIGUOUS','CHECKS_EVIDENCE_PENDING',
+    'REGISTRATION_TIMED_OUT','BLOCKED_CONDITIONAL','BLOCKED_TRIGGER',
+    'DISPATCH_UNCORRELATED','BRANCH_RULES_UNVERIFIED','REGISTRATION_PROVIDER_UNAVAILABLE',
+})
+
+
+def _ci_failure_snapshot(repo: Path, sid: str, policy: dict) -> dict | None:
+    """Read only the bound journal; never return provider prose, paths or tokens."""
+    import re
+    try:
+        row = bound_session(repo, sid)
+        pr = row.get('pr') or {}
+        head = row.get('head_sha')
+        number = pr.get('number')
+        repository = row.get('repository')
+        if (row.get('id') != sid or not re.fullmatch(r'[0-9a-f]{32}', sid)
+                or row.get('source_binding') != 'matching'
+                or not isinstance(head, str) or not re.fullmatch(r'[0-9a-f]{40}', head)
+                or not isinstance(repository, str) or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository)
+                or row.get('remote_verified') is not True
+                or type(number) is not int or number < 1 or pr.get('head_sha') != head
+                or any(pr.get(k) != row.get(k) for k in ('head','base','head_repository','base_repository'))):
+            return None
+        # Keep identity even when the child never produced an observation.
+        session = {'id': sid, 'head_sha': head, 'repository': repository,
+                   'pr': {'number': number, 'head_sha': head}}
+        from datetime import datetime
+        updated = datetime.fromisoformat(row['updated_at'].replace('Z', '+00:00'))
+        if updated.tzinfo is None:
+            return None
+        snapshot = {'session': session, 'event': None, 'ci': None, 'updated': updated}
+        ci = row.get('ci')
+        digest = policy.get('policy_sha256')
+        names = [x.get('name') for x in policy.get('required_workflows', [])]
+        if (not isinstance(ci, dict) or not isinstance(digest, str)
+                or not re.fullmatch(r'[0-9a-f]{64}', digest)
+                or ci.get('source_sha') != head or ci.get('policy_sha256') != digest
+                or ci.get('state') not in _CI_STATES or not names
+                or set(ci.get('required', [])) != set(names)):
+            return snapshot
+        stream = row.get('event_stream') or {}
+        if stream.get('source_sha') != head:
+            return snapshot
+        events = stream.get('events', [])
+        last = next((e for e in reversed(events) if e.get('kind') == 'ci_observed'), None)
+        if not last or last.get('source_sha') != head or last.get('state') != ci['state']:
+            return snapshot
+        # An event timestamp and durable journal count distinguish newly saved
+        # evidence from a stale pass or observation from a prior invocation.
+        at = datetime.fromisoformat(last['at'].replace('Z', '+00:00'))
+        count = row.get('events_count')
+        if at.tzinfo is None or type(count) is not int or count < 1:
+            return snapshot
+        snapshot['event'] = (at, count)
+        snapshot['ci'] = {'state': ci['state'], 'source_sha': head}
+        return snapshot
+    except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError):
+        # Diagnostics are subordinate to the original child exit.
+        return None
+
+
+def _observe_required_ci(repo: Path, runtime: Path, sid: str, policy: dict, args) -> int:
+    before = _ci_failure_snapshot(repo, sid, policy)
+    try:
+        return v3.observe_delivery_ci(repo, runtime, sid, checks=args.checks, interval=args.interval)
+    except v3.NativeCommandRefused as exc:
+        after = _ci_failure_snapshot(repo, sid, policy)
+        observation = {'state': 'OBSERVATION_UNAVAILABLE', 'required_ci_selected': True,
+                       'required_ci_exit': exc.returncode if exc.returncode >= 0 else 128-exc.returncode,
+                       'ci24_selected': bool(getattr(args, 'ci24', False)), 'checks_qualified': False}
+        details = {'observation': observation}
+        if before is not None:
+            details['session'] = before['session']
+        if (before is not None and after is not None and before['session'] == after['session']
+                and after['ci'] is not None and after['event'] is not None
+                and after['event'][0] > before['updated']
+                and (before['event'] is None or after['event'][1] > before['event'][1])):
+            observation['state'] = 'BOUND_CI_OBSERVED'
+            observation['ci'] = after['ci']
+        # A failed child cannot establish qualification, including when a
+        # newly recorded CI pass precedes a later receipt/report failure.
+        exc.hosted_observation = details
+        raise
+
+
 def _watch(repo: Path, runtime: Path, m: dict, sid: str, args) -> tuple[int,dict]:
     from .native_lifecycle_events import boundary, active_observation, required_ci_metadata, ci24_metadata
     policy=v3.required_ci_preflight(repo,runtime,m)
@@ -153,7 +240,7 @@ def _watch(repo: Path, runtime: Path, m: dict, sid: str, args) -> tuple[int,dict
         required_rc=3
     else:
         with boundary('required-ci') as complete:
-            required_rc=v3.observe_delivery_ci(repo,runtime,sid,checks=args.checks,interval=args.interval)
+            required_rc=_observe_required_ci(repo,runtime,sid,policy,args)
             metadata={'session_id':sid, 'provider_observation':True}
             if active_observation() is not None:
                 try:
@@ -437,7 +524,8 @@ def execute(args, package: Package) -> tuple[int,dict]:
         return rc,{'session':session_for(repo,package,entry,args.session_id),'observation':observed}
     if action=='ci24': return _ci24(repo,args.session_id,args)
     if action=='ci':
-        rc=3 if v3.required_ci_preflight(repo,runtime,m) is None else v3.observe_delivery_ci(repo,runtime,args.session_id,checks=args.checks,interval=args.interval)
+        policy=v3.required_ci_preflight(repo,runtime,m)
+        rc=3 if policy is None else _observe_required_ci(repo,runtime,args.session_id,policy,args)
         return rc,{'session':session_for(repo,package,entry,args.session_id),'required_ci_exit':rc}
     raise PackageError('unknown native route')
 
@@ -473,6 +561,8 @@ def main(argv=None) -> int:
         data={'error_type':'NativeCommandRefused','native_exit':rc,'recovery_required':True,
               **refusal_details(exc,'native-child')}
         data.update(refusal_code='NATIVE_CHILD_FAILED', remediation='Inspect the original native child receipt before retrying.')
+        if getattr(exc,'hosted_observation',None) is not None:
+            data.update(exc.hosted_observation)
         if getattr(exc,'execution_ref',None) is not None: data['execution_ref']=exc.execution_ref
         print(refusal_line(data),file=sys.stderr)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as exc:

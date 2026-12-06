@@ -40574,6 +40574,250 @@
     {
       "adoption_source": "core-registry",
       "aliases": [],
+      "domain": "delivery",
+      "id": "cli.command.delivery.session.merge",
+      "options": [
+        {
+          "choices": [],
+          "dest": "acknowledge_base_race",
+          "help": "Acknowledge provider has no atomic expected-base guard",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge.acknowledge_base_race",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--acknowledge-base-race"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "approve_merge",
+          "help": "Separately approve exact PR merge",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge.approve_merge",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--approve-merge"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "delivery_id",
+          "help": "Exact 32-character session ID",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge.delivery_id",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--id"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "expected_plan",
+          "help": "Expected exact merge plan SHA-256",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge.expected_plan",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--expected-plan"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit machine-readable result",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "delivery",
+        "session",
+        "merge"
+      ],
+      "stability": "experimental",
+      "summary": "Execute one separately approved native PR merge"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "delivery",
+      "id": "cli.command.delivery.session.merge-plan",
+      "options": [
+        {
+          "choices": [],
+          "dest": "delivery_id",
+          "help": "Exact 32-character session ID",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge-plan.delivery_id",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--id"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge-plan.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit machine-readable result",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge-plan.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "delivery",
+        "session",
+        "merge-plan"
+      ],
+      "stability": "experimental",
+      "summary": "Read exact native PR merge plan without mutation"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "delivery",
+      "id": "cli.command.delivery.session.merge-status",
+      "options": [
+        {
+          "choices": [],
+          "dest": "delivery_id",
+          "help": "Exact 32-character session ID",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge-status.delivery_id",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--id"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge-status.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit machine-readable result",
+          "hidden": false,
+          "id": "cli.option.delivery.session.merge-status.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "delivery",
+        "session",
+        "merge-status"
+      ],
+      "stability": "experimental",
+      "summary": "Observe and verify exact native PR merge without mutation"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "delivery",
+      "id": "cli.command.delivery.session.postmerge",
+      "options": [
+        {
+          "choices": [],
+          "dest": "delivery_id",
+          "help": "Exact 32-character session ID",
+          "hidden": false,
+          "id": "cli.option.delivery.session.postmerge.delivery_id",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--id"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.delivery.session.postmerge.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit machine-readable result",
+          "hidden": false,
+          "id": "cli.option.delivery.session.postmerge.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "delivery",
+        "session",
+        "postmerge"
+      ],
+      "stability": "experimental",
+      "summary": "Inspect exact merged tree and push CI evidence"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
       "domain": "native",
       "id": "cli.command.native",
       "options": [
@@ -42970,7 +43214,7 @@
       "summary": "M7 credential health and guided recovery"
     }
   ],
-  "digest": "b352457d9444213b8f8f34c07b080e7423e2401c5352bb9982c052b44f4a3481",
+  "digest": "64eb59038bb8a5d719512e3c202be1dac4eef0e5c4f6757bf62cc1918d9bb910",
   "kind": "devtool.machine-help",
   "parser_parity": {
     "covered": [
@@ -43183,7 +43427,11 @@
       "delivery plan",
       "delivery session",
       "delivery session ci",
+      "delivery session merge",
+      "delivery session merge-plan",
+      "delivery session merge-status",
       "delivery session plan",
+      "delivery session postmerge",
       "delivery session pr",
       "delivery session push",
       "delivery session report",
@@ -43550,11 +43798,11 @@
     "missing_options": [],
     "option_extra_count": 0,
     "option_missing_count": 0,
-    "parser_command_count": 567,
-    "registry_command_count": 438
+    "parser_command_count": 571,
+    "registry_command_count": 442
   },
   "performance_budget_ms": 5000,
-  "registry_digest": "fb3c51ea9155e8b92464e0645b676bbc52e1765904ca6d32e8260a2021ce8df5",
+  "registry_digest": "7c8421a90520e741e4e39e2b136053b01b96ec5b46b4a1f7e1e2a0cb798afd3c",
   "registry_schema_version": 1,
   "schema_version": 1
 }

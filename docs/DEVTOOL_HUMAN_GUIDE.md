@@ -2183,7 +2183,7 @@ Generate (but do not apply) an exact-tree consumer overlay
 
 Delivery session journal and safe recovery
 
-**Subcommands:** `plan`, `start`, `status`, `resume`, `report`, `push`, `pr`, `ci`
+**Subcommands:** `plan`, `start`, `status`, `resume`, `report`, `push`, `pr`, `ci`, `merge-plan`, `merge`, `merge-status`, `postmerge`
 
 ### `devtool delivery session plan`
 
@@ -2280,6 +2280,45 @@ Registration-aware, source-bound GitHub CI observation
 | `--interval INTERVAL` | Seconds between CI observations |
 | `--auth AUTH` | GitHub authentication source Choices: auto, env, gh, none, app |
 | `--json` | Machine-readable output |
+
+### `devtool delivery session merge-plan`
+
+Read exact native PR merge plan without mutation
+
+| Argument / option | Meaning |
+| --- | --- |
+| `--id DELIVERY_ID` | Exact 32-character session ID Required. |
+| `--json` | Emit machine-readable result |
+
+### `devtool delivery session merge`
+
+Execute one separately approved native PR merge
+
+| Argument / option | Meaning |
+| --- | --- |
+| `--id DELIVERY_ID` | Exact 32-character session ID Required. |
+| `--json` | Emit machine-readable result |
+| `--approve-merge` | Separately approve exact PR merge |
+| `--expected-plan EXPECTED_PLAN` | Expected exact merge plan SHA-256 Required. |
+| `--acknowledge-base-race` | Acknowledge provider has no atomic expected-base guard |
+
+### `devtool delivery session merge-status`
+
+Observe and verify exact native PR merge without mutation
+
+| Argument / option | Meaning |
+| --- | --- |
+| `--id DELIVERY_ID` | Exact 32-character session ID Required. |
+| `--json` | Emit machine-readable result |
+
+### `devtool delivery session postmerge`
+
+Inspect exact merged tree and push CI evidence
+
+| Argument / option | Meaning |
+| --- | --- |
+| `--id DELIVERY_ID` | Exact 32-character session ID Required. |
+| `--json` | Emit machine-readable result |
 
 ### `devtool repo-pack`
 

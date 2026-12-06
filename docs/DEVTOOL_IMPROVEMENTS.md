@@ -1740,3 +1740,31 @@ The direct native admission interface is `python3 -m devtool.qualification_workf
 
 - **Source scope:** M42/M43 shared M6 detail and bounded refresh, M44 native CI24 observation in the same frame, bound public credential read evidence, live/saved journal parity. DT-20261204-LIFECYCLE-TERMINAL-RESULT-FRAMING patch and strict PTY regression retained. Historical merged-PR CI24 and generic receiver rules unchanged; no consumer-specific pin expansion. See `docs/launcher-v4/tlo/M44_CI24_EVIDENCE.md`.
 - **Acceptance:** consolidated exact-source and native package qualification, hosted CI/CI24, owner/device/release and existing consumer reconciliation are independent gates. No remote replay or additional polling authority.
+
+### DT-20261205-02 — Guarded PR merge (private successor; external admission pending)
+
+The native `delivery session merge-plan`, `merge`, `merge-status` and
+`postmerge` commands bind an existing delivery session to its exact same-repo
+PR, head, observed base, source tree, committed CI policy and effective rules.
+The write path requires explicit `--approve-merge`, `--expected-plan` (the exact
+plan SHA-256) and `--acknowledge-base-race`; ordinary `--yes` or remote approval
+is not merge authorization. Required CI is re-observed after native exact-source
+CI24 verification. CI24's original run and attempt are checked again before
+writing. A durable intent precedes one expected-head guarded merge request.
+Unknown responses require reconciliation, not replay. Actual merge commit,
+ordered parents and tree are independently read back; postmerge push-workflow
+observation is separate from PR CI and does not grant release qualification.
+
+GitHub's expected-head guard is **not** an atomic expected-base guard. This
+initial lane refuses unsupported or unverified protection/ruleset shapes,
+merge queues, forks and unqualified merge-specific App authorization. It does
+not change rules, bypass protection, edit draft/review state or enable auto-merge.
+Controlled live-provider acceptance, installed Ordenator merge authorization,
+and independent postmerge policy admission remain outstanding.
+
+Hosted-observation refusals now retain the original nonzero child exit and
+conditionally attach the fresh, exact-session native CI journal state. Missing,
+stale, mismatched or unverifiable observations cannot imply success; raw provider
+messages and credentials are not exposed in the safe projection. This improves
+failure diagnosis without claiming to know the cause of an earlier generic
+`NATIVE_CHILD_FAILED` receipt or retrying the owner's transaction.

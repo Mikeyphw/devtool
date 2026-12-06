@@ -24,7 +24,7 @@ _SCHEMA = "devtool.delivery-session.v1"
 _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 _SHA = re.compile(r"[0-9a-f]{40}\Z")
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
-_OPERATIONS = frozenset({"push", "pr_create", "dispatch", "rerun", "pr_comment", "pr_labels", "commit_status", "pr_body_set", "pr_labels_replace"})
+_OPERATIONS = frozenset({"push", "pr_create", "dispatch", "rerun", "pr_comment", "pr_labels", "commit_status", "pr_body_set", "pr_labels_replace", "pr_merge"})
 _MAX_RECORD = 512 * 1024
 _M8_CONFIRM_OPERATIONS = frozenset({"pr_comment", "pr_labels", "commit_status",
                                     "pr_body_set", "pr_labels_replace"})
@@ -505,6 +505,20 @@ def _status_record(record: dict[str, Any], *, inspect_git: bool = True) -> dict[
     result = _public(record)
     result["intents"] = [{"id": x["id"], "operation": x["operation"], "state": x["state"]}
                          for x in record["intents"]]
+    merge_intents = [x for x in record['intents'] if x.get('operation') == 'pr_merge']
+    if merge_intents:
+        if len(merge_intents) != 1:
+            raise DeliverySessionError('Ambiguous merge intent journal')
+        item = merge_intents[0]
+        if (type(item.get('merge_repository_id')) is not int or item['merge_repository_id'] < 1
+                or not re.fullmatch(r'[0-9a-f]{64}', str(item.get('request_sha256') or ''))
+                or item.get('key_sha256') != hashlib.sha256(pr_merge_key(record).encode()).hexdigest()
+                or item.get('state') not in ('unresolved','confirmed')):
+            raise DeliverySessionError('Missing exact merge provider identity')
+        result['pr_merge_intent'] = {'id': item['id'], 'state': item['state'],
+            'repository_id': item['merge_repository_id'], 'plan_sha256': item.get('request_sha256')}
+        if item['state'] == 'confirmed':
+            result['pr_merge_intent']['evidence'] = item.get('evidence')
     result["events_count"] = len(record["events"])
     result["check_reconciliation_required"] = any(c.get("phase") != "confirmed" for c in record.get("check_publications", []))
     result["resumable"] = _intents_terminal_and_valid(record["intents"]) and not result["check_reconciliation_required"]
@@ -635,10 +649,24 @@ def resume(identity: str, *, state_root: Path | None = None) -> dict[str, Any]:
     return result
 
 
+def pr_merge_key(record: Mapping[str, Any]) -> str:
+    """One immutable merge intent per saved PR and source/base identity."""
+    pr = record.get('pr') or {}
+    number = pr.get('number'); base = pr.get('base_sha'); head = record.get('head_sha')
+    if (type(number) is not int or number < 1 or not _SHA.fullmatch(str(base or ''))
+            or not _SHA.fullmatch(str(head or '')) or pr.get('head_sha') != head
+            or pr.get('base_repository') != record.get('repository')
+            or pr.get('head_repository') != record.get('repository')
+            or record.get('base_sha') not in (None, base)):
+        raise DeliverySessionError('Merge intent requires exact saved PR identity')
+    return _digest({'repository': record['repository'], 'number': number, 'head': head, 'base': base, 'method': 'merge'})
+
+
 def record_intent(identity: str, operation: str, key: str, *, approved: bool,
                   state_root: Path | None = None,
                   push_observation: dict[str, Any] | None = None,
-                  request_sha256: str | None = None) -> dict[str, Any]:
+                  request_sha256: str | None = None,
+                  merge_repository_id: int | None = None) -> dict[str, Any]:
     """Record an authorized non-idempotent intent *before* a remote mutation.
 
     A repeat returns the unresolved original, never a new permission to retry.
@@ -665,6 +693,14 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
                 raise DeliverySessionError('Reviewed merge base binding drifted')
         if any(c.get("phase") != "confirmed" for c in record.get("check_publications", [])):
             raise DeliverySessionError("Unresolved GA03 check publication requires reconciliation")
+        if operation == 'pr_merge':
+            if (key != pr_merge_key(record) or request_sha256 is None
+                    or type(merge_repository_id) is not int or merge_repository_id < 1):
+                raise DeliverySessionError('Merge intent requires exact reviewed plan digest')
+            if any(x['operation'] == 'pr_merge' and x['key_sha256'] != key_hash for x in record['intents']):
+                raise DeliverySessionError('Existing merge intent requires reconciliation')
+        elif merge_repository_id is not None:
+            raise DeliverySessionError('Unexpected merge provider identity')
         for item in record["intents"]:
             if item["operation"] == operation and item["key_sha256"] == key_hash:
                 return {"intent_id": item["id"], "state": item["state"], "new": False,
@@ -675,9 +711,11 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
         intent = {"id": uuid.uuid4().hex, "operation": operation, "key_sha256": key_hash,
                   "state": "unresolved", "created_at": at}
         if request_sha256 is not None:
-            if operation != "pr_create" or not re.fullmatch(r"[0-9a-f]{64}",request_sha256):
+            if operation not in ("pr_create", "pr_merge") or not re.fullmatch(r"[0-9a-f]{64}",request_sha256):
                 raise DeliverySessionError("Invalid PR request digest")
             intent["request_sha256"]=request_sha256
+        if operation == "pr_merge":
+            intent["merge_repository_id"] = merge_repository_id
         if push_observation is not None:
             remote = push_observation.get('remote_head_sha')
             if (operation != 'push' or set(push_observation) != {'remote_head_sha'}
@@ -843,9 +881,27 @@ def confirm_intent(identity: str, operation: str, key: str,
         path = _path(folder, identity)
         record = _read(path)
         if expected_intent_id is not None:
-            _m8_pending(record, operation, key, expected_intent_id)
+            if operation == 'pr_merge':
+                matching = [x for x in record['intents'] if x.get('operation') == operation
+                            and x.get('key_sha256') == hashlib.sha256(key.encode()).hexdigest()]
+                if len(matching) != 1 or matching[0].get('id') != expected_intent_id:
+                    raise DeliverySessionError('Exact merge intent identity differs')
+            else:
+                _m8_pending(record, operation, key, expected_intent_id)
         if proof.get('head_sha') != record['head_sha']:
             raise DeliverySessionError('Mutation evidence source SHA does not match session')
+        if operation == 'pr_merge':
+            pr = record.get('pr') or {}
+            root = Path(record['repo_root'])
+            if (key != pr_merge_key(record) or set(proof) != {'head_sha','base_sha','pr_number','merge_commit','source_tree','repository_id'}
+                    or type(proof.get('repository_id')) is not int or proof['repository_id'] < 1
+                    or proof.get('base_sha') != pr.get('base_sha') or proof.get('pr_number') != pr.get('number')
+                    or not _SHA.fullmatch(str(proof.get('merge_commit') or ''))
+                    or proof.get('source_tree') != _git(root, 'rev-parse', 'HEAD^{tree}')):
+                raise DeliverySessionError('Merge evidence differs from exact saved source/PR')
+            live = _identity(root, head=record['head'], base=record['base'])
+            if any(live[k] != record[k] for k in ('head_sha','git_dir','repository')):
+                raise DeliverySessionError('Merge confirmation source drift')
         if operation == 'pr_create':
             _pr_intent_group(record,key)
             live=_identity(Path(record['repo_root']),head=record['head'],base=record['base'])
@@ -917,6 +973,8 @@ def confirm_intent(identity: str, operation: str, key: str,
             found = items[-1]
         else:
             found = items[0]
+        if operation == 'pr_merge' and found.get('merge_repository_id') != proof.get('repository_id'):
+            raise DeliverySessionError('Merge confirmation provider repository differs')
         if found['state'] == 'confirmed':
             if found.get('evidence') != proof:
                 raise DeliverySessionError('Conflicting mutation reconciliation evidence')
@@ -970,6 +1028,9 @@ def record_pr_observation(identity: str, observation: Mapping[str, Any], *,
         if pr['url'] != expected:
             raise DeliverySessionError('PR URL does not belong to session repository')
         prior = record.get('pr')
+        if prior is not None and any(x.get('operation') == 'pr_merge' for x in record['intents']):
+            if prior.get('base_sha') != pr.get('base_sha'):
+                raise DeliverySessionError('Original merge intent base binding cannot be replaced')
         if prior is not None and prior['number'] != pr['number']:
             raise DeliverySessionError('PR observation conflicts with bound PR number')
         record['pr'] = {k:pr.get(k) for k in ('number','head','base','head_sha','url','merge_commit_sha')}

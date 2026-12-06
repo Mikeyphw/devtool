@@ -78,6 +78,21 @@ def run_delivery_command(args: Any) -> int:
             from .operator_status import project_delivery_status
             payload['operator_status'] = project_delivery_status(
                 payload, qualification=payload.get('qualification'))
+        elif operation in ('merge-plan','merge','merge-status','postmerge'):
+            from .delivery_pr_merge import run
+            identity = str(getattr(args,'delivery_id','') or '')
+            # Existing CI observation controller, not a second provider watcher.
+            if operation == 'merge':
+                rich_monitor = NativeRichMonitor(kind='ci', enabled=False if
+                    bool(getattr(args,'json',False) or getattr(args,'_devtool_json',False)) else None)
+                with rich_monitor:
+                    payload = run(operation, identity, root,
+                                  approved=getattr(args,'approve_merge',False),
+                                  expected_plan=getattr(args,'expected_plan',None),
+                                  acknowledge_base_race=getattr(args,'acknowledge_base_race',False),
+                                  progress=rich_monitor.observe if rich_monitor.enabled else None)
+            else:
+                payload = run(operation, identity, root)
         elif operation in ('push','pr','ci'):
             from .delivery_github import push, pr, observe_ci
             identity = str(getattr(args,'delivery_id','') or '')
@@ -233,6 +248,15 @@ def run_delivery_command(args: Any) -> int:
     elif operation in ('status','resume','report') and _c2_operator_view(
             payload['operator_status'], args):
         pass
+    elif operation in ('merge-plan','merge','merge-status','postmerge'):
+        print('Devtool native PR merge: '+payload['state'], flush=True)
+        print('Session: '+payload['session_id']+' · PR '+str(payload['number']), flush=True)
+        if payload.get('plan_sha256'):
+            print('Exact merge plan SHA-256: '+payload['plan_sha256'], flush=True)
+            print('Expected head guarded; atomic base guard unavailable.', flush=True)
+        if payload.get('merge'):
+            print('Verified merge commit: '+payload['merge']['merge_commit'], flush=True)
+        print('Release qualification: NOT PERFORMED', flush=True)
     elif operation in ('push','pr','ci'):
         print(f'Devtool delivery {operation}: {payload["state"]}',flush=True)
         if operation == 'ci' and rich_monitor is not None and rich_monitor.enabled:
@@ -298,6 +322,8 @@ def run_delivery_command(args: Any) -> int:
                   f"aggregate={diagnosis.get('aggregate', 'unverified')}", flush=True)
             print(f"Report run identities: {len(diagnosis.get('matrix', []))}", flush=True)
         print('Release qualification: NOT PERFORMED — not verified',flush=True)
+    if operation in ('merge','merge-status','postmerge') and payload['state'] not in ('MERGED_VERIFIED','POSTMERGE_PUSH_OBSERVED'):
+        return 2
     if operation=='ci':
         if payload['state']=='CHECKS_FAILED':
             return 1

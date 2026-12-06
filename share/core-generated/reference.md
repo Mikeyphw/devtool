@@ -1,6 +1,6 @@
 # Devtool generated CORE reference
 
-Registry digest: `fb3c51ea9155e8b92464e0645b676bbc52e1765904ca6d32e8260a2021ce8df5`
+Registry digest: `7c8421a90520e741e4e39e2b136053b01b96ec5b46b4a1f7e1e2a0cb798afd3c`
 
 This file is generated from the CORE command/config registry and the canonical CLI schema.
 
@@ -410,6 +410,10 @@ This file is generated from the CORE command/config registry and the canonical C
 - `delivery session push` — Source-bound, journaled, non-force Git push
 - `delivery session pr` — Find or explicitly create one source-bound draft PR
 - `delivery session ci` — Registration-aware, source-bound GitHub CI observation
+- `delivery session merge` — Execute one separately approved native PR merge
+- `delivery session merge-plan` — Read exact native PR merge plan without mutation
+- `delivery session merge-status` — Observe and verify exact native PR merge without mutation
+- `delivery session postmerge` — Inspect exact merged tree and push CI evidence
 - `native` — Native overlay delivery
 - `native inspect` — Native inspect operator
 - `native check` — Native check operator
