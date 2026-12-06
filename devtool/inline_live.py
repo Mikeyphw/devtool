@@ -6,6 +6,7 @@ from stale COLUMNS/LINES. No clipboard, network or execution authority.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import threading
 from typing import Any
@@ -24,6 +25,45 @@ def terminal_geometry(console: Console, fd: int | None = None) -> tuple[int, int
     except (OSError, AttributeError, ValueError, TypeError):
         pass
     return max(1, int(console.width)), max(1, int(console.height))
+
+
+@contextmanager
+def _frame_output(console: Console):
+    """Keep tty echo from splitting a UTF-8 frame during a synchronous draw.
+
+    Only the foreground console's own tty is eligible. Do not acquire input,
+    read/discard pending bytes, change canonical/signal mode, or hold an echo
+    override across a native child or prompt. The read-only key lease, when
+    present, already owns echo. Non-tty/unsupported consoles are untouched.
+    """
+    fd = None
+    prior_echo = 0
+    mask = 0
+    try:
+        import termios
+        fd = console.file.fileno()
+        if (not console.is_terminal or not os.isatty(fd)
+                or os.tcgetpgrp(fd) != os.getpgrp()):
+            fd = None
+        else:
+            attrs = termios.tcgetattr(fd)
+            mask = termios.ECHO | termios.ECHONL
+            prior_echo = attrs[3] & mask
+    except (ImportError, OSError, AttributeError, TypeError, ValueError):
+        fd = None
+    if fd is None or not prior_echo:
+        yield
+        return
+    try:
+        attrs[3] &= ~mask
+        termios.tcsetattr(fd, termios.TCSANOW, attrs)
+        yield
+    finally:
+        # Restore only the echo flags this short output lease changed. Never
+        # flush input, restore stale unrelated attributes, or hide a prompt.
+        current = termios.tcgetattr(fd)
+        current[3] = (current[3] & ~mask) | prior_echo
+        termios.tcsetattr(fd, termios.TCSANOW, current)
 
 
 class InlineLive:
@@ -51,7 +91,8 @@ class InlineLive:
                               transient=False, auto_refresh=False,
                               redirect_stdout=False, redirect_stderr=False,
                               vertical_overflow='ellipsis')
-            self._live.start(refresh=True)
+            with _frame_output(self.console):
+                self._live.start(refresh=True)
         except BaseException:
             try:self.stop()
             except Exception:pass
@@ -61,7 +102,11 @@ class InlineLive:
         if not self._owns or self._live is None or self._thread != threading.get_ident():
             raise RuntimeError('Inline Live update outside foreground owner')
         self.frame = frame
-        self._live.update(frame, refresh=refresh)
+        if refresh:
+            with _frame_output(self.console):
+                self._live.update(frame, refresh=True)
+        else:
+            self._live.update(frame, refresh=False)
 
     def resize(self, fd: int | None = None) -> bool:
         width, height = terminal_geometry(self.console, fd)
@@ -77,12 +122,13 @@ class InlineLive:
         live, self._live = self._live, None
         try:
             if live is not None:
-                live.stop()
-                # Rich restores the cursor *after* its final frame newline.
-                # Leave a complete terminal line before a native caller emits
-                # its strict structured result; do not modify machine streams.
-                if self.console.is_terminal:
-                    self.console.print()
+                with _frame_output(self.console):
+                    live.stop()
+                    # Rich restores the cursor *after* its final frame newline.
+                    # Leave a complete terminal line before a native caller emits
+                    # its strict structured result; do not modify machine streams.
+                    if self.console.is_terminal:
+                        self.console.print()
         finally:
             self._owns = False
             self._thread = None

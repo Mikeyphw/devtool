@@ -58,7 +58,26 @@ def test_pres_g3_only_allows_explicit_inline_rich_live() -> None:
     assert issubclass(NativeRichMonitor, ForegroundLiveController)
     assert issubclass(OverlayLiveProjection, ForegroundLiveController)
     controller = (ROOT / "devtool" / "live_controller.py").read_text(encoding="utf-8")
-    assert "InlineLive(render(), console=self.console)" in controller
+    # The controller must bind its one shared host before measuring and rendering
+    # the first bounded frame. The old eager render() constructor argument ran
+    # before the controller knew it owned the live terminal.
+    tree = ast.parse(controller)
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id == "InlineLive"]
+    assert len(calls) == 1
+    call = calls[0]
+    assert len(call.args) == 1 and isinstance(call.args[0], ast.Constant) and call.args[0].value is None
+    assert [(kw.arg, ast.unparse(kw.value)) for kw in call.keywords] == [("console", "self.console")]
+    start = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "start_live")
+    assert call in list(ast.walk(start))
+    operations = sorted((node.lineno, ast.unparse(node)) for node in ast.walk(start)
+                        if isinstance(node, (ast.Assign, ast.Expr)))
+    expected = ["self._live = InlineLive(None, console=self.console)", "self._live.resize()",
+                "self._live.frame = render()", "self._live.start()"]
+    for operation in expected:
+        assert sum(value == operation for _, value in operations) == 1
+    assert [next(line for line, value in operations if value == operation) for operation in expected] == sorted(
+        next(line for line, value in operations if value == operation) for operation in expected)
     assert "ForegroundLiveController._active is not None" in controller
     assert "threading.current_thread() is threading.main_thread()" in controller
     for name in ("delivery_rich", "m6_live"):

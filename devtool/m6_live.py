@@ -109,9 +109,10 @@ def icon_mode(env: Mapping[str,str] | None = None) -> str:
     return 'unicode'
 
 
-def _row(label: object, value: object = None, *, key: str = '', style: str = 'default') -> Text:
+def _row(label: object, value: object = None, *, key: str = '', style: str = 'default',
+         label_style: str = 'dim') -> Text:
     line = Text()
-    line.append(safe(label, limit=100), style='dim')
+    line.append(safe(label, limit=100), style=label_style)
     if value is not None:
         line.append(' ')
         line.append(safe(value, key=key, limit=140), style=style)
@@ -228,7 +229,125 @@ def _progress_evidence(item: Mapping[str,Any], width: int) -> Text | None:
 
 
 
-def _execution_telemetry_rows(source: Mapping[str, Any], width: int) -> list[Text]:
+def _stage_status(value: object) -> tuple[str, str]:
+    """Compact *observed* item status, never a native qualification verdict."""
+    state = str(value or '').casefold().replace(' ', '_')
+    if state in ('cancelled', 'canceled'):
+        return 'CANCEL', 'bold red'
+    if state == 'timed_out':
+        return 'TIMEOUT', 'bold red'
+    if state.startswith('blocked') or state == 'refused':
+        return 'BLOCK', 'bold red'
+    if state in _FAILURE:
+        return 'FAIL', 'bold red'
+    if state in _SUCCESS:
+        return 'PASS', 'green'
+    if state in ('running', 'in_progress', 'checks_running'):
+        return 'RUN', 'cyan'
+    if state in _RUNNING or state in ('planned', 'not_started'):
+        return 'WAIT', 'yellow'
+    if state in ('skipped', 'not-selected', 'not_selected'):
+        return 'SKIP', 'yellow'
+    if state == 'accepted':
+        return 'ACCEPT', 'green'
+    if state == 'declined':
+        return 'DECLINE', 'yellow'
+    if state == 'observed':
+        return 'SEEN', 'dim'
+    if state == 'unverified':
+        return 'UNVERIF', 'yellow'
+    if state == 'neutral':
+        return 'NEUTRAL', 'yellow'
+    if state == 'completed':
+        return 'DONE', 'yellow'  # A completed job without conclusion is NOT a pass.
+    return 'UNKNOWN', 'yellow'
+
+
+def _fit_cells(text: str, width: int) -> str:
+    """Ellipsize at a display-cluster boundary, never mid-grapheme."""
+    if width <= 0:
+        return ''
+    if cell_len(text) <= width:
+        return text
+    parts = []
+    used = 0
+    for cluster in display_clusters(text):
+        cells = cell_len(cluster)
+        if used + cells > width - 1:
+            break
+        parts.append(cluster)
+        used += cells
+    return ''.join(parts) + '…'
+
+
+def _stage_line(label: object, state: object, *, selected: bool, width: int,
+                repository: object = None) -> Text:
+    """One row with a reserved status cell, even on a narrow portrait PTY."""
+    caption = safe(label, limit=300)
+    status, style = _stage_status(state)
+    prefix = '› ' if selected else '  '
+    # On physically tiny screens retain a readable name and the real status
+    # where possible, rather than claiming a status that cannot fit.
+    if width < 11:
+        return Text(_fit_cells(prefix + caption, width), style='bold' if selected else '')
+    status_width = 7
+    budget = width - len(prefix) - status_width - 1
+    if cell_len(caption) > budget and isinstance(repository, str):
+        repo_name = repository.rsplit('/', 1)[-1]
+        if repo_name and caption.casefold().startswith(repo_name.casefold() + ' '):
+            caption = caption[len(repo_name)+1:]
+    caption = _fit_cells(caption, budget)
+    line = Text(prefix + caption, style='bold' if selected else '')
+    line.append(' ' * (budget - cell_len(caption) + 1))
+    line.append(status.rjust(status_width), style=style)
+    line.no_wrap = True
+    line.overflow = 'ellipsis'
+    return line
+
+
+def _observed_stage_counts(rows: Sequence[Mapping[str, Any]]) -> Text:
+    """Counts refer to the observed roster, not required gates or test totals."""
+    counts: dict[str, int] = {}
+    for row in rows:
+        status, _ = _stage_status(_facts(row, 'conclusion', 'state', 'status', 'result'))
+        counts[status] = counts.get(status, 0) + 1
+    line = Text(f'Observed {len(rows)}', style='bold')
+    for status in ('PASS', 'RUN', 'WAIT', 'FAIL', 'CANCEL', 'TIMEOUT', 'BLOCK',
+                   'SKIP', 'NEUTRAL', 'DONE', 'ACCEPT', 'DECLINE', 'SEEN', 'UNVERIF', 'UNKNOWN'):
+        if counts.get(status):
+            line.append(' · ')
+            style = ('green' if status in ('PASS', 'ACCEPT') else 'cyan' if status == 'RUN' else
+                     'bold red' if status in ('FAIL', 'CANCEL', 'TIMEOUT', 'BLOCK') else 'yellow')
+            line.append(f'{counts[status]} {status}', style=style)
+    return line
+
+
+def _compact_progress(item: Mapping[str, Any], width: int) -> Text | None:
+    """Display only actual measured counts or an observed percentage."""
+    done, total = item.get('completed'), item.get('total')
+    percent = item.get('percent')
+    unit = item.get('unit_label')
+    if unit != 'percent' and type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
+        value = f'{done}/{total}'
+        if isinstance(unit, str) and unit:
+            value += ' ' + safe(unit, limit=24)
+        line = Text('    ' + value, style='cyan')
+        budget = width - cell_len(line.plain) - 3
+        if budget >= 4:
+            cells = min(14, budget)
+            filled = done * cells // total
+            line.append(' [', style='dim')
+            line.append('#' * filled, style='cyan')
+            line.append('-' * (cells-filled) + ']', style='dim')
+        return line
+    if type(percent) in (int, float) and 0 <= percent <= 100:
+        return Text(f'    Reported {percent:g}%', style='cyan')
+    if unit != 'percent' and type(done) is int and done >= 0 and total is None:
+        return Text(f'    {done} {safe(unit or "items", limit=24)} · total unknown', style='dim')
+    return None
+
+
+def _execution_telemetry_rows(source: Mapping[str, Any], width: int, *, compact: bool = False) -> list[Text]:
     """Render observed work separately from plan position and command exit."""
     rows = []
     for label, index, total in (('Pipeline phase', 'phase_index', 'phase_total'),
@@ -236,20 +355,26 @@ def _execution_telemetry_rows(source: Mapping[str, Any], width: int) -> list[Tex
         i, n = source.get(index), source.get(total)
         if type(i) is int and type(n) is int and 1 <= i <= n:
             rows.append(_row(label, f'{i}/{n} (position)'))
+    positions, rows = rows, []
     done, total = source.get('completed'), source.get('total')
     percent = source.get('percent')
     unit = safe(source.get('unit_label') or 'items', limit=24)
     if unit == "percent" and type(percent) in (int, float) and 0 <= percent <= 100:
-        rows.append(_row("Reported progress", f"{percent:g}% · work total unknown"))
-    elif type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
+        rows.append(_row("Reported" if compact else "Reported progress",
+                         f"{percent:g}%" if compact else f"{percent:g}% · work total unknown"))
+    elif unit != 'percent' and type(done) is int and type(total) is int and 0 <= done <= total and total > 0:
         from .rich_progress import ThreeLineProgressState, render_three_line_progress
         state = ThreeLineProgressState(completed=done, total=total, unit_label=unit)
         _, bar, _ = render_three_line_progress(state, max(4, min(14, width // 5)))
-        rows.append(_row('Measured', f'{done}/{total} {unit} {bar}'))
+        rows.append(_row('Measured', f'{done}/{total} {unit}' if compact else f'{done}/{total} {unit} {bar}'))
     elif type(percent) in (int, float) and 0 <= percent <= 100:
-        rows.append(_row('Reported progress', f'{percent:g}% · total unknown'))
+        rows.append(_row('Reported' if compact else 'Reported progress',
+                         f'{percent:g}%' if compact else f'{percent:g}% · total unknown'))
     else:
-        rows.append(_row('Measured', f'{done} {unit} · total unknown' if done is not None else 'indeterminate'))
+        known = done is not None and unit != 'percent'
+        value = f'{done} {unit} · total unknown' if known else 'indeterminate'
+        rows.append(_row('Work' if compact and not known else 'Measured',
+                         'unknown' if compact and not known else value))
     counters = [('passed', 'tests_passed'), ('failed', 'tests_failed'), ('skipped', 'tests_skipped')]
     if any(source.get(key, 0) for key in ('tests_total', 'tests_passed', 'tests_failed', 'tests_skipped')):
         parts = [f'{source[key]} {label}' for label, key in counters if key in source]
@@ -264,7 +389,7 @@ def _execution_telemetry_rows(source: Mapping[str, Any], width: int) -> list[Tex
                        ('task_completed_count', 'Tasks finished'), ('task_resume_count', 'Task resumes')):
         if source.get(key) is not None and source[key] != '':
             rows.append(_row(label, source[key]))
-    return rows
+    return rows + positions if compact else positions + rows
 
 @dataclass(frozen=True)
 class WorkflowDetail:
@@ -287,43 +412,64 @@ def _compact_live_view(*, title: Text, label: str, entries: Sequence[Text],
                        short_controls: str = '', supplemental: Sequence[Text] = ()) -> Group:
     """One height-budgeted M6 frame; identity and controls are sticky chrome."""
     limit = max(1, height-3)
-    # Only physically tiny terminals fall back to bare lines.
-    framed = width >= 12 and limit >= 5
+    # Reserve the last usable rows for content, not borders.
+    framed = width >= 24 and limit >= 7
     inner_width = max(1, width-4 if framed else width)
     inner_limit = limit-2 if framed else limit
     heading = title.copy()
     heading.no_wrap=True;heading.overflow='ellipsis'
     if short_controls and cell_len(controls) > inner_width:
         controls = short_controls
+    if cell_len(controls) > inner_width:
+        # Shorten existing controls without changing the native input lease.
+        if 'Ctrl+C' in controls:
+            controls = 'Ctrl+C interrupt' if inner_width >= 16 else 'Ctrl+C'
+        elif label == 'HELP':
+            controls = '? back · q'
+        elif 'Enter' in controls:
+            controls = '↑↓ ↵ b r q'
+        else:
+            controls = '0–5 ↑↓ r q' if 'q' in controls else '0–5 ↑↓ r'
     footer = Text(controls, style='reverse', no_wrap=True, overflow='ellipsis')
     if inner_limit == 1:
-        return Group(heading)
+        return Group(footer)
     if inner_limit == 2:
         return Group(heading, footer)
-    # Preserve a body row even when the keyboard reduces terminal height.
+    # Reserve the title/footer and usable content before optional chrome.
+    minimum_body = min(3, max(1, inner_limit-2))
+    # A read refusal/stale notice is more important than optional identity.
+    notice_budget = int(bool(notice) and inner_limit >= 4)
+    minimum_body = min(minimum_body, max(1, inner_limit-2-notice_budget))
+    optional_budget = max(0, inner_limit-2-minimum_body)
+    has_location = inner_limit >= 6 and optional_budget > notice_budget
+    optional_budget -= int(has_location)
+    identity_limit = max(0, optional_budget-notice_budget)
     chrome = []
-    if cell_len(heading.plain) > inner_width and inner_limit >= 5 and '  ' in heading.plain:
+    if cell_len(heading.plain) > inner_width and '  ' in heading.plain:
         split = heading.plain.index('  ')
         status = heading[split+2:]
         status.no_wrap=True;status.overflow='ellipsis'
         heading = heading[:split]
         heading.no_wrap=True;heading.overflow='ellipsis'
-        chrome.append(status)
-    if context and inner_limit >= 5 and len(chrome) < inner_limit-4:
+        if identity_limit > 0:
+            chrome.append(status)
+        else:
+            # At the smallest size the actual native state takes precedence
+            # over the surface name, which would otherwise clip the status.
+            status.append(' · '); status.append_text(heading)
+            heading = status
+    if context and len(chrome) < max(0, min(identity_limit, inner_limit-4)):
         chrome.append(Text(safe(context,limit=200),style='dim',no_wrap=True,overflow='ellipsis'))
-    identity_budget = max(0, min(6 if inner_limit >= 22 else 3,
-                                 inner_limit-6-len(chrome)))
-    if identity and identity_budget >= 3 and inner_limit >= 17:
-        chrome.append(Text('IDENTITY', style='bold cyan', no_wrap=True, overflow='ellipsis'))
-        identity_budget -= 1
+    # Context is orientation, not another identity page. A small, stable
+    # budget leaves the stage list and log body as the visual priority.
+    identity_budget = max(0, min(3, identity_limit-len(chrome), inner_limit-6-len(chrome)))
     chrome.extend(row.copy() for row in identity[:identity_budget])
     notices = []
-    if notice and inner_limit >= 5:
+    if notice and optional_budget > len(chrome):
         text=Text(safe(notice,limit=300),style='yellow')
-        available=max(0,min(3,inner_limit-4-len(chrome)))
+        available=max(0,min(3,optional_budget-len(chrome)))
         notices=text.wrap(Console(width=inner_width,color_system=None),inner_width,overflow='fold')[:available]
         for row in notices:row.no_wrap=True;row.overflow='ellipsis'
-    has_location = inner_limit >= 4
     capacity = max(1, inner_limit-2-int(has_location)-len(chrome)-len(notices))
     logical = (*tuple(row.plain for row in entries), *raw_lines)
     visible = viewport.update(logical, inner_width, capacity)
@@ -428,20 +574,22 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     elif _facts(source,'monitor_elapsed') is not None:
         sticky_identity.append(_row('Monitor elapsed',source['monitor_elapsed']))
     if kind == 'execution':
-        sticky_identity.insert(0,_row('Command',_facts(source,'command') or 'not recorded'))
-        for key, label in (('target','Target'),('pid','PID'),('last_output_age','Last output')):
-            if _facts(source,key) is not None:
-                sticky_identity.append(_row(label,source[key]))
+        # Execution has no navigation lease. Keep command and observation age
+        # in chrome, and leave diagnostic identity in its own body section.
+        sticky_identity = [_row('Command',_facts(source,'command') or 'not recorded')]
+        if elapsed is not None:
+            sticky_identity.append(_row('Elapsed',elapsed))
+        if source.get('last_output_age') is not None:
+            sticky_identity.append(_row('Last output',source['last_output_age']))
     else:
-        for label, value in (('Branch',_facts(source,'branch','head_branch') or _facts(remote,'head_branch')),
-                             ('Source',_facts(source,'source_sha','head_sha') or _facts(remote,'head_sha'))):
-            if value is not None:
-                sticky_identity.append(_row(label,value))
+        branch = _facts(source,'branch','head_branch') or _facts(remote,'head_branch')
         if kind == 'run' and _facts(remote,'id','run_id') is not None:
             sticky_identity.append(_row('Run',_facts(remote,'id','run_id')))
-    if kind == 'ci' and source.get('poll') is not None:
-        sticky_identity.append(_row('Native poll',source['poll']))
+        elif branch is not None:
+            sticky_identity.append(_row('Branch',branch))
     color='red' if str(state or '').casefold() in _FAILURE else 'cyan'
+
+    live_width = max(1, width - (4 if height is not None and width >= 24 and height - 3 >= 7 else 0))
 
     if workflow_detail is not None:
         if kind != 'ci' or viewport is None or height is None:
@@ -456,12 +604,8 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                 selected_detail_row = len(entries)
             label = _facts(item,'name','label','id','number')
             provider_state = _facts(item,'conclusion','status','state')
-            _, style = _status(provider_state)
-            row = Text('› ' if index==detail_page.selected else '  ')
-            # Keep the selected name readable before the status on narrow PTYs.
-            row.append(safe(label,limit=300),style='bold' if index==detail_page.selected else '')
-            row.append(' · '+safe(provider_state,limit=36).upper(),style=style)
-            entries.append(row)
+            entries.append(_stage_line(label, provider_state, selected=index==detail_page.selected,
+                                       width=live_width, repository=repository))
         if detail_page.reveal_selection and selected_detail_row is not None:
             viewport.reveal_row = selected_detail_row
         raw = _safe_log_rows(detail_page.lines) if detail_page.lines is not None else ()
@@ -470,8 +614,8 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         return _compact_live_view(title=title,label=safe(detail_page.label,limit=160),
             entries=entries,viewport=viewport,width=width,height=height,controls=detail_page.controls,
             raw_lines=raw,context='CI '+safe(state,limit=80),notice=detail_page.warning,
-            identity=sticky_identity,color=color,
-            short_controls='↑↓ Enter 0 r q ?' if detail_page.label=='WORKFLOW RUNS' else '↑↓ Enter b l r q ?')
+            identity=() if detail_page.label.partition(' · ')[0] == 'IDENTITY' else sticky_identity,
+            color=color,short_controls='↑↓ Enter 0 r q ?' if detail_page.label=='WORKFLOW RUNS' else '↑↓ Enter b l r q ?')
 
     identity = [
         _row('Repository', _facts(source,'repository','repo_root') or _facts(remote,'repository') or 'not recorded'),
@@ -501,23 +645,36 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     if kind == 'run':
         identity.append(_row('Run',_facts(remote,'id','run_id')))
         identity.append(_row('Attempt',_facts(remote,'run_attempt')))
+    if kind in ('ci','run'):
+        if elapsed is not None:
+            identity.append(_row('Elapsed',elapsed))
+        elif source.get('monitor_elapsed') is not None:
+            identity.append(_row('Monitor elapsed',source['monitor_elapsed']))
+        if kind == 'ci' and source.get('poll') is not None:
+            identity.append(_row('Native poll',source['poll']))
 
     rows = (_as_rows(source.get('runs')) if kind == 'ci' else
             _as_rows(source.get('jobs')) if kind == 'run' else
             _as_rows(source.get('stages')))
     stages: list[Text] = []
+    compact_roster = height is not None and (viewport is not None or kind == 'execution')
     if kind == 'ci':
         required = source.get('required') if isinstance(source.get('required'),list) else None
         missing = source.get('missing') if isinstance(source.get('missing'),list) else None
         info = []
         if source.get('poll') is not None:info.append('poll '+safe(source['poll']))
         if required is not None:info.append('required '+str(len(required)))
-        info.append('observed '+str(len(rows)))
+        if not compact_roster:
+            info.append('observed '+str(len(rows)))
         if missing is not None:info.append('missing '+str(len(missing)))
-        stages.append(_row(' · '.join(info)))
+        if compact_roster:
+            stages.append(_observed_stage_counts(rows))
+        if info:
+            stages.append(_row(' · '.join(info)))
     elif kind == 'run':
         done = sum(x.get('status') == 'completed' for x in rows)
-        stages.append(_row(f'Jobs {done}/{len(rows)}' if rows else 'No observed jobs'))
+        stages.append(_observed_stage_counts(rows) if compact_roster else
+                      _row(f'Jobs {done}/{len(rows)}' if rows else 'No observed jobs'))
     cap=len(_limited(rows,width=width))
     start=0 if focus=='stages' else max(0,min(selected,len(rows)-1)-max(0,cap-1))
     visible_rows=(rows if viewport is not None else rows[:80] if focus=='stages' else rows[start:start+cap])
@@ -531,18 +688,29 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         indicator,style=_status(state_item)
         prefix='› ' if i==selected else '  '
         caption=prefix+safe(label,limit=180)
-        if width<60 and viewport is None:
+        if compact_roster:
+            stages.append(_stage_line(label, state_item, selected=i==selected, width=live_width,
+                                      repository=repository))
+        elif width<60 and viewport is None:
             # Do not sacrifice workflow names to fit long status labels.
             stages.append(_row(caption))
             stages.append(_row('    '+indicator,style=style))
         else:
-            stages.append(_row(caption,indicator,style=style))
+            stages.append(_row(caption,indicator,style=style,
+                               label_style='bold' if i == selected and viewport is not None else 'default'))
         if item.get('provider_status') is not None:
             stages.append(_row('    Provider result (not qualification)', item['provider_status']))
-        measured = _progress_evidence(item,width)
+        # The presenter marks its synthetic command row: the authoritative
+        # tracker telemetry is rendered once above it. Real child-node counts
+        # remain independent, even when numerically equal to the parent.
+        measured = None if kind == 'execution' and item.get('command_summary') is True else (
+            _compact_progress(item,live_width) if compact_roster else _progress_evidence(item,width))
         if measured is not None:
             stages.append(measured)
         if detail and i==selected:
+            if compact_roster:
+                stages.append(Text('    Name: ' + safe(label, limit=300)))
+                stages.append(_row('    State', indicator, style=style))
             identifier = _facts(item,'id','run_id','phase_id','attempt')
             if identifier is not None:stages.append(_row('    ID',identifier))
             if kind=='overlay':
@@ -559,12 +727,20 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         for missing in (source['missing'] if viewport is not None else _limited(source['missing'],width=width)[:3]):
             stages.append(_row('MISSING',missing,style='yellow'))
     if kind == 'execution':
-        telemetry = _execution_telemetry_rows(source, width)
+        compact_execution = height is not None and height <= 10 and viewport is None and focus == 'overview'
+        telemetry = _execution_telemetry_rows(source, width, compact=compact_execution)
         if selected_stage_row is not None:
             selected_stage_row += len(telemetry)
-        stages = telemetry + stages
+        # This is a passive surface, not a navigable stage roster. Prefer
+        # the command row immediately after measured progress when tiny.
+        stages = telemetry[:1] + stages + telemetry[1:] if compact_execution else telemetry + stages
         if source.get('detail'):
-            stages.append(_row('Detail',source['detail']))
+            # A tracker may report the most recent stdout line as its detail.
+            # Avoid printing the same observation twice on the live overview.
+            # Compare complete input text, not a common truncated prefix or
+            # a common redaction marker (distinct errors must remain distinct).
+            if height is None or focus != 'overview' or source['detail'] not in log_lines[-3:]:
+                stages.append(_row('Detail',source['detail']))
     ci24_progress = source.get('ci24_observation')
     if kind == 'overlay' and isinstance(ci24_progress, Mapping):
         if ci24_progress.get('run_id') is not None:
@@ -599,6 +775,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                 events.append(_row('FAIL',_facts(job,'name') or 'native job failed',style='red'))
                 for snippet in list(job.get('excerpt') or [])[:(3 if logs else 1)]:
                     events.append(_row('  ',snippet))
+    has_events = bool(events)
     if not events:events.append(_row('No timestamped native events provided'))
 
     output = [_row('Original stdout/stderr and exit status remain with native command/log')]
@@ -764,10 +941,18 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         # Execution owns no navigation keys; prioritize actual progress and
         # current output, never imply that hidden journal data is absent.
         viewport = FocusViewport()
-        entries = [*stages, _header('OUTPUT','logs',mode), *output[1:],
-                   _header('EVENTS','events',mode), *events,
-                   _header('EVIDENCE','evidence',mode), *proof,
-                   _header('IDENTITY','repo',mode), *identity]
+        entries = list(stages)
+        if log_lines:
+            entries.extend((_header('LATEST OUTPUT','logs',mode), *output[1:]))
+        if has_events:
+            entries.extend((_header('EVENTS','events',mode), *events))
+        entries.extend((_header('EVIDENCE','evidence',mode), *proof))
+        # A noninteractive execution screen cannot open page 1. Keep the
+        # remaining diagnostics in the body, without repeating sticky rows.
+        sticky = {row.plain for row in sticky_identity}
+        diagnostics = [row for row in identity if row.plain not in sticky]
+        if diagnostics:
+            entries.extend((_header('DETAILS','repo',mode), *diagnostics))
         return _compact_live_view(title=title,label='STAGES',entries=entries,
             viewport=viewport,width=width,height=height,controls=hints,
             identity=sticky_identity,color=color,short_controls='Ctrl+C native interrupt')
@@ -785,12 +970,23 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
             else:
                 sections['output'].append(_row('Logs not fetched; press l'))
         if focus == 'overview':
+            # Overview is a stage-first summary. Full identity, unobserved
+            # sections and logs remain on their existing numbered pages.
             entries = []
-            for key, values in sections.items():
+            overview_keys = ['stages']
+            if has_events:
+                overview_keys.append('events')
+            if log_lines or log_error:
+                overview_keys.append('output')
+            overview_keys.append('evidence')
+            for key in overview_keys:
                 entries.append(_header(page_labels[key], 'stage', mode))
                 if key == 'stages' and selected_stage_row is not None and reveal_selection:
                     viewport.reveal_row = len(entries) + selected_stage_row
-                entries.extend(values)
+                if key == 'evidence' and (kind in ('ci','run') or source.get('overlay_navigation')):
+                    entries.append(_row(status_msg))
+                else:
+                    entries.extend(sections[key])
         else:
             entries = list(sections[focus])
             if focus == 'stages' and selected_stage_row is not None and reveal_selection:
@@ -813,8 +1009,8 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         return _compact_live_view(title=title,label=focus.upper(),entries=entries,
             viewport=viewport,width=width,height=height,controls=controls,
             raw_lines=_safe_log_rows(log_lines) if log_view else (),feedback=feedback or '',
-            identity=sticky_identity,color=color,short_controls=short_controls,
-            supplemental=supplemental)
+            identity=() if focus == 'identity' else sticky_identity,
+            color=color,short_controls=short_controls,supplemental=supplemental)
     if focus != 'overview':
         entries = {'identity':identity, 'stages':stages, 'events':events,
                    'output':output, 'evidence':proof}[focus]

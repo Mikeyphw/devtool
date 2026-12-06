@@ -502,7 +502,8 @@ class _RichExecutionPresenter:
         state = "running" if code is None else "command-returned" if code == 0 else "failed"
         stage = {"name": value.get("phase_name") or value.get("command") or "Command",
                  "status": state, "completed": value.get("completed"), "total": value.get("total"),
-                 "unit_label": value.get("unit_label"), "percent": value.get("percent")}
+                 "unit_label": value.get("unit_label"), "percent": value.get("percent"),
+                 "command_summary": True}
         now = time.monotonic()
         view = {**value, "returncode": code, "completion_status": state,
                 "stages": [stage, *value.get("child_stages", [])],
