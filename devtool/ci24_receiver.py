@@ -88,11 +88,12 @@ def _inventory_spec(spec):
     require(path_ok(spec['root']) and path_ok(spec['roster']) and isinstance(spec['pattern'], str)
             and 0<len(spec['pattern'])<=100 and '/' not in spec['pattern'], 'invalid inventory rule')
 
-def _inventory(root, source, spec, minimum=1, *, payload=None):
+def _inventory(root, source, spec, minimum=1, *, payload=None, deleted=frozenset()):
     _inventory_spec(spec)
     rows = _regular_rows(root, source, spec['root'])
     payload=payload or {}
-    paths = sorted(p for p in set(rows)|set(payload) if p.startswith(spec['root']+'/') and fnmatchcase(PurePosixPath(p).name,spec['pattern']))
+    require(spec['roster'] not in deleted, 'test roster deletion requires separate review')
+    paths = sorted(p for p in (set(rows)|set(payload))-deleted if p.startswith(spec['root']+'/') and fnmatchcase(PurePosixPath(p).name,spec['pattern']))
     roster = obj(payload[spec['roster']] if spec['roster'] in payload else _blob(root, source, spec['roster']))
     require(0<len(paths)<=20000 and set(roster)==set(paths), 'committed test inventory incomplete or extra')
     cases = set()
@@ -105,23 +106,24 @@ def _inventory(root, source, spec, minimum=1, *, payload=None):
     return roster
 
 
-def _condition(root, source, spec, payload):
-    return component_active(root,source,spec.get('condition'),payload=payload)
+def _condition(root, source, spec, payload, deleted=frozenset()):
+    return component_active(root,source,spec.get('condition'),payload=payload,deleted=deleted)
 
-def component_active(root,source,marker,*,payload=None):
+def component_active(root,source,marker,*,payload=None,deleted=frozenset()):
     if marker is None:return True
     keys(marker,'path key active inactive source_root')
     require(path_ok(marker['path']) and path_ok(marker['source_root']) and isinstance(marker['key'],str)
             and isinstance(marker['active'],str) and isinstance(marker['inactive'],str) and marker['active']!=marker['inactive'],'invalid component rule')
     payload=payload or {}
+    require(marker['path'] not in deleted, 'component marker deletion requires separate review')
     value=obj(payload[marker['path']] if marker['path'] in payload else _blob(root,source,marker['path'])).get(marker['key'])
     require(value in (marker['active'],marker['inactive']),'unknown component state')
-    present=bool(_regular_rows(root,source,marker['source_root'])) or any(p.startswith(marker['source_root']+'/') for p in payload)
+    present=bool(set(_regular_rows(root,source,marker['source_root']))-deleted) or any(p.startswith(marker['source_root']+'/') for p in payload)
     require(present==(value==marker['active']),'component state hides or lacks committed source')
     return present
 
 
-def _policy(root, source, repository, value, *, payload=None):
+def _policy(root, source, repository, value, *, payload=None, deleted=frozenset()):
     payload=payload or {}
     keys(value, 'schema provider repository repository_id routes producers inventory supplements')
     require(type(value['schema']) is int and value['schema']==2 and value['provider']==PROVIDER
@@ -140,7 +142,8 @@ def _policy(root, source, repository, value, *, payload=None):
                 and isinstance(route['prefix'],str) and len(route['prefix'])<=80 and not any(ord(c)<32 for c in route['prefix'])
                 and bool(route['prefix'])==(route['mode']=='integrated'), 'invalid execution mode')
         jobs=route['required_jobs'];require(isinstance(jobs,list) and len(jobs)<=100 and all(isinstance(n,str) and 0<len(n)<=200 for n in jobs) and len(jobs)==len(set(jobs)), 'invalid additional jobs')
-    roster=_inventory(root,source,value['inventory'],24,payload=payload)
+    require(not set(producers).intersection(deleted), 'producer deletion requires separate review')
+    roster=_inventory(root,source,value['inventory'],24,payload=payload,deleted=deleted)
     supplements=value['supplements'];require(isinstance(supplements,list) and len(supplements)<=24, 'invalid supplement inventory')
     names=set();supp_rosters={};active=[]
     for spec in supplements:
@@ -148,16 +151,17 @@ def _policy(root, source, repository, value, *, payload=None):
         keys(spec,'id type inventory members'+(' condition' if 'condition' in spec else ''))
         name=spec['id'];require(isinstance(name,str) and NAME.fullmatch(name) and name not in names and name!='summary' and not name.startswith('shard-'), 'invalid supplemental identity');names.add(name)
         require(spec['type'] in ('junit-v1','source-zip-v1'), 'unsupported evidence schema')
-        enabled=_condition(root,source,spec,payload)
+        enabled=_condition(root,source,spec,payload,deleted)
         if enabled:active.append(name)
         if spec['type']=='junit-v1':
             require(spec['members']=={},'unexpected JUnit members');_inventory_spec(spec['inventory'])
-            if enabled:supp_rosters[name]=_inventory(root,source,spec['inventory'],payload=payload)
+            if enabled:supp_rosters[name]=_inventory(root,source,spec['inventory'],payload=payload,deleted=deleted)
         else:
             require(spec['inventory'] is None and isinstance(spec['members'],dict) and 0<len(spec['members'])<=512 and all(path_ok(k) and path_ok(v) for k,v in spec['members'].items()), 'invalid source-bound archive map')
             require(len({p.casefold() for p in spec['members']})==len(spec['members']), 'ambiguous archive member paths')
             if enabled:
                 for source_path in spec['members'].values():
+                    require(source_path not in deleted, 'supplement source deletion requires separate review')
                     if source_path not in payload:_blob(root,source,source_path)
     pins={p:digest(payload[p] if p in payload else _blob(root,source,p)) for p in producers}
     return roster,supp_rosters,pins,sorted(active)
@@ -345,10 +349,12 @@ def select(root,source,repository,value):
     return Profile(repository.casefold(),value,review,roster,supp,tuple(active))
 
 
-def validate_transition(root,source,profile,payload):
-    """Check additive committed-inventory changes before the native apply."""
-    require(not set(payload).intersection(dict(profile.pins)),'policy or producer changes need separate review')
-    roster,supp,pins,active=_policy(root,source,profile.repository,profile.policy,payload=payload)
+def validate_transition(root,source,profile,payload,*,deleted=frozenset()):
+    """Check exact prospective inventory, retaining the admitted minimum coverage."""
+    deleted=set(deleted)
+    require(not set(payload).intersection(deleted),'conflicting payload and deletion roster')
+    require(not (set(payload)|deleted).intersection(dict(profile.pins)),'policy or producer changes need separate review')
+    roster,supp,pins,active=_policy(root,source,profile.repository,profile.policy,payload=payload,deleted=deleted)
     require(pins==profile.review['producers'],'producer drift')
     _minimum_coverage(roster,supp,active,{'minimum_roster':profile.roster,
         'minimum_active':list(profile.active),'minimum_supplements':profile.supplemental_rosters})

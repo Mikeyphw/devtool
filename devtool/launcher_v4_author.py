@@ -13,6 +13,7 @@ import sys
 
 from . import launcher_v4_package as p
 from . import launcher_contract_v3 as v3
+from .launcher_validation_contract import validate_deletion_path, validate_deletion_roster
 from .launcher_v4_native import derive_post_tree, prove_post_tree, verify_profile_source
 from .native_repository import identity
 from .native_runtime_preflight import attest_runtime, _git, _git_env, _trusted_git_binary
@@ -52,8 +53,18 @@ def committed_delta(repo: Path, base: str, post: str) -> tuple[list[dict], dict[
     inventory=[]; payload={}; total=0
     for path in paths:
         before=_tree_entry(repo,base,path); after=_tree_entry(repo,post,path)
-        p.require(after is not None and (after[0]=='100644' if before is None else before[0]==after[0]),
-                  'native authoring cannot represent deletion or mode transition')
+        if after is None:
+            p.require(before is not None, 'deletion source missing')
+            validate_deletion_path(path)
+            size=_git(repo,'cat-file','-s',before[1])
+            p.require(size.isdigit() and int(size)<=p.MAX_NATIVE_FILE_BYTES,'deletion preimage size limit')
+            raw=_git_bytes(repo,'cat-file','blob',before[1],limit=p.MAX_NATIVE_FILE_BYTES)
+            p.require(len(raw)==int(size),'deletion Git object size mismatch')
+            inventory.append({'path':path,'action':'delete','source_blob_sha':before[1],
+                              'source_mode':before[0],'source_sha256':p.sha(raw),'payload_sha256':''})
+            continue
+        p.require(after[0]=='100644' if before is None else before[0]==after[0],
+                  'native authoring cannot represent mode transition')
         size=_git(repo,'cat-file','-s',after[1]); p.require(size.isdigit() and int(size)<=p.MAX_NATIVE_FILE_BYTES,'payload size limit')
         raw=_git_bytes(repo,'cat-file','blob',after[1],limit=p.MAX_NATIVE_FILE_BYTES)
         p.require(len(raw)==int(size),'Git object size mismatch');total+=len(raw)
@@ -61,6 +72,7 @@ def committed_delta(repo: Path, base: str, post: str) -> tuple[list[dict], dict[
         inventory.append({'path':path,'action':'modify' if before else 'add',
                           'source_blob_sha':before[1] if before else '', 'payload_sha256':p.sha(raw)})
         payload[path]=raw
+    validate_deletion_roster(inventory)
     return inventory,payload
 
 
@@ -81,7 +93,9 @@ def _author_inventory(repo: Path, runtime: Path, config: dict, inventory: list[d
     p.require(_git(repo,'rev-parse',base+'^{tree}')==config['base_tree'],'reviewed base tree differs')
     rt=attest_runtime(runtime,{'major':3,'minimum':'3.2.1'})
     p.require(rt.commit==config['runtime_commit'] and rt.tree==config['runtime_tree'],'reviewed runtime differs')
-    payload_bytes = sum(len(payload[item['path']]) for item in inventory)
+    payload_bytes = sum(map(len,payload.values()))
+    if any(item['action']=='delete' for item in inventory):
+        p.require_deletion_runtime(_git(runtime,'show',rt.commit+':devtool/launcher_v4_package.py'))
     if len(inventory) > 48 or payload_bytes > 6 * 1024 * 1024:
         p.require_inventory_runtime(_git(runtime, 'show', rt.commit+':devtool/launcher_v4_package.py'), len(inventory), payload_bytes)
     if config['validation'].get('schema')==p.FORWARD_SCHEMA:

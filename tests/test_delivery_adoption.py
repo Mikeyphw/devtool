@@ -124,7 +124,7 @@ def test_duplicate_and_unknown_action_refused(consumer):
         {"path": "README.md", "action": "modify"}]}))
     with pytest.raises(AdoptionError, match="Duplicate"):
         scaffold_overlay(root, payload, plan, output, expected_head=git(root,"rev-parse","HEAD"))
-    plan.write_text(json.dumps({"schema_version": 1, "changes": [{"path": "README.md", "action": "delete"}]}))
+    plan.write_text(json.dumps({"schema_version": 1, "changes": [{"path": "README.md", "action": "rename"}]}))
     with pytest.raises(AdoptionError, match="unsupported"):
         scaffold_overlay(root, payload, plan, output, expected_head=git(root,"rev-parse","HEAD"))
 

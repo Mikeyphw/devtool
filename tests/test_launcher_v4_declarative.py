@@ -159,9 +159,9 @@ def test_author_exact_copy_and_cumulative(reference,runtime,tmp_path):
 
 
 def test_author_refuses_unsupported_delta(reference,runtime):
-    repo,config=reference;git(repo,'rm','value.txt');git(repo,'commit','-m','deletion')
+    repo,config=reference;git(repo,'update-index','--chmod=+x','value.txt');(repo/'value.txt').chmod(0o755);git(repo,'commit','-m','mode transition')
     config.update(base_commit=config['post_commit'],base_tree=config['post_tree'],post_commit=git(repo,'rev-parse','HEAD'),post_tree=git(repo,'rev-parse','HEAD^{tree}'))
-    with pytest.raises(ValueError,match='deletion'):author.author(repo,runtime,config)
+    with pytest.raises(ValueError,match='mode transition'):author.author(repo,runtime,config)
 
 
 def test_author_cli_requires_exact_config(reference,runtime,tmp_path):

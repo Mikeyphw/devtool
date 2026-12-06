@@ -456,6 +456,7 @@ def _public_ci(record: dict[str, Any]) -> dict[str, Any]:
     exact = record['state'] == 'PASS_CI24_VERIFIED'
     return {'schema': 1, 'workflow': 'CI24', 'source_sha': record['source_sha'],
             'repository': record['repository'], 'run_id': record.get('run_id'),
+            'workflow_id': record.get('workflow_id'),
             'request_id': record.get('request_id'), 'state': record['state'],
             **({'event': 'pull_request', 'pr_number': record['pr_number']} if record.get('event') == 'pull_request' else {}),
             'run_correlated': record.get('run_correlated', False),

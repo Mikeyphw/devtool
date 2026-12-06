@@ -18,7 +18,7 @@ import sys
 import tempfile
 import zipfile
 from typing import Any
-from .launcher_validation_contract import inspect_delivery_plan, ValidationContractError, MAX_NATIVE_CHANGES, MAX_NATIVE_FILE_BYTES, MAX_NATIVE_PAYLOAD_BYTES
+from .launcher_validation_contract import inspect_delivery_plan, ValidationContractError, validate_deletion_roster, MAX_NATIVE_CHANGES, MAX_NATIVE_FILE_BYTES, MAX_NATIVE_PAYLOAD_BYTES
 
 _SOURCE = re.compile(r"[0-9a-f]{40}\Z")
 _REMOTE = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:\.git)?/?\Z")
@@ -27,7 +27,7 @@ _MAX_CHANGES = MAX_NATIVE_CHANGES
 _MAX_FILE = MAX_NATIVE_FILE_BYTES
 _MAX_TOTAL = MAX_NATIVE_PAYLOAD_BYTES
 _MAX_PLAN = 64 * 1024
-_ALLOWED = {"add", "modify"}
+_ALLOWED = {"add", "modify", "delete"}
 _DUPLICATE_HINTS = ("gh pr create", "gh run watch", "gh run list", "git push", "workflow_dispatch", "gh workflow run")
 
 
@@ -149,6 +149,7 @@ def _read_plan(path: Path) -> list[dict[str, str]]:
         inspect_delivery_plan(obj)
     except ValidationContractError as exc:
         raise AdoptionError(str(exc)) from exc
+    obj_plan = obj
     changes = obj["changes"]
     if not isinstance(changes, list) or not 1 <= len(changes) <= _MAX_CHANGES:
         raise AdoptionError(f"Scaffold plan requires 1..{_MAX_CHANGES} changes")
@@ -163,6 +164,15 @@ def _read_plan(path: Path) -> list[dict[str, str]]:
             raise AdoptionError("Duplicate path or unsupported action")
         seen.add(name)
         normalized.append({"path": name, "action": action})
+    try:
+        validate_deletion_roster(normalized)
+        if any(item['action']=='delete' for item in normalized) and (
+                obj_plan.get('delivery_validation_mode') != 'full' or
+                obj_plan.get('validation', {}).get('required') is not True or
+                obj_plan.get('validation', {}).get('rollback_on_failure') is not True):
+            raise ValidationContractError('Deletion requires full rollback-safe validation')
+    except ValidationContractError as exc:
+        raise AdoptionError(str(exc)) from exc
     return normalized
 
 
@@ -216,16 +226,21 @@ def scaffold_overlay(repo: Path, payload: Path, plan: Path, output: Path, *,
         name, action = item["path"], item["action"]
         original = _no_symlink_components(root, name)
         supplied = _no_symlink_components(source, name)
-        if not supplied.is_file() or supplied.stat().st_size > _MAX_FILE or not stat.S_ISREG(supplied.stat().st_mode):
-            raise AdoptionError("Payload input is missing, oversized, or non-regular")
-        content = supplied.read_bytes()
-        total += len(content)
-        if total > _MAX_TOTAL:
-            raise AdoptionError("Payload exceeds S7 byte budget")
-        entry: dict[str, Any] = {"path": name, "action": action,
-                                 "size": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+        entry: dict[str, Any] = {"path": name, "action": action}
+        if action == "delete":
+            if supplied.exists() or supplied.is_symlink():
+                raise AdoptionError("Deletion cannot have a payload member")
+        else:
+            if not supplied.is_file() or supplied.stat().st_size > _MAX_FILE or not stat.S_ISREG(supplied.stat().st_mode):
+                raise AdoptionError("Payload input is missing, oversized, or non-regular")
+            content = supplied.read_bytes()
+            total += len(content)
+            if total > _MAX_TOTAL:
+                raise AdoptionError("Payload exceeds S7 byte budget")
+            entry.update(size=len(content), sha256=hashlib.sha256(content).hexdigest())
+            data[name] = content
         tracked = bool(_git(root, "ls-files", "--error-unmatch", "--", name, optional=True))
-        if action == "modify":
+        if action in ("modify", "delete"):
             if not tracked or not original.is_file() or original.is_symlink():
                 raise AdoptionError("Modified path must be a tracked regular source")
             # The byte-only scaffold plan has no authority to change a Git
@@ -238,6 +253,13 @@ def scaffold_overlay(repo: Path, payload: Path, plan: Path, output: Path, *,
                     or fields[1] != "blob" or fields[0] not in ("100644", "100755")):
                 raise AdoptionError("Modified path has unsupported or ambiguous committed mode")
             committed_modes[name] = int(fields[0], 8)
+            if action == "delete":
+                size = _git(root, "cat-file", "-s", fields[2])
+                if not size.isdigit() or int(size) > _MAX_FILE or original.stat().st_size > _MAX_FILE:
+                    raise AdoptionError("Deletion source exceeds bounded preimage size")
+                if bool(original.stat().st_mode & stat.S_IXUSR) != (fields[0] == "100755"):
+                    raise AdoptionError("Deletion source mode differs from HEAD")
+                entry["source_mode"] = fields[0]
             before = original.read_bytes()
             if hashlib.sha256(before).hexdigest() != hashlib.sha256(
                     subprocess.run(["git", "-C", str(root), "show", f"HEAD:{name}"],
@@ -247,11 +269,10 @@ def scaffold_overlay(repo: Path, payload: Path, plan: Path, output: Path, *,
         elif tracked or original.exists() or original.is_symlink():
             raise AdoptionError("Added path already exists or is tracked")
         inventory.append(entry)
-        data[name] = content
     # Hooks are metadata-only, never tracked repository payload. The current
     # artifact engine owns their execution and has its own native hook receipts.
     for hook_path, hook_data in hook_files.items():
-        if hook_path in data:
+        if hook_path in {row["path"] for row in inventory}:
             raise AdoptionError("Hook path collides with source inventory")
         data[hook_path] = hook_data
     # One stable identifier for exact identity and contents. Do not pretend this

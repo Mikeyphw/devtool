@@ -1,0 +1,17 @@
+# NLS03 — Guarded merge continuation
+
+Private cumulative source increment on NLS02. Native `delivery session merge-plan`, `merge`, `merge-status` and `postmerge` keep their existing command and authorization interfaces. They now project a continuation graph of the existing native session through the canonical EXO observation and M6 presentation infrastructure. Ordinary delivery never selects merge. No new scheduler, provider write path or transaction authority is introduced.
+
+## Execution and evidence
+
+The graph binds the exact session, repository, head, base, tree and native artifact where available. The native delivery journal remains the sole write and recovery authority. The graph separately observes the session, provider identity, reviewed plan, explicit approval, fresh required CI, exact-source CI24, final attempt inventory, durable intent, one provider merge request, independent merge readback and confirmation. Conditional unobserved nodes do not report success. All nodes are ineligible for autonomous scheduling or parallel execution. An approved execution uses the protected canonical EXO journal; plan/status/postmerge reads never create a durable merge intent. Ordinary remote approval and global yes do not authorize merge. Retained uncertain intent is reconciled, never replayed. An externally observed merge does not fabricate a native mutation receipt.
+
+Both CI gates revalidate exact registered workflow/run/attempt identities before mutation, including a final recheck after intent registration. CI24 dispatch is not authorized by merge approval. Only the existing native one-shot provider mutation is used. GitHub's merge API guards the expected head, not an atomic expected-base or CI-attempt compare-and-swap; the explicitly acknowledged residual race remains, and unexpected readback must fail closed. Actual live provider mutation was not exercised by this private milestone.
+
+## Separate postmerge policy
+
+Devtool's committed `config/delivery-postmerge-ci.json` admits only the four required workflows with reviewed literal `push` branch filters including `main`. Its three exclusions must exactly partition the existing seven-workflow PR roster. The policy and workflow YAML are read from immutable Git objects, not mutable working files; active provider workflow identity, exact push commit, repository IDs, run attempt, jobs and stable registration inventory are required. Unknown trigger shapes are refused rather than inferred. A consumer without this explicit policy can observe existing push evidence but cannot claim postmerge qualification. Release, device, native CI24 and PR policy remain separate. The current branch must still match the independently verified merge commit; a subsequent advance is not accepted as the original merge's push proof.
+
+## Acceptance boundary
+
+NLS03 is private source qualification. Controlled provider fixtures exercise real Git/session/EXO journals, refusal and uncertain-outcome recovery, CLI JSON, policy qualification and real PTY single-owner restoration at 28 and 80 columns. These tests are not live provider mutation evidence. NLS02 deletion capability and its prior private shared reader are preserved; shared builder/reader admission, Ordenator integration (NLS04), full source and final package qualification (NLS05), owner-hosted and physical-device acceptance remain independent. No operator carrier is delivered by NLS03.

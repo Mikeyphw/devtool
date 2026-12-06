@@ -25,6 +25,7 @@ import zipfile
 from typing import Callable
 from typing import Any
 from .launcher_validation_contract import (
+    DELETE_CONTRACT, validate_deletion_path, validate_deletion_roster,
     ValidationContractError, inspect_delivery_plan, metadata_descriptors,
     verify_metadata_manifest, validation_execution_mode, MAX_TOTAL_HOOK_BYTES, MAX_NATIVE_CHANGES, MAX_NATIVE_FILE_BYTES, MAX_NATIVE_PAYLOAD_BYTES,
 )
@@ -500,33 +501,58 @@ def payload_contract(plan: dict[str, Any], folder: Path, target: Path) -> tuple[
         if not isinstance(c, dict) or set(c) != {'path','action'}:
             raise Refused('PLAN_ENTRY_MUST_HAVE_PATH_AND_ACTION_ONLY')
         path,action = safe_path(c['path']),c['action']
-        if path in seen or action not in ('add','modify'):
+        if path in seen or action not in ('add','modify','delete'):
             raise Refused('DUPLICATE_OR_UNSUPPORTED_PLAN_ACTION')
         seen.add(path)
         src=folder/path
-        if src.is_symlink() or not src.is_file() or not src.resolve().is_relative_to(folder):
-            raise Refused('PAYLOAD_MISSING_OR_SYMLINK '+path)
-        if src.stat().st_size>MAX_ONE:
-            raise Refused('PAYLOAD_FILE_TOO_LARGE '+path)
-        content=src.read_bytes()
-        total+=len(content)
-        if total>MAX_TOTAL:
-            raise Refused('PAYLOAD_TOTAL_TOO_LARGE')
+        if action=='delete':
+            validate_deletion_path(path)
+            if any(ancestor.is_symlink() for ancestor in (src,*src.parents) if ancestor.is_relative_to(folder)):
+                raise Refused('DELETE_PAYLOAD_SYMLINK_REFUSED '+path)
+            if src.exists() or src.is_symlink():
+                raise Refused('DELETE_PAYLOAD_REFUSED '+path)
+            content=None
+        else:
+            if src.is_symlink() or not src.is_file() or not src.resolve().is_relative_to(folder):
+                raise Refused('PAYLOAD_MISSING_OR_SYMLINK '+path)
+            if src.stat().st_size>MAX_ONE:
+                raise Refused('PAYLOAD_FILE_TOO_LARGE '+path)
+            content=src.read_bytes()
+            total+=len(content)
+            if total>MAX_TOTAL:
+                raise Refused('PAYLOAD_TOTAL_TOO_LARGE')
         dst=target/path
         # Any pre-existing path component symlink is unsafe, including parent.
         for anc in [dst,*list(dst.parents)]:
             if anc==target.parent:break
             if anc.is_symlink():raise Refused('SYMLINK_TARGET_PATH '+path)
             if anc==target:break
-        if action=='modify':
+        if action in ('modify','delete'):
             if not dst.is_file():raise Refused('MODIFY_TARGET_MISSING '+path)
             pre=validate_sha(git(target,'rev-parse','HEAD:'+path,stage='preimage-'+path),'preimage:'+path)
         else:
             if dst.exists() or dst.is_symlink():raise Refused('ADD_TARGET_ALREADY_EXISTS '+path)
             pre=''
-        inventory.append({'path':path,'action':action,'source_blob_sha':pre,'payload_sha256':digest(content)})
-        data['payload/'+path]=content
+        if action=='delete':
+            mode=delete_preimage(target,path,pre)
+            inventory.append({'path':path,'action':action,'source_blob_sha':pre,
+                              'source_mode':mode,'source_sha256':digest(dst.read_bytes()),'payload_sha256':''})
+        else:
+            inventory.append({'path':path,'action':action,'source_blob_sha':pre,'payload_sha256':digest(content)})
+            data['payload/'+path]=content
+    validate_deletion_roster(inventory)
     return inventory,data
+
+
+def delete_preimage(repo: Path, path: str, blob: str) -> str:
+    row=git(repo,'--literal-pathspecs','ls-tree','HEAD','--',path,stage='delete-preimage-'+path)
+    header, sep, name=row.partition('\t');fields=header.split()
+    if (not sep or name!=path or len(fields)!=3 or fields[0] not in ('100644','100755')
+            or fields[1]!='blob' or fields[2]!=blob or (repo/path).stat().st_size>MAX_ONE
+            or bool((repo/path).stat().st_mode & stat.S_IXUSR)!=(fields[0]=='100755')
+            or git(repo,'hash-object','--no-filters',path,stage='delete-bytes-'+path)!=blob):
+        raise Refused('DELETE_PREIMAGE_REFUSED '+path)
+    return fields[0]
 
 
 def make_manifest(name: str, identity: dict[str,str], devtool: dict[str,str],
@@ -558,7 +584,8 @@ def make_manifest(name: str, identity: dict[str,str], devtool: dict[str,str],
         # already-published manifests with no profile continue to verify
         # against their original immutable bootstrap bytes.
         devtool_contract['bootstrap_profile']='native-terminal-v1'
-    return {'schema':SCHEMA,'name':name,'source':{k:identity[k] for k in ('repository','branch','source_sha','source_tree')},
+    return {**({'deletion_contract':DELETE_CONTRACT} if any(c['action']=='delete' for c in inventory) else {}),
+            'schema':SCHEMA,'name':name,'source':{k:identity[k] for k in ('repository','branch','source_sha','source_tree')},
             'devtool':devtool_contract,
             'plan':{'schema_version':1,'changes':[{'path':c['path'],'action':c['action']} for c in inventory]},
             'inventory':inventory,'delivery':{'base':base,'commit_message':message,'pr_title':pr_title,'pr_body':pr_body},
@@ -602,11 +629,23 @@ def verify_manifest(m: dict[str,Any]) -> None:
     seen=set()
     for c in inv:
         p=safe_path(c.get('path'))
-        if p in seen or c.get('action') not in ('add','modify'):raise Refused('BAD_INVENTORY_ACTION')
+        if p in seen or c.get('action') not in ('add','modify','delete'):raise Refused('BAD_INVENTORY_ACTION')
         seen.add(p)
-        if c['action']=='modify':validate_sha(c.get('source_blob_sha'),'preimage:'+p)
+        if c['action'] in ('modify','delete'):validate_sha(c.get('source_blob_sha'),'preimage:'+p)
         elif c.get('source_blob_sha')!='':raise Refused('ADD_MUST_NOT_PIN_PREIMAGE')
-        if not SHA256.fullmatch(str(c.get('payload_sha256',''))):raise Refused('INVALID_PAYLOAD_DIGEST '+p)
+        if c['action']=='delete':
+            if (set(c)!={'path','action','source_blob_sha','source_mode','source_sha256','payload_sha256'}
+                    or c['source_mode'] not in ('100644','100755') or c['payload_sha256']!=''
+                    or not SHA256.fullmatch(str(c['source_sha256']))):
+                raise Refused('INVALID_DELETE_PREIMAGE '+p)
+        elif not SHA256.fullmatch(str(c.get('payload_sha256',''))):raise Refused('INVALID_PAYLOAD_DIGEST '+p)
+    deleting=any(c['action']=='delete' for c in inv)
+    if (m.get('deletion_contract')!=DELETE_CONTRACT if deleting else 'deletion_contract' in m):
+        raise Refused('INVALID_DELETION_CONTRACT')
+    validate_deletion_roster(inv)
+    if deleting and (validation_execution_mode(plan)!='full' or plan.get('validation',{}).get('required') is not True
+                     or plan.get('validation',{}).get('rollback_on_failure') is not True):
+        raise Refused('DELETION_REQUIRES_ROLLBACK_SAFE_VALIDATION')
     if not isinstance(m.get('delivery'),dict) or not isinstance(m.get('limitations'),dict):raise Refused('DELIVERY_METADATA_INVALID')
     if any(m['limitations'].get(k) is not False for k in ('release_qualified','device_qualified','auto_merge_permitted','local_gradle_permitted')):
         raise Refused('FORBIDDEN_QUALIFICATION_PROMISE')
@@ -638,14 +677,15 @@ def read_embedded_package(package: Path) -> tuple[dict[str,Any],dict[str,bytes]]
         verify_manifest(m)
         if z.read('__main__.py')!=bootstrap_content(m['devtool']).encode('utf-8'):
             raise Refused('ZIP_BOOTSTRAP_PIN_MISMATCH')
-        expected={'payload/'+a['path'] for a in m['inventory']}
+        expected={'payload/'+a['path'] for a in m['inventory'] if a['action']!='delete'}
         expected |= {'payload/'+a['path'] for a in m.get('artifact_metadata', [])}
         actual={n for n in names if n.startswith('payload/')}
         if expected != actual:raise Refused('ZIP_INVENTORY_MISMATCH')
         data={n:z.read(n) for n in expected}
-        if sum(len(data['payload/'+c['path']]) for c in m['inventory']) > MAX_TOTAL:
+        if sum(len(data['payload/'+c['path']]) for c in m['inventory'] if c['action']!='delete') > MAX_TOTAL:
             raise Refused('PAYLOAD_TOTAL_TOO_LARGE')
         for c in m['inventory']:
+            if c['action']=='delete':continue
             if digest(data['payload/'+c['path']]) != c['payload_sha256']:
                 raise Refused('ZIP_PAYLOAD_HASH_MISMATCH '+c['path'])
         for item in m.get('artifact_metadata', []):
@@ -700,6 +740,9 @@ def build_package(args:argparse.Namespace)->None:
     if not (devtool_repo/'devtool/core_cli_schema.json').is_file():raise Refused('DEVTOOL_CLI_SCHEMA_MISSING')
     with Path(args.plan).open('r',encoding='utf-8') as f:plan=json.load(f)
     inv,payload=payload_contract(plan,Path(args.payload),source_repo)
+    if any(c['action']=='delete' for c in inv):
+        from .launcher_v4_package import require_deletion_runtime
+        require_deletion_runtime(git(devtool_repo,'show','HEAD:devtool/launcher_v4_package.py'))
     manifest=make_manifest(args.name,target,devtool,inv,args.commit_message,
                            args.pr_title,args.pr_body,args.base,schema_blob)
     try:
@@ -767,13 +810,16 @@ def check_source(repo:Path,m:dict[str,Any])->dict[str,str]:
             if anc==repo.parent:break
             if anc.is_symlink():raise Refused('SYMLINK_TARGET_PATH '+p)
             if anc==repo:break
-        if c['action']=='modify':
+        if c['action'] in ('modify','delete'):
             actual_pre=git(repo,'rev-parse','HEAD:'+p,stage='preimage-'+p)
             if actual_pre!=c['source_blob_sha']:
                 raise Refused('SOURCE_BLOB_DRIFT path='+p+' expected='+c['source_blob_sha']+' actual='+actual_pre)
             if not dst.is_file():raise Refused('SOURCE_FILE_MISSING '+p)
             if git(repo,'hash-object','--no-filters',p,stage='working-preimage-'+p)!=actual_pre:
                 raise Refused('SOURCE_WORKING_BYTES_DRIFT path='+p)
+            if c['action']=='delete' and (delete_preimage(repo,p,actual_pre)!=c['source_mode']
+                    or digest(dst.read_bytes())!=c['source_sha256']):
+                raise Refused('DELETE_PREIMAGE_DRIFT '+p)
         else:
             if dst.exists() or dst.is_symlink():raise Refused('ALREADY_APPLIED_OR_CONFLICT path='+p+'; use status, do not replay')
     return actual
@@ -1021,6 +1067,9 @@ def runtime_probe(repo:Path,devtool_root:Path,m:dict[str,Any])->None:
     # Native LIFE receipts are retained, not deleted or silently ignored.
     verify_postcommit_status(devtool_root)
     if dev['repository'] != 'Mikeyphw/devtool':raise Refused('DEVTOOL_ORIGIN_MISMATCH')
+    if 'deletion_contract' in m:
+        from .launcher_v4_package import require_deletion_runtime
+        require_deletion_runtime(git(devtool_root,'show','HEAD:devtool/launcher_v4_package.py'))
     if 'runtime_compatibility' in m['devtool']:
         runtime=check_compatible_runtime(devtool_root,m['devtool'],mutation=True)
         # Fail closed on dropped/renamed required native CLI commands
@@ -1156,6 +1205,10 @@ def scaffold(repo:Path,devtool_root:Path,m:dict[str,Any],payload:dict[str,bytes]
                         raise Refused('NATIVE_SCAFFOLD_HOOK_DRIFT '+item['path'])
         except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
             raise Refused('NATIVE_SCAFFOLD_METADATA_INVALID') from exc
+    if 'deletion_contract' in m:
+        from .launcher_v4_native import verify_native_artifact
+        verify_native_artifact(archive,digest(archive.read_bytes()),m,
+                               {k.removeprefix('payload/'):v for k,v in payload.items()})
     native(repo,devtool_root,'validate-overlay',str(archive),stage='native-validate-overlay',timeout=330,live=True)
     say('LAUNCHER_V3_NATIVE_OVERLAY_VALIDATED '+str(archive))
     return archive
@@ -1388,6 +1441,9 @@ def apply_package(repo:Path,devtool_root:Path,m:dict[str,Any],payload:dict[str,b
         raise Refused('POST_COMMIT_IDENTITY_NOT_PROVEN')
     for c in m['inventory']:
         new=repo/c['path']
+        if c['action']=='delete':
+            if new.exists() or new.is_symlink():raise Refused('POST_COMMIT_DELETE_MISMATCH '+c['path'])
+            continue
         if not new.is_file() or digest(new.read_bytes())!=c['payload_sha256']:
             raise Refused('POST_COMMIT_PAYLOAD_MISMATCH '+c['path'])
     say('LAUNCHER_V3_COMMITTED source='+after['source_sha'])

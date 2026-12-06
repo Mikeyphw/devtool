@@ -20,9 +20,11 @@ import zipfile
 from typing import Any
 
 from .launcher_runtime_compat import require_version
+from .launcher_validation_contract import DELETE_CONTRACT, validate_deletion_roster
 from .launcher_validation_contract import verify_metadata_manifest, validation_execution_mode, MAX_NATIVE_CHANGES, MAX_NATIVE_FILE_BYTES, MAX_NATIVE_PAYLOAD_BYTES, MAX_NATIVE_RECOVERY_ARCHIVE_BYTES, MAX_TOTAL_HOOK_BYTES
 
 VERSION = '4.5.0'
+NATIVE_DELETE_CAPABILITY = 'devtool.launcher-delete.v1'
 SCHEMA = 'devtool.launcher-data.v1'
 PROJECT_SCHEMA = 'devtool.launcher-data.v2'
 MERGE_SCHEMA = 'devtool.launcher-reviewed-merge.v1'
@@ -243,6 +245,11 @@ def require_forward_runtime(source: str) -> None:
     require_version(markers[0],{'major':4,'minimum':'4.4.0'})
 
 
+def require_deletion_runtime(source: str) -> None:
+    require(re.findall(r"^NATIVE_DELETE_CAPABILITY = '([^']+)'$", source, re.M) == [DELETE_CONTRACT],
+            'native deletion capability unavailable; no fallback')
+
+
 def require_inventory_runtime(source: str, count: int, payload_bytes: int = 0) -> None:
     """Older attested runtimes may still consume their original capacity."""
     if count <= 48 and payload_bytes <= 6 * 1024 * 1024:
@@ -370,7 +377,10 @@ def _branch(value):
 
 
 def native_manifest(m: dict, payload: dict[str, bytes], repository: str) -> None:
-    obj(m, {'schema','name','source','devtool','plan','inventory','delivery','limitations','artifact_metadata'}, 'native manifest')
+    fields = {'schema','name','source','devtool','plan','inventory','delivery','limitations','artifact_metadata'}
+    if isinstance(m, dict) and 'deletion_contract' in m:
+        fields.add('deletion_contract')
+    obj(m, fields, 'native manifest')
     require(m['schema'] == 'devtool.launcher-contract.v3', 'unsupported native manifest')
     token(m['name'], ID, 'native name')
     source = obj(m['source'], {'repository','branch','source_sha','source_tree'}, 'source')
@@ -398,22 +408,34 @@ def native_manifest(m: dict, payload: dict[str, bytes], repository: str) -> None
             and plan['validation'].get('rollback_on_failure') is True, 'new data packages require full rollback-safe native validation')
     verify_metadata_manifest(plan, m['artifact_metadata'])
     require(isinstance(m['inventory'], list) and 0 < len(m['inventory']) <= MAX_NATIVE_FILES, 'native file count limit')
-    expected, changes = {}, []
+    expected, changes, seen = {}, [], set()
     for item in m['inventory']:
-        obj(item, {'path','action','source_blob_sha','payload_sha256'}, 'native inventory item')
+        fields = {'path','action','source_blob_sha','payload_sha256'}
+        deleting = isinstance(item, dict) and item.get('action') == 'delete'
+        if deleting:
+            fields.update(('source_mode', 'source_sha256'))
+        obj(item, fields, 'native inventory item')
         name = safe_name(item['path'])
-        require(name not in ('manifest.json','__main__.py') and len(name) <= 220 and name not in expected, 'invalid native path')
-        require(item['action'] in ('add','modify'), 'unsupported native action')
-        if item['action'] == 'modify': token(item['source_blob_sha'], GIT, 'preimage')
+        require(name not in ('manifest.json','__main__.py') and len(name) <= 220 and name not in seen, 'invalid native path')
+        seen.add(name)
+        require(item['action'] in ('add','modify','delete'), 'unsupported native action')
+        if item['action'] in ('modify','delete'): token(item['source_blob_sha'], GIT, 'preimage')
         else: require(item['source_blob_sha'] == '', 'add preimage refused')
-        expected[name] = token(item['payload_sha256'], SHA, 'payload hash')
+        if deleting:
+            require(item['source_mode'] in ('100644','100755') and item['payload_sha256'] == '', 'invalid deletion preimage or payload')
+            token(item['source_sha256'], SHA, 'deletion source digest')
+        else:
+            expected[name] = token(item['payload_sha256'], SHA, 'payload hash')
         changes.append({'path':name,'action':item['action']})
+    deletes = any(x['action']=='delete' for x in changes)
+    require((m.get('deletion_contract') == DELETE_CONTRACT if deletes else 'deletion_contract' not in m), 'invalid deletion capability contract')
+    validate_deletion_roster(changes)
     require(plan['changes'] == changes, 'native plan/inventory mismatch')
     require(all(name in payload for name in expected), 'native payload inventory/size mismatch')
     require(sum(len(payload[name]) for name in expected) <= MAX_NATIVE_PAYLOAD_BYTES, 'native payload inventory/size mismatch')
     for item in m['artifact_metadata']:
         name = safe_name(item['path'])
-        require(name not in expected and name in payload and len(payload[name]) == item['size'], 'native hook inventory mismatch')
+        require(name not in seen and name not in expected and name in payload and len(payload[name]) == item['size'], 'native hook inventory mismatch')
         expected[name] = item['sha256']
     require(set(payload) == set(expected) and sum(map(len,payload.values())) <= MAX_NATIVE_PAYLOAD_BYTES + MAX_TOTAL_HOOK_BYTES, 'native payload inventory/size mismatch')
     for name, digest in expected.items():
@@ -605,7 +627,7 @@ def forward_tests(value: dict, repository: str, changes: list[dict]) -> list[dic
         tests=recipe_tests(baseline,repository)
         _,discovery=recipe_requirements(baseline,repository)
     require(bool(tests or modules),'forward profile has no executable checks')
-    changed_tests={x['path'] for x in changes if PurePosixPath(x['path']).name.startswith('test')
+    changed_tests={x['path'] for x in changes if x['action']!='delete' and PurePosixPath(x['path']).name.startswith('test')
                    and x['path'].endswith('.py')}
     require(all(path in modules or recipe_covered(path,discovery) for path in changed_tests),
             'changed test module missing forward coverage')
@@ -631,7 +653,7 @@ def validation_profile(value: dict, repository: str, changes: list[dict]) -> dic
         tests=recipe_tests(value,repository)
         _,discovery=recipe_requirements(value,repository)
         changed_tests={x['path'] for x in changes
-                       if PurePosixPath(x['path']).name.startswith('test_') and x['path'].endswith('.py')}
+                       if x['action']!='delete' and PurePosixPath(x['path']).name.startswith('test_') and x['path'].endswith('.py')}
         require(all(recipe_covered(path,discovery) for path in changed_tests),
                 'changed test module missing recipe coverage')
         return {'schema_version':1,'changes':changes,'delivery_validation_mode':'full',
@@ -653,7 +675,7 @@ def validation_profile(value: dict, repository: str, changes: list[dict]) -> dic
     local_modules={x for x in local if '::' not in x}
     require(not any(x.split('::')[0] in local_modules and '::' in x for x in local),'duplicate local module coverage')
     require(not local_modules.intersection(hosted),'duplicate whole-module placement')
-    changed_tests={x['path'] for x in changes if TEST_MODULE.fullmatch(x['path'])}
+    changed_tests={x['path'] for x in changes if x['action']!='delete' and TEST_MODULE.fullmatch(x['path'])}
     require(changed_tests <= local_modules|set(hosted),'changed test module missing full coverage')
     if provider==CI24_PROVIDER:
         require(not any(x['path'] in CI24_BLOBS for x in changes),'reviewed hosted provider changes require separate qualification')
@@ -807,6 +829,9 @@ def load_bytes(raw: bytes, expected: str) -> Package:
         name = prefix+'manifest.json'; require(name in files, 'missing native manifest')
         payload = {k[len(prefix+'files/'):]:v for k,v in files.items() if k.startswith(prefix+'files/')}
         native = strict_json(files[name]); native_manifest(native,payload,repository)
+        if 'deletion_contract' in native:
+            require(protocol==PROJECT_SCHEMA, 'deletion requires declarative data protocol')
+            require_version(manifest['launcher_compatibility']['minimum'],{'major':4,'minimum':'4.5.0'})
         if protocol==PROJECT_SCHEMA:
             profile_name=prefix+'profile.json'
             require(profile_name in files,'missing declarative validation profile')
@@ -847,8 +872,9 @@ def build_data(members: dict[str, bytes], *, predecessor: str | None = None, pro
     require('manifest.json' not in members, 'manifest generated, not caller supplied')
     require(protocol in (SCHEMA,PROJECT_SCHEMA,MERGE_SCHEMA),'unsupported build protocol')
     require(protocol != MERGE_SCHEMA or predecessor is None, 'reviewed merge requires standalone carrier')
-    schemas={strict_json(v).get('schema') for k,v in members.items() if k.startswith('payloads/') and k.endswith('/profile.json')} if protocol==PROJECT_SCHEMA else set()
-    minimum=('4.5.0' if protocol==MERGE_SCHEMA else '4.4.0' if FORWARD_SCHEMA in schemas else '4.3.0' if RECIPE_SCHEMA in schemas else
+    schemas={strict_json(v).get('schema') for k,v in members.items() if k.startswith('payloads/') and k.count('/')==2 and k.endswith('/profile.json')} if protocol==PROJECT_SCHEMA else set()
+    deletes=any('deletion_contract' in strict_json(v) for k,v in members.items() if k.startswith('payloads/') and k.count('/')==2 and k.endswith('/manifest.json'))
+    minimum=('4.5.0' if protocol==MERGE_SCHEMA or deletes else '4.4.0' if FORWARD_SCHEMA in schemas else '4.3.0' if RECIPE_SCHEMA in schemas else
              '4.1.0' if protocol==PROJECT_SCHEMA else '4.0.0')
     manifest = {'schema':protocol,'kind':'cumulative' if predecessor else 'standalone',
                 'previous_package_sha256':predecessor,'launcher_compatibility':{'major':4,'minimum':minimum},

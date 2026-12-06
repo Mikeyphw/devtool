@@ -96,3 +96,22 @@ converges the native inline execution, overlay and CI terminal owners. Follow
 [the cumulative progress record](tlo/roadmap-progress.json). M37 restores measured native telemetry and bounded inspection through the same controller;
 see [M37 telemetry checkpoint](tlo/M37_EXECUTION_TELEMETRY.md). M38 has a [private navigation checkpoint](tlo/M38_NAVIGATION.md); final
 consolidated Batch J qualification and delivery remain pending.
+
+## Native Lifecycle Stabilization (NLS)
+
+Following merged UX01–UX07 (PR #76), NLS is one cumulative stabilization batch
+under the existing [staged execution rule](tlo/MILESTONE_EXECUTION_RULES.md).
+It is additive to the original M00–M50 and UX01–UX07 inventories.
+
+| Milestone | Scope | Source stage |
+|---|---|---|
+| NLS01 | [Current bug triage and confirmed native repair](nls/NLS01_TRIAGE.md) | Private source-complete |
+| NLS02 | [Deletion-capable author, carrier, native proof, transaction and recovery](nls/NLS02_DELETION.md) | Private source-complete |
+| NLS03 | [Existing guarded merge lane, native DAG/events and postmerge policy](nls/NLS03_MERGE.md) | Private source-complete |
+| NLS04 | [Installed Ordenator integration with separate merge approval](nls/NLS04_ORDENATOR.md) | Private source-complete; common admission pending |
+| NLS05 | Consolidated source, exact carrier and fault qualification | Planned |
+
+Keep deletion compatibility admission, source, owner execution, hosted CI/CI24,
+physical Termux and controlled merge/provider acceptance independently bound.
+Do not imply merge approval from general remote approval. NLS05 is next; no
+intermediate project launcher or shared-format promotion is authorized here.

@@ -236,3 +236,25 @@ def test_historical_exact_run_only_and_generic_schema(tmp_path,monkeypatch,with_
     with pytest.raises(GitHubActionsError):r.verify(root,source,p,{**ident,'repository':'other/repo'},paths)
     paths['legacy-shard-1'].write_bytes(b'forged')
     with pytest.raises(GitHubActionsError):r.verify(root,source,p,ident,paths)
+
+
+@pytest.mark.parametrize('deleted,match',[
+    ('tools/producer.py','producer changes'),
+    ('config/tests.json','roster deletion'),
+    ('tests/test_00.py','inventory'),
+    ('config/components.json','marker deletion'),
+    ('extension/manifest.json','component state'),
+])
+def test_deletion_preserves_admitted_coverage(tmp_path,monkeypatch,deleted,match):
+    root,source,api,policy,path=make(tmp_path,monkeypatch)
+    admit(root,source,api,path);p=profiles.select(root,source,api.repo)
+    with pytest.raises(GitHubActionsError,match=match):r.validate_transition(root,source,p,{},deleted={deleted})
+    r.validate_transition(root,source,p,{},deleted={'unrelated.txt'})
+    with pytest.raises(GitHubActionsError,match='conflicting'):r.validate_transition(root,source,p,{deleted:b''},deleted={deleted})
+
+
+def test_deleting_test_and_roster_entry_cannot_reduce_minimum(tmp_path,monkeypatch):
+    root,source,api,policy,path=make(tmp_path,monkeypatch)
+    admit(root,source,api,path);p=profiles.select(root,source,api.repo)
+    roster=deepcopy(p.roster);roster.pop('tests/test_00.py')
+    with pytest.raises(GitHubActionsError):r.validate_transition(root,source,p,{'config/tests.json':r.canonical(roster)},deleted={'tests/test_00.py'})
