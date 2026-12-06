@@ -8,7 +8,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Mapping
 import json
+import os
 import time
+
+from .host_context import display_home
+from .presentation_status import observed_status
 
 from .textual_github_workspace import (
     GithubProjectionError, ActionsSelection, control_github_run, dispatch_github_workflow, display_status,
@@ -351,7 +355,10 @@ def create_github_workspace_widget(repo_root: str | Path, *,
                 else:
                     table.add_columns(*(("Workflow", "State", "ID") if selector.endswith("workflows") else ("Run", "Status", "Branch", "SHA")))
                 for row, identity in zip(rows, identities):
-                    cells = [Text(" · ".join(row), no_wrap=True, overflow="ellipsis")] if compact else [Text(x) for x in row]
+                    parts = [Text(display_home(x)) for x in row]
+                    if "NO_COLOR" not in os.environ:
+                        parts[1].stylize(observed_status(row[1]).style)
+                    cells = [Text(" · ", no_wrap=True, overflow="ellipsis").join(parts)] if compact else parts
                     table.add_row(*cells, key=identity)
                 if rows:
                     chosen = identities.index(previous) if previous in identities else min(cursor, len(rows)-1)
@@ -441,7 +448,7 @@ def create_github_workspace_widget(repo_root: str | Path, *,
                     label = f"Run {self._selected_run} · loading exact attempt…"
                 else:
                     label = "Select a run to inspect its current attempt and jobs"
-                self.query_one("#github-selected",Static).update(Text(label))
+                self.query_one("#github-selected",Static).update(Text(display_home(label)))
                 jobs = data.get("jobs") if bound and data.get("jobs_scope")=="exact-run-attempt" else []
                 fingerprint = (self._selected_run, repr(jobs), data.get("jobs_scope"))
                 tree = self.query_one("#github-jobs",Tree)
@@ -452,13 +459,15 @@ def create_github_workspace_widget(repo_root: str | Path, *,
                     found = False
                     for job in jobs if isinstance(jobs,list) else []:
                         jid = job.get("id")
-                        node = tree.root.add(Text(str(job.get("name") or jid)+" ["+display_status(job)+"]"), data=(jid, 0))
+                        node = tree.root.add(Text.assemble(display_home(str(job.get("name") or jid)),
+                                                     (" ["+display_status(job)+"]", observed_status(display_status(job)).style if "NO_COLOR" not in os.environ else "")), data=(jid, 0))
                         if jid == self._selected_job:
                             restore = node
                             found = True
                         for step in job.get("steps") or []:
                             number = step.get("number")
-                            leaf = node.add_leaf(Text(str(step.get("name") or "-")+" ["+display_status(step)+"]"), data=(jid, number))
+                            leaf = node.add_leaf(Text.assemble(display_home(str(step.get("name") or "-")),
+                                                          (" ["+display_status(step)+"]", observed_status(display_status(step)).style if "NO_COLOR" not in os.environ else "")), data=(jid, number))
                             if jid == self._selected_job and number == self._selected_step:
                                 restore = leaf
                         node.expand()
@@ -498,7 +507,7 @@ def create_github_workspace_widget(repo_root: str | Path, *,
 
         def _status(self, msg: str) -> None:
             try:
-                self.query_one("#github-status",Static).update(Text(msg))
+                self.query_one("#github-status",Static).update(Text(display_home(msg)))
             except NoMatches:
                 pass
 
@@ -526,7 +535,7 @@ def create_github_workspace_widget(repo_root: str | Path, *,
                 label = f"Job {job['id']} · {display_status(job)} · {job.get('name') or '-'}"
             else:
                 label = "Select a job or step for exact details and job logs"
-            self.query_one("#github-job-detail", Static).update(Text(label))
+            self.query_one("#github-job-detail", Static).update(Text(display_home(label)))
 
         def on_tree_node_selected(self, event: Tree.NodeSelected) -> None:
             if event.control.id != "github-jobs" or not self._live:
@@ -551,7 +560,7 @@ def create_github_workspace_widget(repo_root: str | Path, *,
                      and preview.get("run_attempt") == selected.get("run_attempt")
                      and preview.get("sha") == str(selected.get("sha") or "").lower()
                      and (not preview.get("job_id") or preview.get("job_id") == self._selected_job))
-            lines = preview.get("lines",[]) if valid else []
+            lines = [display_home(line) for line in preview.get("lines",[])] if valid else []
             term = self._log_filter.casefold().strip()
             matches = [line for line in lines if term in line.casefold()] if term else lines
             # Use the shared grapheme-aware source cursor, including long lines.

@@ -70,7 +70,7 @@ def test_interactive_tty_prefers_native_rich_without_importing_textual(monkeypat
     decision = select_execution_presentation(_console(), env={}, stdin=_TTY())
     assert decision.backend == "rich"
     assert decision.interactive is True
-    assert decision.hides_raw_output is False
+    assert decision.hides_raw_output is True
     explicit = select_execution_presentation(_console(), env={"DEVTOOL_EXECUTION_PRESENTATION": "textual"}, stdin=_TTY())
     assert explicit.backend == "textual" and explicit.hides_raw_output
 

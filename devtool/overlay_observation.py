@@ -11,6 +11,7 @@ from contextvars import ContextVar
 from functools import wraps
 from typing import Any
 import sys
+import threading
 
 _ACTIVE: ContextVar[Any] = ContextVar('devtool_overlay_observation', default=None)
 
@@ -27,7 +28,8 @@ def _present(observer, method, *args, **kwargs):
     except Exception as exc:
         # Never replace the native result or retry native work due to a UI fault.
         try:
-            observer._warn(exc)
+            if threading.current_thread() is threading.main_thread():
+                observer._warn(exc)
         except Exception:
             pass
         return None
@@ -135,14 +137,19 @@ def native_confirm(ask, prompt, **kwargs):
 def overlay_recovery_result(payload, code):
     _present(current_overlay(),'recovery_result',payload,code)
 
-def overlay_output(line: str):
-    """Read-only bounded preview; native logs/output remain authoritative."""
-    _present(current_overlay(), 'output_line', line)
+def overlay_output(line: str) -> bool:
+    """Read-only bounded preview; report only actual foreground consumption."""
+    from .live_controller import captured_output_owner, worker_preview
+    owner = captured_output_owner()
+    observer = owner or current_overlay()
+    _present(observer, 'output_line', worker_preview(line))
+    return owner is not None and captured_output_owner() is owner
 
 
 def overlay_output_activity():
     """Real pipe activity, not synthetic heartbeats."""
-    _present(current_overlay(), 'note_child_output')
+    from .live_controller import captured_output_owner
+    _present(captured_output_owner() or current_overlay(), 'note_child_output')
 
 
 def _operation_results(value):

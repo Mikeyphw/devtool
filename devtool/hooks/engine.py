@@ -27,7 +27,8 @@ from ..artifacts import (
 from ..console_utils import create_console
 from ..generic_progress import GenericProgressTracker
 from ..execution_presentation import ExecutionPresentationController
-from ..live_controller import native_child_handoff
+from ..live_controller import captured_child_handoff, captured_output_owner, refresh_captured_output
+from ..overlay_observation import overlay_output, overlay_output_activity
 from ..logstore import write_log
 from ..models import Issue, OperationResult
 from ..federation_ownership import federation_operational_owner_from_environment
@@ -53,7 +54,7 @@ def _heartbeat_seconds(env: dict[str, str]) -> float:
     return max(0.0, min(value, 3600.0))
 
 
-@native_child_handoff
+@captured_child_handoff
 def _run_live_with_events(
     command: list[str],
     *,
@@ -99,13 +100,14 @@ def _run_live_with_events(
         if stream_output:
             # Explicit hook streaming is intentionally plain/raw even on a TTY.
             presentation_env["DEVTOOL_EXECUTION_PRESENTATION"] = "plain"
-        presentation = ExecutionPresentationController(
-            console,
-            verbose=stream_output,
-            external_surface=False,
-            env=presentation_env,
-        )
-        tracker.update_callback = presentation.update
+        if captured_output_owner() is None:
+            presentation = ExecutionPresentationController(
+                console,
+                verbose=stream_output,
+                external_surface=False,
+                env=presentation_env,
+            )
+            tracker.update_callback = presentation.update
     proc = None
     try:
         if presentation is not None:
@@ -190,6 +192,7 @@ def _run_live_with_events(
 
         def append(text: str) -> None:
             output_parts.append(text)
+            captured = overlay_output(text)
             if presentation is not None:
                 for raw_line in text.splitlines():
                     if raw_line:
@@ -200,13 +203,13 @@ def _run_live_with_events(
                         tracker.update_from_line(raw_line)
             # Match _run_process_live: an interactive presentation may hide the raw
             # stream, but redirected/plain/verbose execution remains fully observable.
-            if stream_output or (render_progress and (presentation is None or not presentation.hides_raw_output)):
+            if not captured and (stream_output or (render_progress and (presentation is None or not presentation.hides_raw_output))):
                 stream = getattr(presentation, "stream_line", None)
                 if stream is None or stream(text) is not True:
                     print(text, end="", flush=True)
 
         while True:
-            refresh = getattr(presentation, "refresh", None)
+            refresh = getattr(presentation, "refresh", refresh_captured_output)
             if refresh is not None:
                 refresh()
             now = time.monotonic()
@@ -244,6 +247,7 @@ def _run_live_with_events(
             if item is None:
                 reader_done = True
             elif item:
+                overlay_output_activity()
                 activity = getattr(presentation, "note_child_output", None)
                 if activity is not None:
                     activity()

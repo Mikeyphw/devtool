@@ -3,7 +3,7 @@
 PRES-R01 moves terminal ownership out of progress parsers.  Gradle/.NET/npm/
 generic trackers publish semantic snapshots; this module decides how those
 snapshots are presented.  Interactive TTY sessions prefer the shared native inline Rich frame.
-Non-TTY, CI, verbose and machine-oriented sessions keep ordinary stream output.
+Standalone non-TTY, CI, verbose and machine-oriented sessions keep ordinary stream output.
 
 The controller intentionally owns no execution truth.  Cancellation is injected
 as a callback to the runner and all durable output remains owned by RUN/logging.
@@ -97,7 +97,7 @@ def select_execution_presentation(
         return ExecutionPresentationDecision("textual", True, True, "explicit Textual request")
     if "NO_COLOR" in environment or environment.get("CLICOLOR") == "0" or environment.get("TERM") == "dumb":
         return ExecutionPresentationDecision("plain", False, False, "terminal presentation disabled")
-    return ExecutionPresentationDecision("rich", True, False, "native inline Rich; child input and output retained")
+    return ExecutionPresentationDecision("rich", True, True, "native inline Rich; captured output inside frame, child input retained")
 
 
 class _PlainExecutionPresenter:
@@ -448,11 +448,14 @@ class _RichExecutionPresenter:
     """Passive child presentation: stdin belongs to the native child.
 
     Snapshot producers only copy bounded view data. The main runner pumps the
-    shared frame, including during silent intervals. Raw output stays visible
-    for prompts and diagnostics, and the runner owns exit/cancellation.
+    shared frame, including during silent intervals. Captured lines stay in
+    the bounded frame; the runner owns input, durable output and exit/cancellation.
     """
     interactive = True
-    hides_raw_output = False
+
+    @property
+    def hides_raw_output(self) -> bool:
+        return self.host.live_active
 
     def __init__(self, console: Console) -> None:
         from .live_controller import ForegroundLiveController
@@ -468,10 +471,6 @@ class _RichExecutionPresenter:
         self._observed_exit: int | None = None
         from .logstore import StreamingLogRedactor
         self._preview_redactor = StreamingLogRedactor()
-        self._stream_redactor = StreamingLogRedactor()
-        self._pending_output: list[str] = []
-        self._pending_size = 0
-        self._last_output_draw = 0.0
         self._started_at = time.monotonic()
 
     def bind_context(self, context: Mapping[str, Any], provider=None) -> None:
@@ -529,48 +528,27 @@ class _RichExecutionPresenter:
     def output_line(self, line: str) -> None:
         from .m6_live import safe
         with self._lock:
-            redacted = self._preview_redactor.redact(line)
-            self._output_observed = True
-            self._latest_output = safe(redacted, limit=240) if redacted.strip() else None
-            if self._latest_output:
-                self._lines.append(self._latest_output)
+            # Preserve line boundaries and stateful redaction. The native log
+            # remains complete; only the bounded human preview is shortened.
+            for item in line.splitlines():
+                redacted = self._preview_redactor.redact(item)
+                self._output_observed = True
+                self._latest_output = safe(redacted, limit=240) if redacted.strip() else None
+                if redacted.strip():
+                    self._lines.append(safe(redacted, limit=2000))
 
     def note_child_output(self) -> None:
         with self._lock:
             self._last_output_at = time.monotonic()
 
     def stream_line(self, line: str) -> bool:
-        if not self.host.live_active or not self.host.foreground():
-            return False
-        # Rich prints above the same frame; never install a global stream
-        # redirect or capture stdin from a potentially interactive child.
-        from .m6_live import safe
-        redacted = self._stream_redactor.redact(line)
-        for part in redacted.splitlines(keepends=True):
-            body = part.rstrip("\r\n")
-            rendered = safe(body, limit=16384) + ("\n" if part.endswith("\n") else "")
-            self._pending_output.append(rendered)
-            self._pending_size += len(rendered)
-        # Bound the pending stream without discarding legitimate native output.
-        # Prompt lines are flushed at the existing foreground runner cadence.
-        self._flush_stream(force=self._pending_size >= 32768)
-        return True
-
-    def _flush_stream(self, *, force: bool = False) -> None:
-        if not self._pending_output or not self.host.foreground():
-            return
-        now = time.monotonic()
-        if not force and now - self._last_output_draw < .12:
-            return
-        from rich.text import Text
-        self.host.console.print(Text("".join(self._pending_output)), end="", soft_wrap=True)
-        self._pending_output.clear()
-        self._pending_size = 0
-        self._last_output_draw = now
+        # Runners publish the line through output_line before requesting the
+        # raw human stream. While this frame owns the terminal, acknowledge
+        # that already captured line without printing or storing it twice.
+        return self.host.live_active and self.host.foreground()
 
     def refresh(self, *, force: bool = False) -> None:
         self.host.refresh_live(force=force)
-        self._flush_stream(force=force)
 
     def set_stop_callback(self, callback) -> None:
         # Passive UI has no keyboard lease; existing native SIGINT handling
@@ -702,7 +680,7 @@ class ExecutionPresentationController:
         try:
             self._presenter.output_line(line)
         except Exception:
-            pass
+            self._fallback("native output preview failed; fell back to plain")
 
     def set_stop_callback(self, callback: Callable[[], None] | None) -> None:
         try:

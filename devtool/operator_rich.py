@@ -22,13 +22,9 @@ from .delivery_rich import terminal_rich_enabled
 from .inline_live import InlineLive, terminal_geometry
 from .posix_input import PosixInput
 from .logstore import redact_sensitive_text
+from .host_context import display_home
+from .presentation_status import observed_row_state, observed_status
 
-# Never interpret an absent or unrecognized status as a success.
-_PASS = frozenset(('passed','pass','success','succeeded','completed-successfully',
-                   'ready','required_checks_passed','verified'))
-_FAIL = frozenset(('failure','failed','error','blocked','refused','conflict',
-                   'cancelled','timed_out','rejected','checks_failed'))
-_BUSY = frozenset(('running','in_progress','queued','pending','waiting','active','planned'))
 _BLOCKED_FIELDS = frozenset(('token','authorization','password','secret','private_key',
                              'client_secret','access_token','refresh_token','credential'))
 
@@ -57,7 +53,7 @@ def _secure(key: object, value: object, *, limit: int = 150) -> str:
         return f'{len(value)} records'
     if value is None:
         return '—'
-    raw=redact_sensitive_text(str(value))
+    raw=display_home(redact_sensitive_text(str(value)))
     raw=''.join(' ' if ord(ch)<32 or 127<=ord(ch)<160 or ord(ch) in (0x202a,0x202b,0x202c,0x202d,0x202e,0x2066,0x2067,0x2068,0x2069) else ch for ch in raw)
     if len(raw)>limit:
         from .display_graphemes import cluster_prefix
@@ -66,11 +62,7 @@ def _secure(key: object, value: object, *, limit: int = 150) -> str:
 
 
 def _style(value: object) -> str:
-    state=str(value or '').strip().lower().replace(' ','_')
-    if state in _PASS: return 'green'
-    if state in _FAIL: return 'bold red'
-    if state in _BUSY: return 'cyan'
-    return 'yellow' if state in ('unknown','unverified','skipped','missing') else 'dim'
+    return observed_status(value).style
 
 
 def _mapping(value: object) -> Mapping[str,Any]:
@@ -123,7 +115,9 @@ def _rows(values: object, *, kind: str, width: int, selected: int = 0,
             row={**_mapping(row['run']),**{k:v for k,v in row.items() if k!='run'}}
         label=_field(row,'name','label','title','command_id','workflow','path','kind','type','session','id','run_id','session_id','event_id')
         if label is None and not isinstance(item,Mapping): label=item
-        status=_field(row,'conclusion','status','state','classification','result','disposition')
+        status=observed_row_state(row)
+        if status is None:
+            status=_field(row,'classification','disposition')
         identity=_field(row,'run_id','id','session_id','attempt','phase_node_id','head_sha','node_id','event_id')
         label_text=Text(('› ' if i==selected else '  ')+_secure('item',label,limit=82),style='bold' if i==selected else '')
         status_text=Text(_secure('status',status,limit=30),style=_style(status))

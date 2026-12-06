@@ -123,7 +123,8 @@ def fit_middle(value: Any, width: int, *, minimum: int = 12) -> str:
     paths, artifact names, and node ids from consuming several scarce phone rows.
     """
 
-    text = " ".join(str(value or "").replace("\n", " ").split())
+    from .host_context import display_home
+    text = display_home(" ".join(str(value or "").replace("\n", " ").split()))
     limit = max(int(minimum), int(width))
     if len(text) <= limit:
         return text

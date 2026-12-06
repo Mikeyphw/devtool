@@ -31,6 +31,8 @@ from rich.measure import Measurement
 from rich.panel import Panel
 from rich.text import Text
 
+from .host_context import display_home
+
 _SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 
 _ABSOLUTE_PATH_RE = re.compile(r"(?<![\w:/])/(?:[^\s\[\]{}<>\"'`]+)")
@@ -531,6 +533,12 @@ def compact_display_target(value: str, *, cwd: str = "", max_parts: int = 2) -> 
                 return "…/" + "/".join(relative.parts[-max_parts:])
             except ValueError:
                 pass
+        shown = display_home(raw)
+        if shown != raw:
+            parts = Path(shown[2:]).parts if shown.startswith('~/') else ()
+            if len(parts) <= max_parts:
+                return shown
+            return "~/…/" + "/".join(parts[-max_parts:])
         home = Path.home()
         try:
             relative = path.relative_to(home)
@@ -567,7 +575,7 @@ def compact_detail_text(value: str, *, cwd: str = "") -> str:
             return match.group(0)
         return compact_display_target(token, cwd=cwd, max_parts=3) + suffix
 
-    return _ABSOLUTE_PATH_RE.sub(replace, raw)
+    return display_home(_ABSOLUTE_PATH_RE.sub(replace, raw))
 
 
 def compact_command_label(value: str, *, max_length: int = 24) -> str:
