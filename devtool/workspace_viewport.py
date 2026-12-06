@@ -173,6 +173,18 @@ class FocusViewport:
         else:
             self.cursor = self._previous(self.cursor)
 
+    def step(self, forward: bool) -> None:
+        """Scroll a single wrapped display row, preserving source anchors."""
+        self.follow_tail = False
+        self.reveal_row = None
+        self.selection_row = None
+        if forward:
+            _, following = log_page(self.lines, self.cursor, self.width, 1)
+            if following is not None:
+                self.cursor = following
+        else:
+            self.cursor = self._previous(self.cursor, capacity=1)
+
     def discard_rows(self, start: int, count: int) -> None:
         """Retain an anchor when the bounded logical source drops old rows."""
         if count <= 0:return

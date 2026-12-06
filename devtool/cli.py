@@ -5403,6 +5403,8 @@ def _announce_validation_phase_started(args: argparse.Namespace, phase: object) 
     index = int(getattr(phase, "index", 0) or 0)
     total = int(getattr(phase, "total", 0) or 0)
     label = str(getattr(phase, "label", "validation") or "validation")
+    if overlay_status(f"VALIDATION PHASE {index} OF {total}: {label} started"):
+        return
     console.print()
     console.print(f"[bold cyan]▶ VALIDATION PHASE {index} OF {total}[/bold cyan]")
     console.print(f"[bold]{label}[/bold] [dim]started[/dim]")
@@ -5416,6 +5418,8 @@ def _announce_validation_phase_finished(args: argparse.Namespace, session: Valid
     label = str(getattr(phase, "label", "validation") or "validation")
     status = str(getattr(phase, "status", "") or "")
     completed = sum(item.status in {"passed", "not-applicable", "succeeded", "skipped"} for item in session.phases)
+    if overlay_status(f"VALIDATION PHASE {index} OF {total}: {label} · {status or 'unknown'} · {completed}/{total} complete"):
+        return
     if status in {"passed", "succeeded"}:
         console.print(f"[bold green]✓ VALIDATION PHASE {index} OF {total} COMPLETED[/bold green]")
         console.print(f"[green]{label}[/green] [dim]· Overall {completed} of {total} phases complete[/dim]")
@@ -5434,6 +5438,8 @@ def _announce_validation_session_completed(args: argparse.Namespace, session: Va
     if not _validation_console_enabled(args):
         return
     total = len(session.phases)
+    if overlay_status(f"VALIDATION COMPLETE · {total}/{total} phases · Session {session.session_id} finalized"):
+        return
     console.print()
     console.print("[bold green]════════ VALIDATION COMPLETE ════════[/bold green]")
     console.print(f"[bold green]✓ {total} of {total} phases completed successfully[/bold green]")

@@ -23,7 +23,7 @@ from typing import Any
 
 from . import launcher_v4_package as package
 from .host_capabilities import canonical_host_path
-from .host_context import detect_host_context
+from .host_context import detect_host_context, display_home
 from .native_runtime_preflight import attest_runtime, _regular_root, _git
 from .native_source_identity import separate, runtime_inventory
 from .launcher_v4_install import install, inspect as inspect_install, build as build_executable
@@ -116,6 +116,17 @@ def _private_opener(path,flags):
     return os.open(path,flags|getattr(os,'O_NOFOLLOW',0),0o600)
 
 
+def _display_shell_path(path: Path) -> str:
+    """Keep a displayed manual command executable under Zsh (unquoted ~)."""
+    raw = str(path)
+    shown = display_home(raw)
+    if shown != raw and shown.startswith('~/'):
+        return '~/' + shlex.quote(shown[2:])
+    if shown == '~' and raw != shown:
+        return '~'
+    return shlex.quote(raw)
+
+
 def _startup(data: dict, action: str) -> None:
     entry=data['selected']; current=data['current']; source=data['source']
     milestone=next(e['milestone'] for e in data['registry'] if e['id']==entry)
@@ -124,7 +135,7 @@ def _startup(data: dict, action: str) -> None:
           f"{milestone} · {title}", f"{action} · {entry}"+(' (historical)' if entry!=current else ''),
           f"{source['repository']} · {source['branch']}",f"Source {source['source_sha'][:12]} · tree {source['source_tree'][:12]}"]
     rows.extend(('> ' if item['id']==milestone else '  ')+item['id']+' · '+item['title'] for item in data['roadmap']['milestones'])
-    rows=[redact(row,_secrets()) for row in rows]
+    rows=[display_home(redact(row,_secrets())) for row in rows]
     if sys.stderr.isatty() and 'NO_COLOR' not in os.environ:
         try:
             from rich.console import Console
@@ -160,7 +171,7 @@ def _completion_rows(result: dict) -> list[tuple[str, str]]:
     rows = [('Devtool · ' + action, 'bold cyan')]
     if type(rc) is int:
         rows.append((f'Exit {rc} · ' + ('command completed' if rc == 0 else 'command did not complete successfully'),
-                     'green' if rc == 0 else 'yellow'))
+                     'green' if rc == 0 else 'bold red'))
     else:
         rows.append(('Exit unavailable', 'yellow'))
     if action in EXECUTION or action in SESSION_ACTIONS:
@@ -515,7 +526,7 @@ def run_native(args, p: package.Package, raw: bytes) -> dict:
             try: transcript.close(result)
             except (OSError,ValueError,TypeError): result['transcript_incomplete']=True
             if result['exit_code'] and not result.get('transcript_incomplete'):
-                print('Optional manual copy (review first): termux-clipboard-set < '+shlex.quote(str(transcript.path)),file=sys.stderr)
+                print('Optional manual copy (review first): termux-clipboard-set < '+_display_shell_path(transcript.path),file=sys.stderr)
         return result
 
 

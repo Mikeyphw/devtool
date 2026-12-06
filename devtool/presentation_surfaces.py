@@ -129,7 +129,8 @@ class PresentationProjection:
             rows.append(f"{event.status.upper():9} {event.label}{pct} [{event.authority}:{event.id}]")
         if self.truncated:
             rows.append(f"… truncated; cursor={self.cursor}")
-        return rows
+        from .host_context import display_home
+        return [display_home(row) for row in rows]
 
 
 def status_from_exo(records: Sequence[Mapping[str, Any]], *, surface: PresentationSurface = PresentationSurface.MACHINE, limit: int = 50) -> PresentationProjection:
@@ -542,7 +543,8 @@ class PresentationView:
         if enabled:
             lines.append("")
             lines.append("Actions: " + ", ".join(f"{action.id}={action.label}" for action in enabled))
-        return "\n".join(lines)
+        from .host_context import display_home
+        return display_home("\n".join(lines))
 
 
 def _normalize_surface(value: PresentationSurface | str) -> PresentationSurface:

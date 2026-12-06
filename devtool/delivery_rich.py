@@ -25,29 +25,12 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 from .live_controller import ForegroundLiveController
+from .output_view import OutputFilter
+from .host_context import display_home
+from .presentation_status import observed_status, observed_row_state
 from .posix_input import KeyboardWorker as _Keyboard
 
 
-_STATES = {
-    'REQUIRED_CHECKS_PASSED': ('PASS', 'green'),
-    'CHECKS_FAILED': ('FAILED', 'bold red'),
-    'CHECKS_RUNNING': ('RUNNING', 'cyan'),
-    'CHECKS_EVIDENCE_PENDING': ('VERIFYING', 'yellow'),
-    'WAITING_REGISTRATION': ('WAITING', 'yellow'),
-    'REGISTRATION_PROVIDER_UNAVAILABLE': ('UNAVAILABLE', 'yellow'),
-    'REGISTRATION_TIMED_OUT': ('TIMEOUT', 'red'),
-    'BRANCH_RULES_UNVERIFIED': ('UNVERIFIED', 'yellow'),
-    'BLOCKED_AMBIGUOUS': ('BLOCKED', 'red'),
-    'BLOCKED_CONDITIONAL': ('BLOCKED', 'yellow'),
-    'BLOCKED_TRIGGER': ('BLOCKED', 'red'),
-    'DISPATCH_UNCORRELATED': ('UNCORRELATED', 'yellow'),
-}
-_ICON = {'success': ('✓', 'green'), 'failure': ('✕', 'red'),
-         'cancelled': ('✕', 'red'), 'timed_out': ('✕', 'red'),
-         'skipped': ('−', 'yellow'), 'neutral': ('·', 'dim'),
-         'in_progress': ('●', 'cyan'), 'queued': ('◷', 'yellow'),
-         'waiting': ('◷', 'yellow'), 'pending': ('◷', 'yellow'),
-         'requested': ('◷', 'yellow')}
 
 
 def terminal_rich_enabled(*, env: Mapping[str, str] | None = None,
@@ -75,14 +58,15 @@ def terminal_rich_enabled(*, env: Mapping[str, str] | None = None,
 
 
 def _truncate(value: object, limit: int) -> str:
-    value = ''.join(' ' if ord(c) < 32 or ord(c) == 127 else c for c in str(value or ''))
+    value = display_home(''.join(' ' if ord(c) < 32 or ord(c) == 127 else c for c in str(value or '')))
     return value if len(value) <= limit else value[:max(1,limit-1)] + '…'
 
 
 def _mark(status: object, conclusion: object) -> Text:
-    state = str(conclusion or status or 'neutral')
-    symbol, color = _ICON.get(state, ('·','dim'))
-    return Text(symbol + ' ' + (state.replace('_',' ')).upper(), style=color)
+    state = str(observed_row_state({'status': status, 'conclusion': conclusion}) or 'neutral')
+    display = observed_status(state)
+    symbol = {'done': '✓', 'failed': '✕', 'active': '●', 'pending': '○'}[display.icon]
+    return Text(symbol + ' ' + (state.replace('_',' ')).upper(), style=display.style)
 
 
 def _width(console: Console | None = None) -> int:
@@ -98,14 +82,15 @@ def ci_snapshot_view(snapshot: Mapping[str, Any], *, width: int = 80,
                      log_lines: tuple[str,...] = (), log_page: int = 0,
                      log_error: str = "", focus: str = "overview",
                      focus_page: int = 0, height: int | None = None,
-                     viewport: Any = None, reveal_selection: bool = False) -> Group:
+                     viewport: Any = None, reveal_selection: bool = False,
+                     output_filter: OutputFilter | None = None) -> Group:
     """Shared M6 vertical Rich projection of existing CI evidence."""
     from .m6_live import build_live_view
     return build_live_view("ci", snapshot, width=width, selected=selected,
         detail=detail, verbose=verbose, logs=logs, log_lines=log_lines,
         log_page=log_page, log_error=log_error,
         focus=focus, focus_page=focus_page, height=height,
-        viewport=viewport, reveal_selection=reveal_selection)
+        viewport=viewport, reveal_selection=reveal_selection, output_filter=output_filter)
 
 
 def actions_run_view(observation: Mapping[str, Any], *, width: int = 80,
@@ -114,14 +99,15 @@ def actions_run_view(observation: Mapping[str, Any], *, width: int = 80,
                      log_lines: tuple[str,...] = (), log_page: int = 0,
                      log_error: str = "", focus: str = "overview",
                      focus_page: int = 0, height: int | None = None,
-                     viewport: Any = None, reveal_selection: bool = False) -> Group:
+                     viewport: Any = None, reveal_selection: bool = False,
+                     output_filter: OutputFilter | None = None) -> Group:
     """Shared M6 vertical Rich projection of an exact provider run."""
     from .m6_live import build_live_view
     return build_live_view("run", observation, width=width, selected=selected,
         detail=detail, verbose=verbose, logs=logs, log_lines=log_lines,
         log_page=log_page, log_error=log_error,
         focus=focus, focus_page=focus_page, height=height,
-        viewport=viewport, reveal_selection=reveal_selection)
+        viewport=viewport, reveal_selection=reveal_selection, output_filter=output_filter)
 
 
 def _log_panel(lines: tuple[str,...], page: int, *, width: int, error: str = "") -> Panel:
@@ -180,6 +166,8 @@ class NativeRichMonitor(ForegroundLiveController):
         self._monitor_started=time.monotonic()
         self.log_fetcher=log_fetcher
         self.log_lines:tuple[str,...]=()
+        self._output_filter=OutputFilter()
+        self._job_output_filter=OutputFilter()
         self.log_page=0
         self.log_error=''
         self._pending_log_fetch=None
@@ -198,12 +186,17 @@ class NativeRichMonitor(ForegroundLiveController):
         self._drill_detail=False
         self._drill_back='jobs'
         self._drill_identity_back='jobs'
+        self._drill_identity_scope='run'
         self._drill_lines=()
         self._drill_error=''
         self._drill_generation=0
         self._drill_request=None
         self._drill_loading=False
         self._drill_viewport=FocusViewport()
+        # Bounded per-depth cursors for the current run/job/step only.
+        # Logs and identity are transient; no cross-run cache is retained.
+        self._drill_viewports={'jobs':self._drill_viewport}
+        self._drill_context_notice=''
         self._drill_reveal=True
         self._drill_focus_before='overview'
         self._drill_notice=''
@@ -234,11 +227,13 @@ class NativeRichMonitor(ForegroundLiveController):
                    'Enter / Right: inspect; Left / b: back',
                    '[ / ]: previous / next page; g / G: start / follow end',
                    'a: follow active stage; l: explicit verified logs',
+                   '/: literal log filter; Enter apply; Esc cancel; Ctrl+U clear',
                    'r: native refresh; v: detail; ?: close help; q: detach')
             if self._drill_run is not None:
-                lines=('Up / Down: select job or step; Enter: open child',
-                       'v: exact identity; l: verified job log; b: back',
+                lines=('Up / Down: select or scroll; Right / Enter: open child',
+                       'Left / Backspace / b: back; v: exact identity; l: job log',
                        '[ / ]: previous / next content; g/G: start/end; r: explicit refresh',
+                       '/: literal job-log filter; Enter apply; Esc cancel; Ctrl+U clear',
                        '0–5: leave drill-down; ?: close help; q: detach')
             return BoundedLiveFrame(_compact_live_view(title=Text('NATIVE LIVE · HELP',style='bold cyan'),
                 label='HELP',entries=[Text(x) for x in lines],viewport=self._help_viewport,
@@ -255,7 +250,8 @@ class NativeRichMonitor(ForegroundLiveController):
                 'log_error':self.log_error,
                 'focus':self.focus,'focus_page':self.focus_page,'height':self.console.height if self._live is not None else None}
         if self._live is not None:
-            kwargs.update(viewport=self._viewports[self.focus], reveal_selection=self._reveal_selection or (self._follow_stage and self.focus in ('overview','stages') and not self.log_requested))
+            kwargs.update(output_filter=self._output_filter if self.log_requested else None,
+                          viewport=self._viewports[self.focus], reveal_selection=self._reveal_selection or (self._follow_stage and self.focus in ('overview','stages') and not self.log_requested))
             self._reveal_selection=False
         presentation = self._presentation_snapshot()
         if self.run_fetcher is not None:
@@ -332,7 +328,7 @@ class NativeRichMonitor(ForegroundLiveController):
                 self._close_drilldown('Run identity changed; select the current run again')
             elif self.enabled and self._drill_run is not None:
                 # Only real native observations authorize automatic metadata reads.
-                self._drill_run=deepcopy(next(row for row in rows if self._run_key(row)==self._drill_binding[1]))
+                self._drill_run=deepcopy(next(row for row in rows if self._exact_run_key(row)==self._drill_binding[1]))
                 if self._drill_page!='logs' and (not self._drill_last_start or time.monotonic()-self._drill_last_start>=self._automatic_detail_interval):
                     self._queue_drill('jobs')
         self._poll_detail_reads()
@@ -342,6 +338,10 @@ class NativeRichMonitor(ForegroundLiveController):
         return (self.last.get('jobs') if self.kind=='run' else self.last.get('runs')) or []
 
     def _row_selection_identity(self,row):
+        identity=self._exact_run_key(row)
+        if self.kind=='ci' and identity is not None:
+            # Provider display names may change without changing the run.
+            return ('run',*identity)
         return (row.get('id'),row.get('name'),row.get('attempt',row.get('run_attempt')),row.get('head_sha'))
 
     def _selection_identity(self):
@@ -368,12 +368,25 @@ class NativeRichMonitor(ForegroundLiveController):
             self._read_flight.cancel()
         self._log_identity=None
         self.log_lines=();self.log_page=0;self.log_error=reason
+        self._output_filter.reset()
         self._viewports['output'].reset()
 
     @staticmethod
     def _run_key(row: Mapping[str,Any]):
         return (row.get('id'),row.get('attempt',row.get('run_attempt')),
                 row.get('head_sha'),row.get('workflow_id'),row.get('event'))
+
+    @classmethod
+    def _exact_run_key(cls,row):
+        import re
+        rid,attempt,sha,workflow,event=cls._run_key(row)
+        if (any(type(x) is not int or x<=0 for x in (rid,attempt,workflow))
+                or not isinstance(sha,str) or not re.fullmatch(r'[0-9a-f]{40}',sha)
+                or not isinstance(event,str) or not event
+                or ('attempt' in row and 'run_attempt' in row and
+                    (type(row['run_attempt']) is not int or row['run_attempt']!=attempt))):
+            return None
+        return rid,attempt,sha,workflow,event
 
     def _drill_context(self):
         return (self.last.get('repository'),self.last.get('source_sha'),
@@ -384,7 +397,7 @@ class NativeRichMonitor(ForegroundLiveController):
             return False
         context,identity=self._drill_binding
         matches=[row for row in self._selection_rows() if row.get('id')==identity[0]]
-        return context==self._drill_context() and len(matches)==1 and self._run_key(matches[0])==identity
+        return context==self._drill_context() and len(matches)==1 and self._exact_run_key(matches[0])==identity
 
     def _clear_drill_request(self):
         self._drill_generation+=1
@@ -393,12 +406,18 @@ class NativeRichMonitor(ForegroundLiveController):
         if self._read_flight is not None and self._read_flight.route=='drill':
             self._read_flight.cancel()
 
+    def _drill_step_context(self):
+        return (self._drill_page=='steps' or
+                self._drill_page=='logs' and self._drill_back=='steps' or
+                self._drill_page=='identity' and self._drill_identity_scope=='step')
+
     def _drill_view_key(self):
         job=self._drill_selected_job()
-        steps=self._drill_steps()
-        step_page=(self._drill_page=='steps' or self._drill_page=='logs' and self._drill_back=='steps' or self._drill_page=='identity' and self._drill_identity_back=='steps')
-        step=steps[self._drill_step].get('number') if step_page and 0<=self._drill_step<len(steps) else None
-        return (self._drill_binding,self._drill_page,job.get('id') if job else None,step,self._drill_detail)
+        if self._drill_page=='identity' and self._drill_identity_scope=='run':
+            job=None
+        step=self._drill_selected_step() if self._drill_step_context() else None
+        return (self._drill_binding,self._drill_page,job.get('id') if job else None,
+                step.get('number') if step else None,self._drill_detail)
 
     def _drill_request_current(self,request):
         return (request[0]==self._drill_generation and request[1]==self._drill_binding
@@ -414,7 +433,35 @@ class NativeRichMonitor(ForegroundLiveController):
                 self._drill_loading=False
 
     def _reset_drill_cursor(self):
-        self._drill_viewport.reset()
+        self._drill_viewports.clear()
+        self._job_output_filter.reset()
+        self._activate_drill_cursor()
+
+    def _activate_drill_cursor(self):
+        from .workspace_viewport import FocusViewport
+        depth='step-detail' if self._drill_page=='steps' and self._drill_detail else self._drill_page
+        if depth not in self._drill_viewports:
+            self._drill_viewports[depth]=FocusViewport()
+        self._drill_viewport=self._drill_viewports[depth]
+        self._drill_reveal=True
+
+    def _discard_drill_cursors(self,*depths):
+        for depth in depths:
+            self._drill_viewports.pop(depth,None)
+        if 'logs' in depths:
+            self._job_output_filter.reset()
+
+    def _drill_select(self,index):
+        # A different job/step must never inherit the previous child's cursor
+        # or selection. Re-entering the SAME child restores its parent state.
+        if self._drill_page=='jobs' and index!=self._drill_job:
+            self._drill_job=index
+            self._drill_step=0
+            self._discard_drill_cursors('steps','step-detail','identity','logs')
+        elif self._drill_page=='steps' and index!=self._drill_step:
+            self._drill_step=index
+            self._discard_drill_cursors('step-detail','identity','logs')
+        self._drill_viewport.follow_tail=False
         self._drill_reveal=True
 
     def _close_drilldown(self,notice=''):
@@ -425,6 +472,10 @@ class NativeRichMonitor(ForegroundLiveController):
         self._drill_lines=()
         self._drill_error=''
         self._drill_notice=notice
+        self._drill_context_notice=''
+        self._drill_page='jobs'
+        self._drill_detail=False
+        self._drill_identity_scope='run'
         self._drill_observed_at=self._drill_logs_observed_at=self._drill_jobs_error=''
         self._drill_last_start=0.0
         self.focus='stages' if notice else self._drill_focus_before
@@ -456,22 +507,24 @@ class NativeRichMonitor(ForegroundLiveController):
         if not row:
             self._drill_notice='No observed workflow run selected'
             return
-        rid,attempt,sha,workflow,event=self._run_key(row)
+        identity=self._exact_run_key(row)
         import re
-        if (type(rid) is not int or rid<=0 or type(attempt) is not int or attempt<=0
-                or type(workflow) is not int or workflow<=0 or not isinstance(sha,str)
-                or not re.fullmatch(r'[0-9a-f]{40}',sha) or not isinstance(event,str) or not event
+        if (identity is None
                 or not isinstance(self._drill_context()[0],str)
                 or not isinstance(self._drill_context()[1],str)
                 or not re.fullmatch(r'[0-9a-f]{40}',self._drill_context()[1])
                 or not isinstance(self._drill_context()[3],str)
                 or not re.fullmatch(r'[0-9a-f]{32}',self._drill_context()[3])
-                or sum(x.get('id')==rid for x in self._selection_rows())!=1):
+                or sum(x.get('id')==identity[0] for x in self._selection_rows())!=1):
             self._drill_notice='Selected run lacks exact source/attempt identity';return
         self._drill_run=deepcopy(row)
-        self._drill_binding=(self._drill_context(),self._run_key(row))
+        self._drill_binding=(self._drill_context(),identity)
+        self._follow_stage=False
         self._drill_focus_before=self.focus
         self._drill_notice=''
+        self._drill_context_notice=''
+        self._drill_error=''
+        self._drill_identity_scope='run'
         self._drill_jobs=[]
         self._drill_job=0
         self._drill_step=0
@@ -489,6 +542,10 @@ class NativeRichMonitor(ForegroundLiveController):
     def _drill_steps(self):
         return (self._drill_selected_job() or {}).get('steps') or []
 
+    def _drill_selected_step(self):
+        steps=self._drill_steps()
+        return steps[self._drill_step] if 0<=self._drill_step<len(steps) else None
+
     @staticmethod
     def _bounded_logs(value):
         if not isinstance(value,tuple) or len(value)>50000 or any(not isinstance(x,str) for x in value):
@@ -496,7 +553,15 @@ class NativeRichMonitor(ForegroundLiveController):
         if sum(len(x.encode('utf-8')) for x in value)>32*1024*1024:
             raise ValueError('Log text exceeds bound')
         from .m6_live import safe
-        return tuple(safe(x,limit=len(x)) for x in value)
+        from .logstore import StreamingLogRedactor
+        redactor = StreamingLogRedactor()
+        # Preserve already-verified native evidence; stateful redaction here
+        # protects the preview even if a provider supplies split key blocks.
+        rows = []
+        for line in value:
+            cleaned = redactor.redact(line + '\n')
+            rows.append(safe(cleaned.rstrip('\n'),limit=max(len(cleaned),1)))
+        return tuple(rows)
 
     def _read_drill(self,request,fetch):
         generation,binding,kind,run,job,key,deadline=request
@@ -509,7 +574,7 @@ class NativeRichMonitor(ForegroundLiveController):
             if (not isinstance(value,Mapping) or value.get('kind')!='run-jobs'
                     or value.get('read_only') is not True or value.get('qualified_release') is not False
                     or not isinstance(value.get('run'),Mapping)
-                    or self._run_key(value['run'])!=self._run_key(run)
+                    or self._exact_run_key(value['run'])!=self._exact_run_key(run)
                     or not isinstance(value.get('items'),list)):
                 raise ValueError('Run detail identity mismatch')
             expected_repo=binding[0][0]
@@ -520,7 +585,9 @@ class NativeRichMonitor(ForegroundLiveController):
             if len(jobs)>200:raise ValueError('Job inventory exceeds native bound')
             for item in jobs:
                 if (not isinstance(item,Mapping) or type(item.get('id')) is not int or item['id']<=0
-                        or item['id'] in seen or item.get('run_id')!=run['id']
+                        or item['id'] in seen or type(item.get('run_id')) is not int
+                        or item.get('run_id')!=run['id']
+                        or type(item.get('run_attempt')) is not int
                         or item.get('run_attempt')!=self._run_key(run)[1]
                         or not isinstance(item.get('steps'),list)):
                     raise ValueError('Invalid job membership')
@@ -565,10 +632,28 @@ class NativeRichMonitor(ForegroundLiveController):
             steps=self._drill_steps()
             matched=[i for i,x in enumerate(steps) if x.get('number')==prior_step]
             self._drill_step=matched[0] if len(matches)==1 and len(matched)==1 else 0
-            if old is not None and (len(matches)!=1 or (prior_step is not None and self._drill_page=='steps' and len(matched)!=1)):
-                self._drill_page='jobs';self._drill_detail=False;self._reset_drill_cursor()
-            elif (self._drill_page=='jobs' and old_index!=self._drill_job or
-                  self._drill_page=='steps' and not self._drill_detail and old_step!=self._drill_step):
+            if old is not None and len(matches)!=1:
+                # Fall back to a roster, never silently open another job. A
+                # run-only identity view does not depend on job membership.
+                run_only=self._drill_page=='identity' and self._drill_identity_scope=='run'
+                self._discard_drill_cursors('steps','step-detail','logs')
+                if not run_only:
+                    self._discard_drill_cursors('identity')
+                    self._drill_page='jobs';self._drill_detail=False
+                    self._drill_context_notice='Selected job removed; select a job again'
+                    self._activate_drill_cursor()
+            elif prior_step is not None and len(matched)!=1:
+                # The step may disappear while its identity drawer is open.
+                # Revoke the child context, not the surviving job's identity.
+                self._discard_drill_cursors('step-detail','logs')
+                if self._drill_step_context():
+                    self._discard_drill_cursors('identity')
+                    self._drill_page='steps';self._drill_detail=False
+                    self._drill_context_notice='Selected step removed; select a step again'
+                    self._activate_drill_cursor()
+            if old_index!=self._drill_job or old_step!=self._drill_step:
+                # Parent rosters may be inactive while the child refreshes.
+                # Reveal their exact selected rows when returning to them.
                 self._drill_reveal=True
         elif not error:
             self._drill_lines=value
@@ -654,7 +739,8 @@ class NativeRichMonitor(ForegroundLiveController):
             page=WorkflowDetail('WORKFLOW RUNS',tuple(self._selection_rows()),
                 selected=self.selected,warning=self._drill_notice or self.ui_feedback.replace('_',' '),
                 message='No observed workflow runs',reveal_selection=True,
-                controls='↑↓ · Enter open · 0 home · r · q')
+                controls='↑↓ select · →/Enter open · 0 home · r · q',
+                short_controls='↑↓ → Enter 0 r q ?')
             self._reveal_selection=False
             viewport=self._viewports['stages']
         else:
@@ -662,12 +748,15 @@ class NativeRichMonitor(ForegroundLiveController):
             attempt=self._run_key(run)[1]
             label=self._drill_page.upper()
             job=self._drill_selected_job()
+            if self._drill_page=='identity' and self._drill_identity_scope=='run':
+                job=None
             if job is not None and self._drill_page!='jobs':
                 label+=f' · JOB {safe(job.get("id"))}'
             label+=f' · RUN {safe(run.get("id"))} / #{safe(attempt)}'
             stamp=self._drill_logs_observed_at if self._drill_page=='logs' else self._drill_observed_at
-            warning=self._drill_error or ('Refreshing · last verified '+stamp if self._drill_loading and stamp else
-                                          'Reading exact run attempt…' if self._drill_loading else '')
+            warning=self._drill_error or self._drill_context_notice or (
+                'Refreshing · last verified '+stamp if self._drill_loading and stamp else
+                'Reading exact run attempt…' if self._drill_loading else '')
             rows=();lines=None;selected=0;message='No observed records'
             if self._drill_page=='jobs':
                 if len(self._drill_jobs)>=200 and not warning:
@@ -678,7 +767,8 @@ class NativeRichMonitor(ForegroundLiveController):
             elif self._drill_page=='steps':
                 steps=self._drill_steps();selected=self._drill_step
                 if self._drill_detail and steps:
-                    lines=detail_lines(steps[selected]);label+=' DETAIL'
+                    lines=detail_lines(steps[selected])
+                    label=f'STEP DETAIL · #{safe(steps[selected].get("number"))} · JOB {safe(job.get("id"))}'
                 else:
                     rows=tuple(steps)
                 message='No steps observed for this job'
@@ -687,7 +777,23 @@ class NativeRichMonitor(ForegroundLiveController):
             else:
                 lines=self._drill_lines
                 message='No verified log lines observed'
-            page=WorkflowDetail(label,rows,lines,selected,warning,message,self._drill_reveal or bool(rows))
+            # Only advertise child activation on a roster; text pages use
+            # the same arrows to scroll/back, not to open a hidden selection.
+            if self._drill_page=='jobs' or self._drill_page=='steps' and not self._drill_detail:
+                controls='↑↓ select · →/Enter open · ← back · v identity · l log · r · q'
+                short='↑↓ → Enter ← v l r q ?'
+            elif self._drill_page=='steps' and self._drill_detail:
+                controls='↑↓ scroll · ← back · v identity · l job log · [] page · g/G · r · q'
+                short='↑↓ ← v l [] r q ?'
+            else:
+                controls='↑↓ scroll · ← back · [] page · g/G · r refresh · q detach'
+                short='↑↓ ← [] r q ?'
+            if self._drill_page=='logs':
+                controls += ' · / filter'
+                short = '↑↓ ← [] / r q ?'
+            page=WorkflowDetail(label,rows,lines,selected,warning,message,self._drill_reveal,
+                                controls=controls,short_controls=short,
+                                output_filter=self._job_output_filter if self._drill_page=='logs' else None)
             self._drill_reveal=False
             viewport=self._drill_viewport
         return build_live_view('ci',self._presentation_snapshot(),width=width,height=height,
@@ -698,15 +804,21 @@ class NativeRichMonitor(ForegroundLiveController):
         run=self._drill_run or {}
         lines=[f'Repository: {safe(self._drill_context()[0])}',
                f'PR source: {safe(self._drill_context()[1])}',
+               f'Session: {safe(self._drill_context()[3])}',
                f'Run source: {safe(run.get("head_sha"))}',
                f'Workflow: {safe(run.get("workflow_id"))}',
                f'Run: {safe(run.get("id"))}',
                f'Attempt: {safe(self._run_key(run)[1])}',
                f'Event: {safe(run.get("event"))}',
-               f'Name: {safe(run.get("name"),limit=300)}']
-        job=self._drill_selected_job()
+               f'Name: {safe(run.get("name"),limit=300)}',
+               f'Run status: {safe(run.get("status"))}',
+               f'Run conclusion: {safe(run.get("conclusion"))}']
+        job=self._drill_selected_job() if self._drill_identity_scope!='run' else None
         if job:
-            lines.extend(f'Job {k}: {safe(job.get(k))}' for k in ('id','name','status','conclusion','started_at','completed_at'))
+            lines.extend(f'Job {k}: {safe(job.get(k),limit=300)}' for k in ('id','name','status','conclusion','started_at','completed_at'))
+        step=self._drill_selected_step() if job and self._drill_identity_scope=='step' else None
+        if step:
+            lines.extend(f'Step {k}: {safe(step.get(k),limit=300)}' for k in ('number','name','status','conclusion','started_at','completed_at'))
         return tuple(lines)
 
     def _drill_page_move(self,forward):
@@ -718,39 +830,45 @@ class NativeRichMonitor(ForegroundLiveController):
         count=len(self._drill_jobs if self._drill_page=='jobs' else self._drill_steps())
         field='_drill_job' if self._drill_page=='jobs' else '_drill_step'
         step=max(1,self._drill_viewport.capacity-1)
-        setattr(self,field,max(0,min(count-1,getattr(self,field)+(step if forward else -step))))
-        self._drill_reveal=True
+        self._drill_select(max(0,min(count-1,getattr(self,field)+(step if forward else -step))))
 
     def _drill_key(self,key):
         if key in ('b','\x1b','\x7f','\b','h','left'):
+            self._drill_context_notice=''
             if self._drill_page=='logs':
                 self._clear_drill_request();self._drill_lines=();self._drill_logs_observed_at='';self._drill_error=self._drill_jobs_error;self._drill_page=self._drill_back
-            elif self._drill_page=='identity':self._drill_page=self._drill_identity_back
+                self._discard_drill_cursors('logs')
+            elif self._drill_page=='identity':
+                self._drill_page=self._drill_identity_back
+                self._discard_drill_cursors('identity')
             elif self._drill_detail:self._drill_detail=False
             elif self._drill_page=='steps':self._drill_page='jobs'
             else:self._close_drilldown()
-            self._reset_drill_cursor()
+            self._activate_drill_cursor()
         elif key in ('j','down','k','up') and (self._drill_page in ('logs','identity') or self._drill_detail):
             self._drill_page_move(key in ('j','down'))
         elif key in ('j','down','k','up') and self._drill_page in ('jobs','steps'):
             field='_drill_job' if self._drill_page=='jobs' else '_drill_step'
             count=len(self._drill_jobs if self._drill_page=='jobs' else self._drill_steps())
-            setattr(self,field,max(0,min(count-1,getattr(self,field)+(1 if key in ('j','down') else -1))))
-            self._drill_viewport.follow_tail=False
-            self._drill_reveal=True
+            self._drill_select(max(0,min(count-1,getattr(self,field)+(1 if key in ('j','down') else -1))))
         elif key in ('\r','\n','enter','right') and self._drill_jobs:
             if self._drill_page=='jobs' and self._drill_selected_job() is not None:
-                self._drill_page='steps';self._drill_step=0;self._drill_detail=False;self._reset_drill_cursor()
+                self._drill_page='steps';self._drill_detail=False
+                self._drill_context_notice='';self._activate_drill_cursor()
             elif self._drill_page=='steps' and self._drill_steps() and not self._drill_detail:
-                self._drill_detail=True;self._reset_drill_cursor()
-        elif key=='v' and self._drill_jobs:
+                self._drill_detail=True;self._drill_context_notice='';self._activate_drill_cursor()
+        elif key=='v':
             if self._drill_page=='identity':self._drill_key('b')
             elif self._drill_page in ('jobs','steps'):
-                self._drill_identity_back=self._drill_page;self._drill_page='identity';self._reset_drill_cursor()
+                self._drill_identity_scope=('step' if self._drill_page=='steps' and self._drill_selected_step() is not None
+                                            else 'job' if self._drill_selected_job() is not None else 'run')
+                self._drill_identity_back=self._drill_page;self._drill_page='identity'
+                self._drill_context_notice='';self._discard_drill_cursors('identity');self._activate_drill_cursor()
         elif key=='l':
             if self._drill_page=='logs':self._drill_key('b')
             elif self._drill_page in ('jobs','steps') and self._drill_selected_job() is not None and not self._drill_error:
-                self._drill_back=self._drill_page;self._drill_page='logs';self._drill_lines=();self._drill_error='';self._drill_logs_observed_at='';self._reset_drill_cursor();self._queue_drill('logs')
+                self._drill_back=self._drill_page;self._drill_page='logs';self._drill_lines=();self._drill_error='';self._drill_logs_observed_at=''
+                self._drill_context_notice='';self._discard_drill_cursors('logs');self._activate_drill_cursor();self._queue_drill('logs')
         elif key=='r':
             if self._drill_page=='logs':
                 self._queue_drill('logs')
@@ -860,6 +978,23 @@ class NativeRichMonitor(ForegroundLiveController):
             self.refresh()
 
     def _key_locked(self,key:str)->None:
+        if not self._help_open:
+            job_logs = self._drill_run is not None and self._drill_page=='logs'
+            run_logs = self.log_requested and self.focus=='output' and self._live is not None
+            if job_logs or run_logs:
+                view = self._drill_viewport if job_logs else self._viewports['output']
+                filter_state = self._job_output_filter if job_logs else self._output_filter
+                consumed, changed = filter_state.handle(key)
+                if consumed:
+                    if changed:
+                        view.reset()
+                        self.log_page=0
+                    self._ui_dirty=True
+                    return
+                if key in ('j','down','k','up') and (job_logs or self._live is not None):
+                    view.step(key in ('j','down'))
+                    self._ui_dirty=True
+                    return
         if key=='?':
             self._help_open=not self._help_open
             self._ui_dirty=True

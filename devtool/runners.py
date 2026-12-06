@@ -48,7 +48,7 @@ from .generic_progress import GenericProgressTracker
 from .npm_progress import NpmProgressTracker, npm_progress_plan
 from .gradle_progress import GradleProgressTracker
 from .execution_presentation import ExecutionPresentationController
-from .live_controller import native_child_handoff
+from .live_controller import captured_child_handoff, captured_output_owner, refresh_captured_output
 from .overlay_observation import overlay_boundary, overlay_tick, overlay_output, overlay_output_activity
 from .progress_events import RunnerExecutionAdapter
 from .gradle_reports import collect_report_metadata
@@ -1649,7 +1649,7 @@ def _wait_process_returncode(proc: subprocess.Popen, *, timeout: float = 5.0) ->
                 pass
             return int(assumed)
 
-@native_child_handoff
+@captured_child_handoff
 def _run_process_live(
     argv: list[str],
     *,
@@ -1781,9 +1781,9 @@ def _run_process_live(
                 fallback_kwargs["timeout"] = timeout_seconds
             completed = subprocess.run(argv, **fallback_kwargs)
             output = completed.stdout or ""
-            if live_log_handle is not None and output:
+            if output:
                 _append_live_log(output)
-            if verbose and output:
+            if verbose and output and captured_output_owner() is None:
                 print(output, end="", flush=True)
             _close_live_log()
             return completed.returncode, output
@@ -1796,7 +1796,7 @@ def _run_process_live(
             timeout_message = f"\nDevtool command timeout: exceeded configured timeout of {timeout_value:g}s.\n"
             output += timeout_message
             _append_live_log(output)
-            if verbose:
+            if verbose and captured_output_owner() is None:
                 print(output, end="", flush=True)
             _close_live_log()
             return 124, output
@@ -1832,6 +1832,9 @@ def _run_process_live(
     output_parts: list[str] = []
 
     def _stream_native(line: str) -> None:
+        # _append_live_log already published this line to the passive parent.
+        if captured_output_owner() is not None:
+            return
         stream = getattr(presentation, "stream_line", None)
         if stream is None or stream(line) is not True:
             print(line, end="", flush=True)
@@ -1969,7 +1972,7 @@ def _run_process_live(
         # parsing active while the presentation controller deliberately selects
         # the plain/non-owning surface.
         tracker.enabled = False
-    if tracker is not None:
+    if tracker is not None and captured_output_owner() is None:
         # Tasker/HUD publication is a parallel projection of canonical execution
         # truth, not ownership of the local terminal.  Normal interactive TTY
         # execution may select the native presenter while Tasker/HUD
@@ -2152,7 +2155,7 @@ def _run_process_live(
                 heartbeat_seconds=heartbeat_seconds,
                 heartbeat_message=_heartbeat_message,
                 go_spool=go_spool,
-                presentation_tick=getattr(presentation, "refresh", None),
+                presentation_tick=getattr(presentation, "refresh", refresh_captured_output),
                 output_activity=_note_actual_output,
             )
             for raw_line in active_line_iterator:
@@ -2190,7 +2193,7 @@ def _run_process_live(
                 heartbeat_seconds=heartbeat_seconds,
                 heartbeat_message=_heartbeat_message,
                 go_spool=go_spool,
-                presentation_tick=getattr(presentation, "refresh", None),
+                presentation_tick=getattr(presentation, "refresh", refresh_captured_output),
                 output_activity=_note_actual_output,
             )
             for raw_line in active_line_iterator:
@@ -2627,7 +2630,9 @@ def run_specs(
 
     git_scheduler_elapsed = time.perf_counter() - git_scheduler_start
     if git_timing_batch:
-        print(f"Devtool Git timing: scheduler={git_scheduler_elapsed:.3f}s batch={len(specs)}", flush=True)
+        message = f"Devtool Git timing: scheduler={git_scheduler_elapsed:.3f}s batch={len(specs)}"
+        if not overlay_output(message):
+            print(message, flush=True)
 
     def _metadata_int(value: object, default: int) -> int:
         try:
@@ -3089,7 +3094,9 @@ def run_specs(
                 # reclaim caches twice, and race the inner adaptive policy.
                 memory_guard_mb = 0
             if verbose:
-                console.print(f"[cyan]$ {' '.join(shlex.quote(a) for a in effective_argv)}[/cyan]")
+                command_banner = f"$ {' '.join(shlex.quote(a) for a in effective_argv)}"
+                if not overlay_output(command_banner):
+                    console.print(command_banner, style="cyan", markup=False)
                 returncode, output = _run_process_live(
                     effective_argv,
                     cwd=cwd,
@@ -3194,7 +3201,8 @@ def run_specs(
                 f"process-start-event={float(trace.get('start_event_seconds') or 0):.3f}s "
                 f"remaining-live={float(trace.get('remaining_live_seconds') or 0):.3f}s"
             )
-            print(trace_summary, flush=True)
+            if not overlay_output(trace_summary):
+                print(trace_summary, flush=True)
             output = output + ("\n" if output and not output.endswith("\n") else "") + trace_summary + "\n"
         result_metadata = dict(spec.metadata)
         if result_metadata.get("ssh_return_manifest"):

@@ -153,22 +153,25 @@ raise SystemExit(rc)
 
 def test_output_burst_is_coalesced_and_private_key_not_rendered(monkeypatch):
     from devtool.execution_presentation import _RichExecutionPresenter
-    console = Console(file=StringIO(), width=80, height=24)
+    console = Console(file=StringIO(), width=80, height=24, force_terminal=True)
     presenter = _RichExecutionPresenter(console)
     presenter.host.start_live(presenter._render)
     try:
         monkeypatch.setattr('devtool.execution_presentation.time.monotonic', lambda: 10.0)
-        presenter._last_output_draw = 10.0
         for i in range(50):
-            assert presenter.stream_line(f'burst-{i}\n')
+            line = f'burst-{i}\n'
+            presenter.output_line(line)
+            assert presenter.stream_line(line)
         assert 'burst-49' not in console.file.getvalue()
-        presenter.stream_line('-----BEGIN PRIVATE KEY-----\n')
-        presenter.stream_line('private-body-sentinel\n')
-        presenter.stream_line('-----END PRIVATE KEY-----\n')
+        for line in ('-----BEGIN PRIVATE KEY-----\n', 'private-body-sentinel\n',
+                     '-----END PRIVATE KEY-----\n'):
+            presenter.output_line(line)
+            assert presenter.stream_line(line)
         presenter.refresh(force=True)
-        text=console.file.getvalue()
-        assert 'burst-0' in text and 'burst-49' in text
+        text = console.file.getvalue()
+        assert 'burst-0' not in text and 'burst-49' in text
         assert 'private-body-sentinel' not in text
-        assert presenter._pending_size == 0
+        assert list(presenter._lines).count('burst-49') == 1
+        assert presenter._lines[0] == 'burst-0'
     finally:
         presenter.stop()

@@ -22,6 +22,7 @@ from rich.text import Text
 
 from .m6_live import BoundedLiveFrame, safe, shared_panel
 from .delivery_rich import terminal_rich_enabled
+from .presentation_status import observed_status
 
 # Fixed labels, never user-supplied argv, arbitrary environment or prompt text.
 LAUNCHER_STAGES = {
@@ -92,7 +93,7 @@ def emit_boundary(label: str, state: str, *, enabled: bool, rc: int | None = Non
         out = Console(file=sys.stderr, markup=False, highlight=False)
         line = Text('M6 · ' + _public(label) + ' · ' + _public(state), style='cyan')
         if rc is not None:
-            line.append(' · native return code ' + str(rc), style='green' if rc == 0 else 'red')
+            line.append(' · native return code ' + str(rc), style=observed_status('success' if rc == 0 else 'failed').style)
         out.print(line)
     except Exception:
         # Native execution, exit status and failure transcript are independent.
@@ -377,6 +378,7 @@ def browse_inspection(pages: Mapping[int, list[tuple[str, str]]], *, args: Any =
         fd = sys.stdin.fileno()
         out = Console()
         from .workspace_viewport import FocusViewport, LogCursor
+        from .output_view import OutputFilter
         section = 0
         viewports = {n: FocusViewport() for n in range(6)}
         logical = {n: tuple(_public(k)+': '+_public(v) for k,v in (pages.get(n) or [('Native evidence','not recorded in this snapshot')])) for n in range(6)}
@@ -384,6 +386,7 @@ def browse_inspection(pages: Mapping[int, list[tuple[str, str]]], *, args: Any =
         log_open = False
         log_views = {}
         log_cache = {}
+        log_filter = OutputFilter()
         help_open = False
         help_view = FocusViewport()
         width,height=terminal_geometry(out,fd)
@@ -406,16 +409,26 @@ def browse_inspection(pages: Mapping[int, list[tuple[str, str]]], *, args: Any =
             vp=viewport()
             if help_open:
                 heading='HELP'
-                content=('0–5: select page · Tab: next page','j/k or [ ]: next/previous content','g/G: start/follow end','l: explicitly read bound log · n: next log','b: back · ?: help · q: exit')
+                content=('0–5: select page · Tab: next page','j/k or [ ]: next/previous content','g/G: start/follow end','l: explicitly read bound log · n: next log','/: literal filter · Enter apply · Esc cancel · Ctrl+U clear','b: back · ?: help · q: exit')
             elif log_open:
                 heading,content=log_cache[log_index]
+                if heading != 'Native log unavailable':
+                    total=len(content)
+                    content=log_filter.project(content)
+                    if log_filter.query or log_filter.draft is not None:
+                        heading=log_filter.summary(len(content),total)
+                    if total and not content:
+                        content=('No matching retained lines',)
             else:
                 heading=_PAGE_NAMES[section];content=logical[section]
             limit=max(1,height-3)
             visible=vp.update(content,width,max(1,limit-3))
             blocks=[Text(title,no_wrap=True,overflow='ellipsis',style='bold cyan'),Text(f'{heading} · row {vp.cursor.line+1}/{len(content)}',no_wrap=True,overflow='ellipsis')]
             blocks.extend(Text(line,no_wrap=True,overflow='ellipsis') for line in visible)
-            footer=Text('0–5 · [] · l · g/G · ? · q exit',no_wrap=True,overflow='ellipsis',style='reverse')
+            controls = '↑↓ [] / l g/G ? q' if log_open and not help_open else '0–5 · [] · l · g/G · ? · q exit'
+            if log_open and not help_open and log_filter.draft is not None:
+                controls=log_filter.edit_footer(width)
+            footer=Text(controls,no_wrap=True,overflow='ellipsis',style='reverse')
             return BoundedLiveFrame(Group(*blocks[:max(0,limit-1)],footer))
 
         with PosixInput(fd) as keys, InlineLive(render(),console=out) as live:
@@ -424,7 +437,16 @@ def browse_inspection(pages: Mapping[int, list[tuple[str, str]]], *, args: Any =
                 size=terminal_geometry(out,fd)
                 changed=size!=(width,height)
                 if key is not None:
-                    if key in ('','q','\x04'):
+                    if key in ('','\x04'):
+                        break
+                    if log_open and not help_open:
+                        consumed, committed = log_filter.handle(key)
+                        if consumed:
+                            if committed:viewport().reset()
+                            width,height=size;out.width,out.height=width,height
+                            live.update(render(),refresh=True)
+                            continue
+                    if key=='q':
                         break
                     if key in '012345' and len(key)==1:
                         section=int(key);log_open=False;help_open=False;changed=True
@@ -443,9 +465,13 @@ def browse_inspection(pages: Mapping[int, list[tuple[str, str]]], *, args: Any =
                     elif key=='r' and log_open and not help_open:
                         log_cache.pop(log_index,None);read_log();changed=True
                     elif key=='n' and log_open and not help_open:
-                        log_index=(log_index+1)%len(log_refs);read_log();changed=True
+                        log_index=(log_index+1)%len(log_refs);log_filter.reset();read_log();changed=True
                     elif key in (']','j','down','\r','\n','[','k','up'):
-                        viewport().move(key in (']','j','down','\r','\n'));changed=True
+                        if log_open and not help_open and key in ('j','down','k','up'):
+                            viewport().step(key in ('j','down'))
+                        else:
+                            viewport().move(key in (']','j','down','\r','\n'))
+                        changed=True
                     elif key in ('g','G'):
                         vp=viewport();vp.follow_tail=key=='G'
                         if key=='g':vp.cursor=LogCursor()

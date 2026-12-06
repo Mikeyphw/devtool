@@ -19,6 +19,8 @@ from .console_utils import create_console, is_narrow_console
 from .models import Issue, OperationResult
 from .logstore import redact_sensitive_text, redact_sensitive_value
 from .rich_progress import compact_display_target
+from .host_context import display_home
+from .presentation_status import observed_status
 from .repair_policy import build_repair_report, repair_summary_lines_from_results, applied_repair_findings_from_results
 from .test_counts import aggregate_structured_counts
 from .ui_core.machine import MACHINE_SCHEMA_VERSION, machine_state_from_runtime
@@ -28,10 +30,10 @@ console = create_console()
 
 def _status_text(result: OperationResult) -> Text:
     if result.skipped:
-        return Text("skipped", style="yellow")
+        return Text("skipped", style=observed_status("skipped").style)
     if result.returncode == 0:
-        return Text("ok", style="green")
-    return Text("failed", style="bold red")
+        return Text("ok", style=observed_status("ok").style)
+    return Text("failed", style=observed_status("failed").style)
 
 
 def _severity_text(issue: Issue) -> Text:
@@ -40,7 +42,7 @@ def _severity_text(issue: Issue) -> Text:
 
 
 def _cell(value: str | None) -> Text:
-    return Text(value or "-", overflow="fold", no_wrap=False)
+    return Text(display_home(value or "-"), overflow="fold", no_wrap=False)
 
 
 def _strip_command_echo(output: str) -> str:
@@ -129,7 +131,7 @@ def summarize_failure_output(text: str, *, max_lines: int = 18, max_chars: int =
 
 
 def _shorten_output(text: str, *, max_lines: int = 12, max_chars: int = 3000) -> str:
-    return summarize_failure_output(text, max_lines=max_lines, max_chars=max_chars)
+    return summarize_failure_output(display_home(text), max_lines=max_lines, max_chars=max_chars)
 
 
 def _root_cause_issue(result: OperationResult) -> Issue | None:
@@ -1640,7 +1642,7 @@ def _inventory_table(manifest: dict) -> Panel | None:
         label = Text()
         label.append(action_marks.get(action, "•") + " ", style=f"bold {style}")
         label.append(action.upper(), style=f"bold {style}")
-        table.add_row(label, Text(path, overflow="fold"))
+        table.add_row(label, Text(display_home(path), overflow="fold"))
 
     return Panel(
         Group(metrics, Text(""), table),

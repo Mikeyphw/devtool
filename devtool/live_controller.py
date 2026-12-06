@@ -7,6 +7,8 @@ threads may publish snapshots, never draw or acquire terminal ownership.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from contextvars import ContextVar
+import re
 from functools import wraps
 import sys
 import signal
@@ -148,3 +150,68 @@ def native_child_handoff(function):
         with owner.suspended():
             return function(*args, **kwargs)
     return run
+
+
+_WORKER_OUTPUT: ContextVar[Any] = ContextVar("native_captured_worker", default=None)
+_OUTPUT_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])")
+
+
+@contextmanager
+def captured_worker(owner):
+    """Bind one scheduler worker to its explicit parent, not its tty lease."""
+    from .logstore import StreamingLogRedactor
+    token = _WORKER_OUTPUT.set((owner, StreamingLogRedactor()) if owner is not None else None)
+    try:
+        yield
+    finally:
+        _WORKER_OUTPUT.reset(token)
+
+
+def worker_preview(line: str) -> str:
+    binding = _WORKER_OUTPUT.get()
+    if binding is None:
+        return line
+    return binding[1].redact(_OUTPUT_ANSI.sub("", str(line)))
+
+
+def captured_output_owner():
+    """Only an admitted passive native frame can accept captured child lines."""
+    owner = ForegroundLiveController._active
+    binding = _WORKER_OUTPUT.get()
+    if (owner is not None and (owner.foreground() or (binding is not None and binding[0] is owner)) and owner.live_active
+            and owner._keyboard is None
+            and getattr(owner, 'accepts_captured_output', False)
+            and not getattr(owner, '_broken', False)
+            and not getattr(owner, '_prompt_depth', 0)
+            and not getattr(owner, '_handoff_depth', 0)):
+        return owner
+    return None
+
+
+def captured_child_handoff(function):
+    """Keep a passive parent for a pipe-captured command, not a tty consumer.
+
+    Native children with real terminal ownership and read-only keyboard owners
+    still use the existing exclusive handoff. Explicit plain/JSON/Textual and
+    noninteractive policy are not silently converted to Rich.
+    """
+    handoff = native_child_handoff(function)
+
+    @wraps(function)
+    def run(*args, **kwargs):
+        env = kwargs.get('env') or {}
+        requested = str(kwargs.get('presentation_mode') or env.get('DEVTOOL_EXECUTION_PRESENTATION', 'auto')).lower()
+        plain = (requested in ('plain', 'textual', 'json')
+                 or str(env.get('DEVTOOL_JOB_UI', '')).lower() == 'plain'
+                 or str(env.get('CI', '')).lower() in ('1', 'true', 'yes', 'on')
+                 or 'NO_COLOR' in env or env.get('CLICOLOR') == '0' or env.get('TERM') == 'dumb')
+        if not plain and captured_output_owner() is not None:
+            return function(*args, **kwargs)
+        return handoff(*args, **kwargs)
+    return run
+
+
+def refresh_captured_output():
+    owner = captured_output_owner()
+    if owner is not None and owner.foreground():
+        owner._refresh(force=False)

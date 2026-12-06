@@ -111,11 +111,8 @@ def lifecycle_notice(message):
         return False
     try:
         view.notice(message)
-        # Use the same console so Rich can preserve the native status line
-        # above the existing frame instead of overwriting it.
-        from rich.text import Text
-        view.console.print(Text(message))
-        return True
+        # The same bounded native frame owns both events and output preview.
+        return view.live_active and not view._broken
     except Exception as exc:
         view._warn(exc)
         return False

@@ -1162,6 +1162,13 @@ def run_workflow_specs(
                     failure_kind="workflow_worker_exception", metadata=metadata)]
             finish(key, local_results, local_raw)
 
+    from .live_controller import captured_output_owner, captured_worker, refresh_captured_output
+    parent_preview = captured_output_owner()
+
+    def execute_worker(*args):
+        with captured_worker(parent_preview):
+            return execute_node(*args)
+
     try:
         with ThreadPoolExecutor(max_workers=plan.max_parallel_nodes, thread_name_prefix="devtool-workflow") as executor:
             while pending or active:
@@ -1233,16 +1240,17 @@ def run_workflow_specs(
                     # terminal event provenance without spawning a child.
                     if external_cancelled():
                         cancelled = True
-                    future = executor.submit(execute_node, key, initial, False, cancelled)
+                    future = executor.submit(execute_worker, key, initial, False, cancelled)
                     active[future] = key
                     active_keys.add(key)
                     admitted = True
                 if active:
                     # Revisit the queue after *each* completion (or short cancel
                     # poll); never wait for a whole precomputed wave.
-                    done, _ = wait(tuple(active), timeout=0.1 if tasker_progress is not None else None,
+                    done, _ = wait(tuple(active), timeout=0.1 if tasker_progress is not None or parent_preview is not None else None,
                                    return_when=FIRST_COMPLETED)
                     harvest_completions(done)
+                    refresh_captured_output()
                 elif pending and not admitted:
                     # A valid topo graph always has a root or a completed
                     # dependency; this is an explicit invariant, not a spin.
@@ -1271,7 +1279,7 @@ def run_workflow_specs(
         write_log(raw, log_path, append=True)
         for result in ordered_results:
             result.log_path = str(log_path)
-    if verbose and raw:
+    if verbose and raw and captured_output_owner() is None:
         print(raw)
     if retry_record is not None:
         try:

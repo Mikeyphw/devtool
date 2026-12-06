@@ -24,6 +24,9 @@ from rich.panel import Panel
 from rich.text import Text
 from rich.cells import cell_len
 from .display_graphemes import cluster_prefix, display_clusters
+from .output_view import OutputFilter
+from .host_context import display_home
+from .presentation_status import observed_row_state, observed_status, status_key, status_style, STATUS_ORDER
 
 # Provider output, filenames, paths and journal fields are ALL untrusted text.
 _ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])')
@@ -35,12 +38,6 @@ _SECRETS = (
 )
 _SENSITIVE_KEYS = frozenset(('token', 'secret', 'password', 'authorization', 'credential',
                               'private_key', 'api_key', 'client_secret', 'jwt'))
-_FAILURE = frozenset(('failure', 'failed', 'interrupted', 'timed_out', 'cancelled', 'canceled', 'error',
-                     'checks_failed', 'blocked_trigger', 'blocked_ambiguous', 'refused'))
-_SUCCESS = frozenset(('success', 'succeeded', 'passed', 'pass', 'ok', 'completed_successfully',
-                     'required_checks_passed'))
-_RUNNING = frozenset(('in_progress', 'running', 'checks_running', 'queued', 'waiting',
-                     'pending', 'requested', 'waiting_registration', 'checks_evidence_pending'))
 
 
 def safe(value: object, *, key: str = '', limit: int = 300) -> str:
@@ -56,6 +53,7 @@ def safe(value: object, *, key: str = '', limit: int = 300) -> str:
     text = ''.join(' ' if ord(ch) < 32 or 127 <= ord(ch) < 160 or ord(ch) in (0x202a,0x202b,0x202c,0x202d,0x202e,0x2066,0x2067,0x2068,0x2069) else ch for ch in text)
     for expression in _SECRETS:
         text = expression.sub('[redacted]', text)
+    text = display_home(text)
     return cluster_prefix(text, limit) + ('…' if len(text) > limit else '')
 
 
@@ -68,18 +66,14 @@ def _facts(source: Mapping[str, Any], *keys: str) -> object:
 
 
 def _status(value: object) -> tuple[str, str]:
-    state = str(value or 'not recorded').lower().replace(' ', '_')
+    state = status_key(value)
+    display = observed_status(value)
     if state == 'apply_returned_commit_session_unverified':
-        return 'APPLY RETURNED / DELIVERY UNVERIFIED', 'yellow'
-    if state in _FAILURE or state.startswith('blocked'):
-        return 'FAIL / ' + safe(value, limit=35).upper(), 'bold red'
-    if state in _SUCCESS:
-        return 'PASS / ' + safe(value, limit=35).upper(), 'green'
-    if state in _RUNNING:
-        return 'ACTIVE / ' + safe(value, limit=35).upper(), 'cyan'
-    if state in ('skipped', 'neutral'):
-        return safe(value, limit=35).upper(), 'yellow'
-    return safe(value, limit=35).upper(), 'yellow'
+        return 'APPLY RETURNED / DELIVERY UNVERIFIED', display.style
+    raw = safe(value, limit=35).upper()
+    prefix = {'PASS': 'PASS', 'FAIL': 'FAIL', 'RUN': 'ACTIVE', 'WAIT': 'WAIT',
+              'BLOCK': 'BLOCK', 'CANCEL': 'CANCEL', 'TIMEOUT': 'TIMEOUT'}.get(display.label)
+    return (prefix + ' / ' + raw if prefix else raw), display.style
 
 
 def _icon(key: str, mode: str) -> str:
@@ -223,44 +217,16 @@ def _progress_evidence(item: Mapping[str,Any], width: int) -> Text | None:
         cells = max(4,min(14,width//5))
         filled = (done*cells)//total
         return _row('    ['+'#'*filled+'-'*(cells-filled)+']',f'{done}/{total}')
-    if _facts(item,'conclusion','state','status') in ('running','in_progress'):
+    if observed_row_state(item) in ('running','in_progress'):
         return _row('    activity ongoing · count unrecorded')
     return None
 
 
 
 def _stage_status(value: object) -> tuple[str, str]:
-    """Compact *observed* item status, never a native qualification verdict."""
-    state = str(value or '').casefold().replace(' ', '_')
-    if state in ('cancelled', 'canceled'):
-        return 'CANCEL', 'bold red'
-    if state == 'timed_out':
-        return 'TIMEOUT', 'bold red'
-    if state.startswith('blocked') or state == 'refused':
-        return 'BLOCK', 'bold red'
-    if state in _FAILURE:
-        return 'FAIL', 'bold red'
-    if state in _SUCCESS:
-        return 'PASS', 'green'
-    if state in ('running', 'in_progress', 'checks_running'):
-        return 'RUN', 'cyan'
-    if state in _RUNNING or state in ('planned', 'not_started'):
-        return 'WAIT', 'yellow'
-    if state in ('skipped', 'not-selected', 'not_selected'):
-        return 'SKIP', 'yellow'
-    if state == 'accepted':
-        return 'ACCEPT', 'green'
-    if state == 'declined':
-        return 'DECLINE', 'yellow'
-    if state == 'observed':
-        return 'SEEN', 'dim'
-    if state == 'unverified':
-        return 'UNVERIF', 'yellow'
-    if state == 'neutral':
-        return 'NEUTRAL', 'yellow'
-    if state == 'completed':
-        return 'DONE', 'yellow'  # A completed job without conclusion is NOT a pass.
-    return 'UNKNOWN', 'yellow'
+    """Compact observed item status, never a native qualification verdict."""
+    display = observed_status(value)
+    return display.label, display.style
 
 
 def _fit_cells(text: str, width: int) -> str:
@@ -309,16 +275,13 @@ def _observed_stage_counts(rows: Sequence[Mapping[str, Any]]) -> Text:
     """Counts refer to the observed roster, not required gates or test totals."""
     counts: dict[str, int] = {}
     for row in rows:
-        status, _ = _stage_status(_facts(row, 'conclusion', 'state', 'status', 'result'))
+        status, _ = _stage_status(observed_row_state(row))
         counts[status] = counts.get(status, 0) + 1
     line = Text(f'Observed {len(rows)}', style='bold')
-    for status in ('PASS', 'RUN', 'WAIT', 'FAIL', 'CANCEL', 'TIMEOUT', 'BLOCK',
-                   'SKIP', 'NEUTRAL', 'DONE', 'ACCEPT', 'DECLINE', 'SEEN', 'UNVERIF', 'UNKNOWN'):
+    for status in STATUS_ORDER:
         if counts.get(status):
             line.append(' · ')
-            style = ('green' if status in ('PASS', 'ACCEPT') else 'cyan' if status == 'RUN' else
-                     'bold red' if status in ('FAIL', 'CANCEL', 'TIMEOUT', 'BLOCK') else 'yellow')
-            line.append(f'{counts[status]} {status}', style=style)
+            line.append(f'{counts[status]} {status}', style=status_style(status))
     return line
 
 
@@ -402,6 +365,8 @@ class WorkflowDetail:
     message: str = 'No observed records'
     reveal_selection: bool = False
     controls: str = '↑↓ · Enter · b · l · v · [] · g/G · r · q'
+    short_controls: str = ''
+    output_filter: OutputFilter | None = None
 
 
 def _compact_live_view(*, title: Text, label: str, entries: Sequence[Text],
@@ -409,7 +374,9 @@ def _compact_live_view(*, title: Text, label: str, entries: Sequence[Text],
                        raw_lines: tuple[str, ...] = (), context: str = '',
                        identity: Sequence[Text] = (), feedback: str = '',
                        notice: str = '', color: str = 'cyan',
-                       short_controls: str = '', supplemental: Sequence[Text] = ()) -> Group:
+                       short_controls: str = '', supplemental: Sequence[Text] = (),
+                       output_editor: OutputFilter | None = None,
+                       pinned_output: Sequence[str] = ()) -> Group:
     """One height-budgeted M6 frame; identity and controls are sticky chrome."""
     limit = max(1, height-3)
     # Reserve the last usable rows for content, not borders.
@@ -426,10 +393,14 @@ def _compact_live_view(*, title: Text, label: str, entries: Sequence[Text],
             controls = 'Ctrl+C interrupt' if inner_width >= 16 else 'Ctrl+C'
         elif label == 'HELP':
             controls = '? back · q'
+        elif '←' in controls:
+            controls = '↑↓ ← r q' if inner_width >= 8 else '← q'
         elif 'Enter' in controls:
             controls = '↑↓ ↵ b r q'
         else:
             controls = '0–5 ↑↓ r q' if 'q' in controls else '0–5 ↑↓ r'
+    if output_editor is not None and output_editor.draft is not None:
+        controls = output_editor.edit_footer(inner_width)
     footer = Text(controls, style='reverse', no_wrap=True, overflow='ellipsis')
     if inner_limit == 1:
         return Group(footer)
@@ -471,14 +442,29 @@ def _compact_live_view(*, title: Text, label: str, entries: Sequence[Text],
         notices=text.wrap(Console(width=inner_width,color_system=None),inner_width,overflow='fold')[:available]
         for row in notices:row.no_wrap=True;row.overflow='ellipsis'
     capacity = max(1, inner_limit-2-int(has_location)-len(chrome)-len(notices))
+    # Reserve actual physical rows for the latest child line(s), instead of
+    # letting long stage rosters push prompts and output outside the viewport.
+    # Never give a passive child a keyboard lease or change its log bytes.
+    preview = []
+    if pinned_output:
+        from .workspace_viewport import _chunks
+        preview_limit = min(3, max(1, capacity - 1))
+        fragments = [fragment for line in pinned_output[-3:]
+                     for fragment, _ in _chunks(line, inner_width, 0)]
+        if fragments:
+            if preview_limit >= 3:
+                preview.append(Text('LATEST OUTPUT', style='bold cyan', no_wrap=True))
+            preview.extend(Text(part, no_wrap=True, overflow='ellipsis')
+                           for part in fragments[-(preview_limit-len(preview)):])
+            capacity -= len(preview)
     logical = (*tuple(row.plain for row in entries), *raw_lines)
-    visible = viewport.update(logical, inner_width, capacity)
+    visible = viewport.update(logical, inner_width, max(1, capacity))
     location = Text(f'{label} · row {min(viewport.cursor.line+1,max(1,len(logical)))}/{len(logical)}'
                     + (f' · {safe(feedback)}' if feedback else ''),
                     style='bold cyan', no_wrap=True, overflow='ellipsis')
     from .workspace_viewport import _chunks
     body = []
-    for number in range(viewport.cursor.line, len(logical)):
+    for number in range(viewport.cursor.line, len(logical)) if capacity else ():
         offset = viewport.cursor.offset if number == viewport.cursor.line else 0
         for fragment, end in _chunks(logical[number],inner_width,offset):
             styled = entries[number][offset:end] if number<len(entries) and fragment==logical[number][offset:end] else Text(fragment)
@@ -495,7 +481,7 @@ def _compact_live_view(*, title: Text, label: str, entries: Sequence[Text],
             copy = row.copy()
             copy.no_wrap=True;copy.overflow='ellipsis'
             body.append(copy)
-    blocks = [heading, *chrome, *notices, *([location] if has_location else []), *body, footer]
+    blocks = [heading, *chrome, *notices, *([location] if has_location else []), *body, *preview, footer]
     if framed:
         return Group(shared_panel('M6 · NATIVE LIVE',blocks,color=color,width=width))
     return Group(*blocks)
@@ -508,7 +494,8 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                     icons: str | None = None, focus: str = 'overview',
                     focus_page: int = 0, height: int | None = None,
                     viewport: Any = None, reveal_selection: bool = False,
-                    workflow_detail: WorkflowDetail | None = None) -> Group:
+                    workflow_detail: WorkflowDetail | None = None,
+                    output_filter: OutputFilter | None = None) -> Group:
     """One projection; no I/O, source inference or mutation side effects."""
     if not isinstance(source, Mapping):
         raise TypeError('M6 native view requires existing structured evidence')
@@ -530,9 +517,9 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         from .m6_credential_evidence import bound as bound_health
         credential = bound_health(credential, repository=source.get('repository'),
                                   source_sha=source.get('source_sha'), session_id=source.get('session_id')) or {}
-    state = (_facts(remote, 'conclusion','status') if kind == 'run' else
+    state = (observed_row_state(remote) if kind == 'run' else
              _facts(source, 'state','completion_status','status'))
-    if kind == 'overlay' and str(state or '').casefold() in _SUCCESS:
+    if kind == 'overlay' and observed_status(state).label == 'PASS':
         # Apply return zero is not a committed/session-qualified delivery.
         commit = _facts(native, 'commit') or _facts(source, 'commit')
         session = _facts(source, 'session_id', 'native_delivery_session_id')
@@ -540,7 +527,8 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                 re.fullmatch(r'[0-9a-f]{32}', str(session or '')) and
                 str(native.get('state') or source.get('native_apply_state') or '') == 'COMMITTED'):
             state = 'APPLY_RETURNED_COMMIT_SESSION_UNVERIFIED'
-    if kind == 'ci' and state == 'REQUIRED_CHECKS_PASSED' and source.get('checks_qualified') is not True:
+    if (kind == 'ci' and observed_status(state).label == 'PASS'
+            and not (state == 'REQUIRED_CHECKS_PASSED' and source.get('checks_qualified') is True)):
         state = 'CHECKS_EVIDENCE_PENDING'
     if kind == 'ci' and state == 'REQUIRED_CHECKS_PASSED':
         # This is the *native* qualified state, not a guess from green jobs.
@@ -587,7 +575,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
             sticky_identity.append(_row('Run',_facts(remote,'id','run_id')))
         elif branch is not None:
             sticky_identity.append(_row('Branch',branch))
-    color='red' if str(state or '').casefold() in _FAILURE else 'cyan'
+    color='red' if observed_status(state).style == 'bold red' else 'cyan'
 
     live_width = max(1, width - (4 if height is not None and width >= 24 and height - 3 >= 7 else 0))
 
@@ -603,19 +591,30 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
             if index == detail_page.selected:
                 selected_detail_row = len(entries)
             label = _facts(item,'name','label','id','number')
-            provider_state = _facts(item,'conclusion','status','state')
+            provider_state = observed_row_state(item)
             entries.append(_stage_line(label, provider_state, selected=index==detail_page.selected,
                                        width=live_width, repository=repository))
         if detail_page.reveal_selection and selected_detail_row is not None:
             viewport.reveal_row = selected_detail_row
         raw = _safe_log_rows(detail_page.lines) if detail_page.lines is not None else ()
+        notice = detail_page.warning
+        if detail_page.output_filter is not None:
+            output_view = detail_page.output_filter
+            original = raw
+            raw = output_view.project(original)
+            if output_view.query or output_view.draft is not None:
+                notice = ' · '.join(filter(None, (notice, output_view.summary(len(raw), len(original)))))
+            if original and not raw:
+                entries.append(Text('No matching retained lines', style='yellow'))
         if not entries and not raw:
             entries.append(Text(safe(detail_page.message,limit=300),style='dim'))
         return _compact_live_view(title=title,label=safe(detail_page.label,limit=160),
             entries=entries,viewport=viewport,width=width,height=height,controls=detail_page.controls,
-            raw_lines=raw,context='CI '+safe(state,limit=80),notice=detail_page.warning,
+            raw_lines=raw,context='CI '+safe(state,limit=80),notice=notice,
+            output_editor=detail_page.output_filter,
             identity=() if detail_page.label.partition(' · ')[0] == 'IDENTITY' else sticky_identity,
-            color=color,short_controls='↑↓ Enter 0 r q ?' if detail_page.label=='WORKFLOW RUNS' else '↑↓ Enter b l r q ?')
+            color=color,short_controls=detail_page.short_controls or (
+                '↑↓ Enter 0 r q ?' if detail_page.label=='WORKFLOW RUNS' else '↑↓ Enter b l r q ?'))
 
     identity = [
         _row('Repository', _facts(source,'repository','repo_root') or _facts(remote,'repository') or 'not recorded'),
@@ -684,7 +683,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         if i == selected:
             selected_stage_row = len(stages)
         label = _facts(item,'name','label','phase','kind')
-        state_item = _facts(item,'conclusion','state','status','result')
+        state_item = observed_row_state(item)
         indicator,style=_status(state_item)
         prefix='› ' if i==selected else '  '
         caption=prefix+safe(label,limit=180)
@@ -699,7 +698,8 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
             stages.append(_row(caption,indicator,style=style,
                                label_style='bold' if i == selected and viewport is not None else 'default'))
         if item.get('provider_status') is not None:
-            stages.append(_row('    Provider result (not qualification)', item['provider_status']))
+            stages.append(_row('    Provider result (not qualification)', item['provider_status'],
+                               style=observed_status(item['provider_status']).style))
         # The presenter marks its synthetic command row: the authoritative
         # tracker telemetry is rendered once above it. Real child-node counts
         # remain independent, even when numerically equal to the parent.
@@ -718,7 +718,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                     if item.get(key) is not None:stages.append(_row('    '+label,item[key]))
             if kind=='run':
                 for step in (_as_rows(item.get('steps'))[:100] if focus=='stages' else _limited(_as_rows(item.get('steps')),width=width)[:3]):
-                    flag,stepstyle = _status(_facts(step,'conclusion','status'))
+                    flag,stepstyle = _status(observed_row_state(step))
                     stages.append(_row('    '+safe(step.get('name')),flag,style=stepstyle))
             if kind=='ci':
                 attempt = _facts(item,'attempt','run_attempt')
@@ -833,7 +833,9 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                            ('archive_progress','CI24 archive bytes verified'),('receipt_state','CI24 native receipt')):
             if ci24_observation.get(key) is not None:
                 proof.append(_row(label, ci24_observation[key]))
-        proof.append(_row('CI24 exact-source qualification', 'VERIFIED NATIVE RECEIPT' if ci24_observation.get('exact_verified') is True else 'NOT VERIFIED'))
+        verified = ci24_observation.get('exact_verified') is True
+        proof.append(_row('CI24 exact-source qualification', 'VERIFIED NATIVE RECEIPT' if verified else 'NOT VERIFIED',
+                          style=status_style('PASS' if verified else 'UNVERIF')))
     for key in ('pr_url','pr_head','ci_state'):
         if evidence.get(key) is not None:
             proof.append(_row(key,evidence[key]))
@@ -863,8 +865,10 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
     hints = ('j/k navigate · Enter detail · v verbose · l logs · [ prev  ] next · r refresh · q detach'
              if kind!='overlay' else 'Native lifecycle events only · original logs preserved')
 
-    if kind == 'execution':
-        hints = 'Native input and output retained · Ctrl+C native interrupt'
+    if kind == 'execution' or (kind == 'overlay' and source.get('overlay_navigation') is not True):
+        hints = 'Ctrl+C native interrupt · native input and output retained'
+    elif kind == 'overlay':
+        hints = '0–5 pages · ↑↓ · [ prev  ] next · g/G · a · r refresh · Ctrl+C native interrupt'
     if kind=='ci' and source.get('m6_drilldown_available') is True:
         hints='↑↓ select · →/Enter open run · l run logs · b back · r refresh · q detach'
     output_block = _segment('OUTPUT','logs',mode,output)
@@ -876,7 +880,7 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
               _segment('EVENTS','events',mode,events),
               output_block,
               _segment('EVIDENCE','evidence',mode,proof[:5 if width<60 else len(proof)]),
-              _segment(hints,'keys',mode,[]) if verbose or width>=60 or kind=='execution' else _row('↑↓ · →/Enter open run · l · r · q' if kind=='ci' and source.get('m6_drilldown_available') is True else 'j/k · Enter · l · v · r · q')]
+              _segment(hints,'keys',mode,[]) if verbose or width>=60 or kind=='execution' else _row(hints if kind=='overlay' else '↑↓ · →/Enter open run · l · r · q' if kind=='ci' and source.get('m6_drilldown_available') is True else 'j/k · Enter · l · v · r · q')]
     feedback_messages = {
         'REFRESH_REQUESTED': 'Refresh requested · native bounded interval only',
         'REFRESH_CONSUMED': 'Refresh shortcut consumed · awaiting native observation',
@@ -942,8 +946,6 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         # current output, never imply that hidden journal data is absent.
         viewport = FocusViewport()
         entries = list(stages)
-        if log_lines:
-            entries.extend((_header('LATEST OUTPUT','logs',mode), *output[1:]))
         if has_events:
             entries.extend((_header('EVENTS','events',mode), *events))
         entries.extend((_header('EVIDENCE','evidence',mode), *proof))
@@ -955,7 +957,8 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
             entries.extend((_header('DETAILS','repo',mode), *diagnostics))
         return _compact_live_view(title=title,label='STAGES',entries=entries,
             viewport=viewport,width=width,height=height,controls=hints,
-            identity=sticky_identity,color=color,short_controls='Ctrl+C native interrupt')
+            identity=sticky_identity,color=color,short_controls='Ctrl+C native interrupt',
+            pinned_output=log_lines)
     if viewport is not None and height is not None:
         # Live-only compact frame: source anchors survive reflow and all
         # retained rows are reachable. Keep critical controls outside body.
@@ -993,24 +996,46 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                 viewport.reveal_row = selected_stage_row
         if verbose and kind in ('ci','run') and focus in ('overview','stages','evidence'):
             entries.extend([Text('VERBOSE DETAILS · VERBOSE ON'), *extra])
-        controls = ('0–5 · ↑↓ · [] · g/G · a · r' if source.get('overlay_navigation') else 'Native input retained · Ctrl+C native interrupt') if kind=='overlay' else '0–5 · ↑↓ · [] · g/G · a · l · r · q'
-        log_view = logs and focus=='output' and bool(log_lines) and not log_error
+        controls = ('0–5 · ↑↓ · [] · g/G · a · r' if source.get('overlay_navigation') is True else 'Native input retained · Ctrl+C native interrupt') if kind=='overlay' else '0–5 · ↑↓ · [] · g/G · a · l · r · q'
+        if kind == 'execution':
+            controls = hints
+        log_view = focus=='output' and (logs or kind=='overlay') and bool(log_lines) and not log_error
+        raw_output = _safe_log_rows(log_lines) if log_view else ()
+        filter_notice = ''
+        if focus == 'output' and (logs or kind=='overlay'):
+            if kind=='overlay':
+                # Keep the three native context rows and all retained preview
+                # text reachable instead of shortening to 140 characters.
+                entries = list(output[:3])
+            if output_filter is not None:
+                original = raw_output
+                raw_output = output_filter.project(original)
+                if output_filter.query or output_filter.draft is not None:
+                    filter_notice = output_filter.summary(len(raw_output),len(original))
+                if not raw_output and original:
+                    entries.append(Text('No matching retained lines',style='yellow'))
+                if kind in ('ci','run') or (kind=='overlay' and source.get('overlay_navigation') is True):
+                    controls += ' · / filter'
+
         supplemental = []
         if focus == 'stages':
             # Default stage focus should still expose nearby real observations
             # when there is room, rather than an almost empty terminal.
             if provided:
                 supplemental.extend((_header('EVENTS','events',mode), *events[-3:]))
-            if log_lines and kind == 'overlay':
+            if log_lines and kind == 'overlay' and source.get('overlay_navigation') is True:
                 supplemental.extend((_header('OUTPUT','logs',mode), *output[-3:]))
             supplemental.extend((_header('EVIDENCE','evidence',mode), *proof[:4]))
-        short_controls = ('Ctrl+C native interrupt' if kind=='overlay' and not source.get('overlay_navigation')
-                          else '0–5 ↑↓ [] a r' if kind=='overlay' else '0–5 ↑↓ [] a l r q ?')
+        short_controls = ('Ctrl+C native interrupt' if kind=='execution' or (kind=='overlay' and source.get('overlay_navigation') is not True)
+                          else '0–5 ↑↓ [] / r' if kind=='overlay' and focus=='output' and output_filter is not None else '0–5 ↑↓ [] a r' if kind=='overlay' else '0–5 ↑↓ [] / l r q ?' if focus=='output' and output_filter is not None else '0–5 ↑↓ [] a l r q ?')
         return _compact_live_view(title=title,label=focus.upper(),entries=entries,
             viewport=viewport,width=width,height=height,controls=controls,
-            raw_lines=_safe_log_rows(log_lines) if log_view else (),feedback=feedback or '',
+            raw_lines=raw_output,feedback=feedback or '',notice=filter_notice,
+            output_editor=output_filter if focus=='output' else None,
             identity=() if focus == 'identity' else sticky_identity,
-            color=color,short_controls=short_controls,supplemental=supplemental)
+            color=color,short_controls=short_controls,supplemental=supplemental,
+            pinned_output=log_lines if (kind == 'overlay' and focus in ('overview','stages')
+                and source.get('overlay_navigation') is not True) else ())
     if focus != 'overview':
         entries = {'identity':identity, 'stages':stages, 'events':events,
                    'output':output, 'evidence':proof}[focus]
@@ -1048,12 +1073,15 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
                           'output':'logs','evidence':'evidence'}[focus],mode,content)]
         if feedback and focus!='output':
             blocks.append(_row('UI',feedback,style='cyan'))
-        blocks.extend((_row(navigation),_row(shortcuts)))
+        if kind=='execution' or (kind=='overlay' and source.get('overlay_navigation') is not True):
+            blocks.append(_row(hints))
+        else:
+            blocks.extend((_row(navigation),_row(hints if kind=='overlay' else shortcuts)))
     elif kind not in ('overlay','execution'):
         # Keep all section shortcuts discoverable in the full-width overview.
         blocks.append(_row('0 overview · 1 identity · 2 stages · 3 events · 4 output · 5 evidence'))
 
-    color='red' if str(state or '').casefold() in _FAILURE else 'cyan' 
+    color='red' if observed_status(state).style == 'bold red' else 'cyan'
     return Group(shared_panel('M6 · NATIVE LIVE',blocks,color=color,width=width))
 
 
@@ -1064,6 +1092,7 @@ class OverlayLiveProjection(ForegroundLiveController):
     store supplies canonical child rows. No execution result is written here.
     Input is leased only inside explicitly input-free file mutation loops.
     """
+    accepts_captured_output = True
     _PAGES = ('overview','identity','stages','events','output','evidence')
 
     def __init__(self, *, source: Mapping[str, Any], enabled: bool | None = None,
@@ -1082,6 +1111,7 @@ class OverlayLiveProjection(ForegroundLiveController):
         self._finished = False
         self._prompt_depth = 0
         self._output = deque(maxlen=400)
+        self._output_filter = OutputFilter()
         from .logstore import StreamingLogRedactor
         self._output_redactor = StreamingLogRedactor()
         self._output_seen = 0
@@ -1163,6 +1193,7 @@ class OverlayLiveProjection(ForegroundLiveController):
                                    selected=self.selected,detail=self._detail,
                                    viewport=self._viewports[self.focus],
                                    log_lines=tuple(self._output),
+                                   output_filter=self._output_filter,
                                    reveal_selection=self._reveal or (self._follow and self.focus in ('overview','stages')))
             self._reveal = False
             return BoundedLiveFrame(view)
@@ -1197,6 +1228,7 @@ class OverlayLiveProjection(ForegroundLiveController):
     def notice(self, message):
         with self._state_lock:
             self._event(message,'observed')
+        self.output_line(str(message))
         self._refresh()
 
     def begin(self, kind, phase, *, observed_start=True):
@@ -1335,6 +1367,15 @@ class OverlayLiveProjection(ForegroundLiveController):
         # The keyboard thread only changes local view state. No terminal write,
         # provider GET, native control, approval, or mutation is reachable here.
         with self._state_lock:
+            if self.focus == 'output' and self._navigation:
+                consumed, changed = self._output_filter.handle(key)
+                if consumed:
+                    if changed:
+                        self._viewports['output'].reset()
+                    return
+                if key in ('j','down','k','up'):
+                    self._viewports['output'].step(key in ('j','down'))
+                    return
             if key in '012345' and len(key)==1:
                 self.focus=self._PAGES[int(key)]
                 if self.focus=='stages':self._reveal=True
@@ -1362,6 +1403,8 @@ class OverlayLiveProjection(ForegroundLiveController):
     def prompt_display(self):
         """Nested prompt scopes release the terminal once, never read input."""
         self._prompt_depth += 1
+        with self._state_lock:
+            self._output_filter.cancel()
         try:
             with self.suspended():
                 yield
@@ -1407,7 +1450,8 @@ class OverlayLiveProjection(ForegroundLiveController):
             # Stateful redaction before storage, including split PEM blocks.
             for item in self._output_redactor.redact(_ANSI.sub('',str(line))).splitlines():
                 if len(self._output)==self._output.maxlen:
-                    self._viewports['output'].discard_rows(3,1)
+                    if self._output_filter.matches(self._output[0]):
+                        self._viewports['output'].discard_rows(3,1)
                 self._output.append(safe(item,limit=2000))
                 self._output_seen += 1
         self._refresh(force=False)
@@ -1435,6 +1479,7 @@ class OverlayLiveProjection(ForegroundLiveController):
                 self._warn(exc)
             finally:
                 self._navigation=False
+                self._output_filter.cancel()
                 self._refresh()
 
     def tick(self, *, completed=None,total=None,unit_label="plan entries inspected"):

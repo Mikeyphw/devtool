@@ -12,6 +12,8 @@ from collections import deque
 from queue import Empty
 from typing import Any, Mapping
 
+from .host_context import display_home
+from .presentation_status import observed_row_state, observed_status
 from .textual_ux import fit_middle, normalized_status, progress_counter, progress_percent, status_label
 
 _ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))")
@@ -54,6 +56,7 @@ def readable_job_line(value: object, *, max_chars: int = 2048) -> str:
     """
     text = _ANSI.sub("", str(value or "")).replace("\r", " ").rstrip("\n")
     text = "".join(ch if ch == "\t" or (ch.isprintable() and ch != "\x7f") else " " for ch in text)
+    text = display_home(text)
     if len(text) > max_chars:
         text = text[:max_chars - 1] + "…"
     return text
@@ -69,10 +72,10 @@ def safe_ansi_line(value: object, *, max_chars: int = 2048) -> str:
     chunks: list[str] = []
     offset = 0
     for token in _SGR.finditer(raw):
-        chunks.append(_ANSI.sub("", raw[offset:token.start()]))
+        chunks.append(display_home(_ANSI.sub("", raw[offset:token.start()])))
         chunks.append(token.group())
         offset = token.end()
-    chunks.append(_ANSI.sub("", raw[offset:]))
+    chunks.append(display_home(_ANSI.sub("", raw[offset:])))
     safe = "".join(chunks).replace("\r", " ").rstrip("\n")
     # Strip unmatched ESC bytes (including incomplete CSI/OSC) and all C0
     # controls except tab. Even raw output from failed commands stays inert.
@@ -81,7 +84,7 @@ def safe_ansi_line(value: object, *, max_chars: int = 2048) -> str:
     if len(readable_job_line(safe, max_chars=max_chars * 4)) > max_chars:
         # Avoid truncating in the middle of a color control sequence.
         safe = readable_job_line(raw, max_chars=max_chars)
-    return safe[: max_chars * 2]
+    return display_home(safe)[: max_chars * 2]
 
 
 # A reviewed, strictly bounded subset of Rich inline styles. This handles the
@@ -208,7 +211,7 @@ def compact_job_projection(state: Mapping[str, Any], *, width: int = 80) -> dict
     normalized = normalized_status(raw_status)
     length = max(8, width - 2)
     return {
-        "title": fit_middle(" · ".join(part for part in (command, phase, target) if part), length),
+        "title": fit_middle(" · ".join(part for part in (command, phase if phase != command else "", target) if part), length),
         "status": status_label(raw_status),
         "normalized_status": normalized,
         "detail": fit_middle(str(state.get("detail") or "Working…"), length),
@@ -370,7 +373,7 @@ def build_compact_execution_app(source: Any, *, run_id: str = "", remote: bool =
             # must never change the final result or re-enable cancellation.
             if self._finished:
                 return
-                self.query_one("#job-title", Static).update(styled_job_line(view["title"]))
+            self.query_one("#job-title", Static).update(styled_job_line(view["title"]))
             self._last_status = view["status"]
             self.query_one("#job-detail", Static).update(styled_job_line(view["detail"]))
             widget = self.query_one("#job-progress", ProgressBar)
@@ -385,19 +388,17 @@ def build_compact_execution_app(source: Any, *, run_id: str = "", remote: bool =
             self.query_one("#job-count", Static).update(styled_job_line(view["counter"]))
             stages = state.get("stages")
             if isinstance(stages, list):
+                from rich.text import Text
                 rows = []
                 for stage in stages[:5]:
                     if not isinstance(stage, Mapping):
                         continue
                     name = readable_job_line(stage.get("name"), max_chars=120)
-                    state_name = str(stage.get("status") or "unknown").lower()
-                    glyph = (icons["failed"] if state_name in {"failure", "failed", "cancelled", "timed_out"}
-                             else icons["done"] if state_name in {"success", "completed", "skipped"}
-                             else icons["active"] if state_name in {"running", "in_progress"}
-                             else icons["pending"])
-                    rows.append(f"{glyph} {name} · {state_name}")
-                if rows:
-                    self.query_one("#job-stages", Static).update(styled_job_line("\n".join(rows)))
+                    state_name = str(observed_row_state(stage) or "unknown").lower()
+                    display = observed_status(state_name)
+                    rows.append(Text(f"{icons[display.icon]} {name} · {readable_job_line(state_name)}",
+                                     style=display.style if "NO_COLOR" not in os.environ else ""))
+                self.query_one("#job-stages", Static).update(Text("\n").join(rows))
             else:
                 # Generic jobs expose canonical phase transitions rather than
                 # individual verified GitHub steps. A previously SEEN phase is

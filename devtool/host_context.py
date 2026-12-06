@@ -13,12 +13,23 @@ import hashlib
 import json
 import os
 import platform
+import re
 import sys
 from typing import Mapping
 
 
 _TERMUX_HOME_PREFIX = "/data/data/com.termux/files/home"
 _TERMUX_PREFIX_PREFIX = "/data/data/com.termux/files/usr"
+# A human-readable spelling only. Neither home detection nor canonical paths
+# use this expression; it never rewrites execution or receipt identities.
+_DISPLAY_HOME = re.compile(r"(?<![\w/])/data/(?:data|user/0)/com\.termux/files/home(?=/|$|[\s\"'`=:;,()\[\]{}<>])")
+
+
+def display_home(value: str) -> str:
+    """Abbreviate only complete Termux home path components for display."""
+    return _DISPLAY_HOME.sub('~', value)
+
+
 _CHROOT_CONTEXT_VALUES = {"chroot", "android-chroot", "termux-chroot"}
 
 
