@@ -118,7 +118,24 @@ def provider_transport_diagnostic(exc: BaseException) -> str:
 def request_json(client: GitHubActionsClient, method: str, path: str,
                  payload: Mapping[str, Any] | None = None) -> Any:
     """Shared Actions opener/token; no redirects, cross-repository paths or leaks."""
-    if method not in ('GET', 'POST') or not isinstance(path, str) or not _ALLOWED.fullmatch(path):
+    return _request_json(client, method, path, payload)
+
+
+def merge_pr_once(client: GitHubActionsClient, repository: str, number: int, head: str) -> Any:
+    """One exact expected-head request, only after the native merge intent."""
+    if type(number) is not int or number < 1 or not isinstance(head, str) or not re.fullmatch(r'[0-9a-f]{40}', head):
+        raise DeliverySessionError('Invalid exact merge identity')
+    return _request_json(client, 'PUT', f'/repos/{_slug(repository)}/pulls/{number}/merge',
+                         {'sha':head, 'merge_method':'merge'}, merge=True)
+
+
+def _request_json(client, method, path, payload, *, merge=False):
+    allowed_merge = (merge and method == 'PUT' and isinstance(path, str)
+                     and re.fullmatch(r'/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pulls/[1-9][0-9]*/merge', path)
+                     and isinstance(payload, dict) and set(payload) == {'sha','merge_method'}
+                     and re.fullmatch(r'[0-9a-f]{40}',payload['sha']) and payload['merge_method'] == 'merge'
+                     and getattr(client, '_token', None))
+    if not allowed_merge and (method not in ('GET', 'POST') or not isinstance(path, str) or not _ALLOWED.fullmatch(path)):
         raise DeliverySessionError('Unsafe or unsupported GitHub provider request')
     parsed = urlsplit(API_ORIGIN + path)
     if (parsed.scheme != 'https' or parsed.netloc != 'api.github.com' or
@@ -132,7 +149,7 @@ def request_json(client: GitHubActionsClient, method: str, path: str,
         headers['Authorization'] = 'Bearer ' + client._token
     raw_request = None if payload is None else json.dumps(payload, separators=(',', ':')).encode('utf-8')
     if raw_request is not None:
-        if method != 'POST' or len(raw_request) > _MAX_BYTES:
+        if (method != 'POST' and not allowed_merge) or len(raw_request) > _MAX_BYTES:
             raise DeliverySessionError('Invalid GitHub mutation request payload')
         headers['Content-Type'] = 'application/json'
     req = Request(API_ORIGIN + path, headers=headers, data=raw_request, method=method)
@@ -152,7 +169,7 @@ def request_json(client: GitHubActionsClient, method: str, path: str,
                                  classify_provider_error(exc) == 'provider_unavailable')
     except (HTTPError, URLError, TimeoutError, OSError) as exc:
         reason = classify_provider_error(exc)
-        suffix = ' — outcome uncertain; do not retry' if method == 'POST' else ''
+        suffix = ' — outcome uncertain; do not retry' if method in ('POST', 'PUT') else ''
         diagnostic = provider_transport_diagnostic(exc)
         if isinstance(exc, HTTPError):
             exc.close()

@@ -275,3 +275,13 @@ Its authoritative detailed promise inventory is
   six still-open real-substrate obligations.
 - Implementation: **SOURCE IN PROGRESS**; native application, hosted CI24,
   G3R native evidence, final seal and real substrates remain separate gates.
+
+### DT-20261205-02 — native guarded merge lane
+
+Private successor scope after UX01–UX03: explicit merge plan/approval, exact PR
+and policy binding, fresh CI and exact native CI24 observation, durable one-shot
+intent, independent merge readback and read-only postmerge observation. See the
+corresponding improvements entry for admission limits. Controlled provider and
+owner qualification, installed-runner authorization and full successor package
+qualification remain independent gates. The previous launcher and its native
+transaction remain unchanged; no remote merge is authorized by this source work.

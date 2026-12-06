@@ -1,0 +1,286 @@
+"""Native merge lane tests use a real Git checkout/journal, no live remote writes."""
+from copy import deepcopy
+import io
+import json
+import subprocess
+from types import SimpleNamespace
+from urllib.error import HTTPError
+
+import pytest
+
+from devtool import delivery_pr_merge as lane, delivery_session as journal, delivery_provider as provider
+from devtool import ci24_profiles, qualification_workflows
+from devtool.delivery_ci_policy import DeliveryCIPolicy, RequiredWorkflow
+from devtool.github_actions import GitHubActionsClient
+
+REPO = 'Mikeyphw/devtool'
+MERGED = 'f' * 40
+SYNTHETIC = 'e' * 40
+POLICY = DeliveryCIPolicy(REPO,'main',(RequiredWorkflow('CI',42),),'a'*64)
+
+
+def git(root, *args):
+    return subprocess.check_output(['git','-C',str(root),*args], text=True).strip()
+
+
+class Fake:
+    def __init__(self, binding):
+        self.b = binding
+        self.calls = []
+        self.info = {'id': 99, 'full_name': REPO, 'allow_merge_commit': True,
+                     'archived':False, 'disabled':False, 'permissions':{'push':True}}
+        repo = {'id':99,'full_name':REPO}
+        self.pr = {'number':74,'state':'open','merged':False,'draft':False,
+                   'mergeable':True,'mergeable_state':'clean','auto_merge':None,
+                   'head':{'ref':binding['head'],'sha':binding['head_sha'],'repo':dict(repo)},
+                   'base':{'ref':'main','sha':binding['base_sha'],'repo':dict(repo)},
+                   'merge_commit_sha':SYNTHETIC}
+        self.branch = {'commit':{'sha':binding['base_sha']},'protected':False}
+        self.head = binding['head_sha']
+        self.rules = []
+        self.ruleset = {'id':5,'enforcement':'active','bypass_actors':[],'rules':[]}
+        self.commits = {sha:{'sha':sha,'tree':{'sha':binding['source_tree']},
+                              'parents':[{'sha':binding['base_sha']},{'sha':binding['head_sha']}]}
+                        for sha in (SYNTHETIC,MERGED)}
+        self._token = 'fixture'
+        self.writes = 0
+        self.push_runs = []
+        self.ci24_run = {'id':11,'run_attempt':1,'event':'pull_request','head_sha':binding['head_sha'],
+                         'head_branch':binding['head'],'repository':dict(repo),'head_repository':dict(repo),
+                         'status':'completed','conclusion':'success'}
+    def _get(self, path):
+        self.calls.append(path)
+        if path == '/repos/'+REPO: return deepcopy(self.info)
+        if path.endswith('/pulls/74'): return deepcopy(self.pr)
+        if path.endswith('/branches/main'): return deepcopy(self.branch)
+        if path.endswith('/branches/feature%2Fmerge'): return {'commit':{'sha':self.head}}
+        if '/git/commits/' in path: return deepcopy(self.commits[path.rsplit('/',1)[-1]])
+        if path.endswith('/rulesets/5'): return deepcopy(self.ruleset)
+        raise AssertionError(path)
+    def finish(self):
+        self.pr.update(state='closed',merged=True,merge_commit_sha=MERGED)
+        self.branch['commit']['sha'] = MERGED
+    def exact_workflow_runs(self, slug, wid, source, branch, *, event):
+        assert (slug,wid,source,branch,event) == (REPO,42,MERGED,'main','push')
+        return deepcopy(self.push_runs)
+    def get_run(self, slug, rid):
+        if (slug,rid) == (REPO,11): return deepcopy(self.ci24_run)
+        assert (slug,rid) == (REPO,10)
+        return deepcopy(self.push_runs[0])
+    def run_attempt_jobs(self, slug, rid, attempt):
+        assert (slug,rid,attempt) == (REPO,10,1)
+        return [{'id':21,'run_id':rid,'run_attempt':attempt,'status':'completed','conclusion':'success'}]
+
+
+@pytest.fixture
+def fixture(tmp_path, monkeypatch):
+    root=tmp_path/'repo'; root.mkdir(); state=tmp_path/'state'
+    git(root,'init','-b','main'); git(root,'config','user.name','Fixture'); git(root,'config','user.email','fixture@example.invalid')
+    (root/'source').write_text('one'); git(root,'add','.'); git(root,'commit','-m','base')
+    base=git(root,'rev-parse','HEAD'); git(root,'switch','-c','feature/merge'); git(root,'remote','add','origin','https://github.com/'+REPO+'.git')
+    (root/'source').write_text('two'); git(root,'commit','-am','feature')
+    row=journal.start(root,base_sha=base,state_root=state); sid=row['id']; head=row['head_sha']
+    key=f"{REPO}:refs/heads/feature/merge:{head}"
+    journal.record_intent(sid,'push',key,approved=True,state_root=state)
+    journal.confirm_intent(sid,'push',key,{'head_sha':head},state_root=state)
+    pr={'number':74,'head':row['head'],'base':'main','head_sha':head,'base_sha':base,
+        'head_repository':REPO,'base_repository':REPO,'url':f'https://github.com/{REPO}/pull/74'}
+    journal.record_pr_observation(sid,pr,state_root=state)
+    binding,_=lane._binding(sid,root,state)
+    fake=Fake(binding)
+    monkeypatch.setattr(lane,'request_json',lambda c,m,p: deepcopy(c.rules))
+    monkeypatch.setattr(lane,'load_policy',lambda *a,**k:POLICY)
+    monkeypatch.setattr(ci24_profiles,'select',lambda *a:SimpleNamespace(id='reviewed-fixture'))
+    monkeypatch.setattr(ci24_profiles,'bind',lambda *a:None)
+    # Native CI and CI24 verifiers are exercised separately by their own
+    # suites. This seam verifies the merge lane's exact receipt requirements.
+    def ci(sid,**kw):
+        assert kw['required_event']=='pull_request' and kw['strict_registration'] is True
+        assert kw['workflow_ids']==POLICY.workflow_ids and kw['policy_sha256']==POLICY.sha256
+        kw['policy_guard']()
+        return {'state':'REQUIRED_CHECKS_PASSED','checks_qualified':True,'source_sha':head,
+                'policy_sha256':POLICY.sha256,'required':['CI'],'release_qualified':False,
+                'registration':{'event':'pull_request','run_count':1,'started_at':'start','deadline_at':'end'},
+                'branch_rules':{'protection_checked':True,'ruleset_checked':True,'required_status_contexts_verified':True,'release_qualified':False},
+                'runs':[{'name':'CI','workflow_id':42,'id':10,'attempt':1,'status':'completed','conclusion':'success'}],
+                'exact_run_evidence':{'verified':True,'release_qualified':False,'evidence_scope':'per-run-GET-and-exact-attempt-jobs',
+                    'runs':[{'name':'CI','run_id':10,'attempt':1,'workflow_id':42,'source_bound':True,'jobs_scope':'exact-run-attempt','jobs_success':1}]}}
+    def ci24(r,**kw):
+        assert r==root and kw=={'approved':False,'pr_number':74,'checks':1,'interval':1,'auth':'auto'}
+        return {'state':'PASS_CI24_VERIFIED','ci_verified':True,'qualification_scope':'exact-source',
+                'qualification_complete':True,'tested_source_sha':head,'source_sha':head,'source_tree':binding['source_tree'],
+                'repository':REPO,'event':'pull_request','pr_number':74,'run_id':11,
+                'verification':{'status':'PASS_CI24_VERIFIED','complete':True,'run_id':11,'run_attempt':1},
+                'last_observation':{'status':'VERIFIED','run_id':11}}
+    monkeypatch.setattr(lane,'observe_ci',ci); monkeypatch.setattr(qualification_workflows,'ci24_track',ci24)
+    def write(c,slug,number,expected):
+        assert (slug,number,expected)==(REPO,74,head)
+        c.writes+=1
+        assert journal.status(sid,state_root=state)['pr_merge_intent']['state']=='unresolved'
+        c.finish()
+        return {'merged':True,'sha':MERGED}
+    monkeypatch.setattr(provider,'merge_pr_once',write)
+    def run(op, **kwargs): return lane.run(op,sid,root,state_root=state,client=fake,**kwargs)
+    return SimpleNamespace(root=root,sid=sid,state=state,client=fake,run=run,pr=pr)
+
+
+def plan(f): return f.run('merge-plan')['plan_sha256']
+
+def approved(f, digest): return f.run('merge',approved=True,expected_plan=digest,acknowledge_base_race=True)
+
+
+def test_plan_and_exact_one_shot_merge(fixture):
+    f=fixture; path=f.state/(f.sid+'.json'); before=path.read_bytes()
+    digest=plan(f)
+    assert path.read_bytes()==before and f.client.writes==0
+    result=approved(f,digest)
+    assert result['state']=='MERGED_VERIFIED' and result['remote_mutation_requested'] is True
+    assert journal.status(f.sid,state_root=f.state)['pr_merge_intent']['state']=='confirmed'
+    assert f.run('merge-status')['state']=='MERGED_VERIFIED'
+    assert approved(f,digest)['remote_mutation_requested'] is False and f.client.writes==1
+    assert f.run('postmerge')['state']=='POSTMERGE_PUSH_PENDING'
+
+
+@pytest.mark.parametrize('approval,ack,exact',[(False,True,True),(True,False,True),(True,True,False)])
+def test_separate_approval_and_exact_plan(fixture,approval,ack,exact):
+    f=fixture; digest=plan(f)
+    with pytest.raises(journal.DeliverySessionError,match='Separate merge approval'):
+        f.run('merge',approved=approval,acknowledge_base_race=ack,expected_plan=digest if exact else '0'*64)
+    assert f.client.writes==0 and 'pr_merge_intent' not in journal.status(f.sid,state_root=f.state)
+
+
+@pytest.mark.parametrize('kind',['draft','closed','mergeability','base','head','repo','tree','parents','queue','permission','classic','bypass'])
+def test_guard_refuses_unsafe_or_unknown_provider(fixture,kind):
+    f=fixture; c=f.client
+    if kind=='draft': c.pr['draft']=True
+    if kind=='closed': c.pr['state']='closed'
+    if kind=='mergeability': c.pr['mergeable_state']='blocked'
+    if kind=='base': c.branch['commit']['sha']='0'*40
+    if kind=='head': c.head='0'*40
+    if kind=='repo': c.pr['head']['repo']['id']=100
+    if kind=='tree': c.commits[SYNTHETIC]['tree']['sha']='0'*40
+    if kind=='parents': c.commits[SYNTHETIC]['parents'].reverse()
+    if kind=='permission': c.info['permissions']['push']=False
+    if kind in ('classic','queue','bypass'):
+        c.branch['protected']=True
+        c.branch['protection']={'enabled':kind=='classic','required_status_checks':{'enforcement_level':'off','contexts':[],'checks':[]}}
+        c.rules=[{'type':'merge_queue' if kind=='queue' else 'required_status_checks','ruleset_id':5,'parameters':{}}]
+        c.ruleset['rules']=deepcopy(c.rules)
+        if kind=='bypass':c.ruleset['bypass_actors']=[{'actor_id':1}]
+    with pytest.raises(journal.DeliverySessionError): plan(f)
+    assert c.writes==0
+
+
+@pytest.mark.parametrize('gate',['required','ci24','tree-reuse','source','base-race','attempt-drift','tree-mismatch','verification'])
+def test_unqualified_or_drifted_never_journals_write(fixture,monkeypatch,gate):
+    f=fixture; digest=plan(f)
+    if gate=='required': monkeypatch.setattr(lane,'observe_ci',lambda *a,**k:{'state':'CHECKS_RUNNING'})
+    elif gate == 'attempt-drift': f.client.ci24_run['run_attempt']=2
+    elif gate in ('ci24','tree-reuse','source','tree-mismatch','verification'):
+        orig=qualification_workflows.ci24_track
+        def invalid(*a,**k):
+            row=orig(*a,**k)
+            if gate=='ci24':row['qualification_complete']=False
+            elif gate=='tree-reuse':row['qualification_scope']='tree-equivalent'
+            elif gate=='tree-mismatch':row['source_tree']='0'*40
+            elif gate=='verification':row['verification']['complete']=False
+            else:row['tested_source_sha']='0'*40
+            return row
+        monkeypatch.setattr(qualification_workflows,'ci24_track',invalid)
+    else:
+        orig=qualification_workflows.ci24_track
+        def drift(*a,**k):
+            row=orig(*a,**k);f.client.branch['commit']['sha']='0'*40;return row
+        monkeypatch.setattr(qualification_workflows,'ci24_track',drift)
+    with pytest.raises((journal.DeliverySessionError,ValueError)): approved(f,digest)
+    assert f.client.writes==0 and 'pr_merge_intent' not in journal.status(f.sid,state_root=f.state)
+
+
+def test_lost_response_reconciliation_not_replay(fixture,monkeypatch):
+    f=fixture; digest=plan(f)
+    def uncertain(c,*args):
+        c.writes+=1
+        raise journal.DeliverySessionError('outcome uncertain')
+    monkeypatch.setattr(provider,'merge_pr_once',uncertain)
+    with pytest.raises(journal.DeliverySessionError,match='uncertain'): approved(f,digest)
+    assert not journal.status(f.sid,state_root=f.state)['resumable']
+    assert approved(f,digest)['state']=='MERGE_RECONCILIATION_REQUIRED'
+    assert f.client.writes==1
+    f.client.finish()
+    assert f.run('merge-status')['state']=='MERGED_VERIFIED'
+    assert not journal.status(f.sid,state_root=f.state)['resumable']
+    assert approved(f,digest)['state']=='MERGED_VERIFIED'
+    assert journal.status(f.sid,state_root=f.state)['resumable'] and f.client.writes==1
+
+
+def test_postmerge_push_exact_attempt_and_separate_policy(fixture):
+    f=fixture; approved(f,plan(f))
+    f.client.push_runs=[{'id':10,'run_attempt':1,'name':'CI','workflow_id':42,'event':'push',
+                        'head_sha':MERGED,'head_branch':'main','status':'completed','conclusion':'success',
+                        'repository':{'full_name':REPO},'head_repository':{'full_name':REPO}}]
+    result=f.run('postmerge')
+    assert result['state']=='POSTMERGE_PUSH_OBSERVED' and result['push_workflows_verified'] is True
+    assert result['postmerge_policy_qualified'] is False and result['release_qualified'] is False
+    f.client.push_runs[0]['head_sha']='0'*40
+    assert f.run('postmerge')['state']=='POSTMERGE_PUSH_PENDING'
+
+
+def test_transport_put_once_no_retry_and_general_put_refused():
+    class Opener:
+        def __init__(self): self.requests=[]
+        def open(self, req, timeout):
+            self.requests.append((req.get_method(),req.full_url,req.data))
+            raise HTTPError(req.full_url,503,'fixture-private',{},io.BytesIO(b'fixture-private'))
+    opener=Opener(); client=GitHubActionsClient('fixture',opener=opener)
+    with pytest.raises(journal.DeliverySessionError,match='outcome uncertain') as exc:
+        provider.merge_pr_once(client,REPO,74,'a'*40)
+    assert 'fixture-private' not in str(exc.value) and len(opener.requests)==1
+    method,url,raw=opener.requests[0]
+    assert method=='PUT' and url==f'https://api.github.com/repos/{REPO}/pulls/74/merge'
+    assert json.loads(raw)=={'sha':'a'*40,'merge_method':'merge'}
+    with pytest.raises(journal.DeliverySessionError): provider.request_json(client,'PUT',f'/repos/{REPO}/pulls/74/merge',{})
+    assert len(opener.requests)==1
+
+
+def test_parser_registry_separate_permission():
+    from devtool.cli import build_parser
+    from devtool.core_registry import _assert_schema_identity_binding
+    _assert_schema_identity_binding()
+    parser=build_parser()
+    for op in ('merge-plan','merge-status','postmerge'):
+        assert parser.parse_args(['delivery','session',op,'--id','a'*32]).delivery_session_command==op
+    args=parser.parse_args(['delivery','session','merge','--id','a'*32,'--expected-plan','b'*64])
+    assert args.approve_merge is False and args.acknowledge_base_race is False
+    global_yes = parser.parse_args(['delivery','session','merge','--id','a'*32,'--expected-plan','b'*64,'--yes'])
+    assert global_yes.approve_merge is False and global_yes.acknowledge_base_race is False
+
+
+def test_legacy_ci24_receipt_without_tree_is_exact_commit_bound(fixture, monkeypatch):
+    orig = qualification_workflows.ci24_track
+    def legacy(*args, **kwargs):
+        row = orig(*args, **kwargs)
+        row['source_tree'] = None
+        return row
+    monkeypatch.setattr(qualification_workflows, 'ci24_track', legacy)
+    assert approved(fixture, plan(fixture))['state'] == 'MERGED_VERIFIED'
+
+
+def test_hosted_refusal_uses_fresh_real_delivery_journal(fixture, monkeypatch):
+    from devtool import launcher_v4_native as native
+    f = fixture
+    monkeypatch.setattr(native, 'bound_session', lambda *a: journal.status(f.sid,state_root=f.state))
+    policy = {'policy_sha256': POLICY.sha256, 'required_workflows':[{'name':'CI','workflow_id':42}]}
+    def refused(*args, **kwargs):
+        journal.record_ci_observation(f.sid, {'state':'CHECKS_RUNNING','checks_qualified':False,
+            'source_sha':f.pr['head_sha'],'policy_sha256':POLICY.sha256,'required':['CI'],'runs':[]},
+            state_root=f.state)
+        raise native.v3.NativeCommandRefused('fixture private transport message',2)
+    monkeypatch.setattr(native.v3, 'observe_delivery_ci', refused)
+    with pytest.raises(native.v3.NativeCommandRefused) as caught:
+        native._observe_required_ci(f.root,f.root,f.sid,policy,SimpleNamespace(checks=1,interval=1,ci24=True))
+    assert caught.value.returncode == 2
+    receipt = caught.value.hosted_observation
+    assert receipt['session']['id'] == f.sid
+    assert receipt['observation']['ci']['state'] == 'CHECKS_RUNNING'
+    assert receipt['observation']['checks_qualified'] is False
+    assert 'private transport' not in json.dumps(receipt)
