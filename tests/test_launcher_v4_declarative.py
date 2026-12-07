@@ -117,7 +117,8 @@ def runtime(tmp_path_factory):
     # Include the reviewed Batch E/F runtime additions explicitly; do not copy
     # arbitrary untracked files or silently omit required native interfaces.
     added_modules=('launcher_v4_author','launcher_v4_recovery','launcher_v4_migrate',
-                   'launcher_v4_lifecycle','launcher_v4_lifecycle_graph','launcher_v4_plan','ci24_profiles','ci24_hooklab','native_lifecycle_events')
+                   'launcher_v4_lifecycle','launcher_v4_lifecycle_graph','launcher_v4_plan','ci24_profiles','ci24_hooklab','native_lifecycle_events',
+                   'launcher_v4_failure')
     names=set(git(ROOT,'ls-files','devtool').splitlines())|{'devtool/'+name+'.py' for name in added_modules}
     for name in sorted(names):
         path=rt/name;path.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,path)
@@ -294,7 +295,7 @@ def test_profile_missing_local_dependency_and_module(monkeypatch,tmp_path):
 
 
 @pytest.mark.parametrize('forward',[False,True])
-def test_single_command_prepares_and_continues(reference,runtime,tmp_path,forward):
+def test_single_command_prepares_and_continues(reference,runtime,tmp_path,forward,monkeypatch):
     repo,config=reference
     if forward:
         config.update(base_commit=config['post_commit'],base_tree=config['post_tree'])
@@ -325,6 +326,7 @@ def test_single_command_prepares_and_continues(reference,runtime,tmp_path,forwar
         return json.loads(result.stdout)
     diagnosis=run('diagnose')['native']['data']
     assert diagnosis['preparation']['disposition']=='CREATE_FEATURE_BRANCH' and not target.exists()
+    assert diagnosis['test_placement']['local_execution']=='required-on-apply'
     assert diagnosis['lifecycle_plan']['selection']['operation']=='apply'
     assert diagnosis['lifecycle_plan']['identity']['expected_post_tree']==config['post_tree']
     assert diagnosis['lifecycle_plan']['permissions']['ci24_dispatch'] is False
@@ -339,8 +341,37 @@ def test_single_command_prepares_and_continues(reference,runtime,tmp_path,forwar
     assert again['operation']=='continued' and again['session']['id']==session['id'] and again['operation_replayed'] is False
     assert again['lifecycle_plan']['selection']['operation']=='continue'
     assert again['lifecycle_plan']['selection']['committed_evidence']['session_id']==session['id']
+    assert again['test_placement']['local_execution']=='existing-committed-receipt'
+    assert again['test_placement']['committed_evidence']['session_id']==session['id']
+    assert again['session']['native_apply']==session['native_apply']
     assert [n['key'] for n in again['lifecycle_plan']['graph']['nodes']]==[n['key'] for n in diagnosis['lifecycle_plan']['graph']['nodes']]
     assert git(target,'rev-parse','HEAD')==head
+    if not forward:
+        # Actual exact native session continuation with the test dependency
+        # probe forbidden. A fresh candidate must still refuse before writes.
+        with monkeypatch.context() as mp:
+            for key in ('DEVTOOL_XDG_DIR','XDG_STATE_HOME','XDG_DATA_HOME','PATH'):
+                mp.setenv(key,env[key])
+            def missing(profile):
+                raise p.MissingValidationDependencies(['pytest'])
+            mp.setattr(native,'verify_validation_dependencies',missing)
+            args=native.parser().parse_args(['lifecycle','--package',str(archive),
+                *[x for x in common if x!='--json'],'--result',str(tmp_path/'receipt.json')])
+            package=p.load_bytes(raw,p.sha(raw))
+            rc,continued=native.execute(args,package)
+            assert rc==0 and continued['operation']=='continued'
+            assert continued['session']['id']==session['id']
+            assert continued['session']['native_apply']==session['native_apply']
+            assert git(target,'rev-parse','HEAD')==head
+            other=tmp_path/'independent-primary'
+            subprocess.run(['git','clone','--single-branch','--branch','main',str(primary),str(other)],check=True,capture_output=True)
+            git(other,'remote','set-url','origin','https://github.com/example/showcase-private.git')
+            fresh=tmp_path/'fresh-candidate'
+            args.repo=fresh;args.primary=other;args.approve_prepare=True;args.approve_apply=True
+            with pytest.raises(p.MissingValidationDependencies):
+                native.execute(args,package)
+            assert not fresh.exists() and git(other,'rev-parse','HEAD')==config['base_commit']
+            assert git(target,'rev-parse','HEAD')==head
 
 @pytest.mark.parametrize('count',[60,256,257])
 def test_committed_delta_capacity(tmp_path,count):

@@ -105,13 +105,19 @@ It is additive to the original M00–M50 and UX01–UX07 inventories.
 
 | Milestone | Scope | Source stage |
 |---|---|---|
-| NLS01 | [Current bug triage and confirmed native repair](nls/NLS01_TRIAGE.md) | Private source-complete |
-| NLS02 | [Deletion-capable author, carrier, native proof, transaction and recovery](nls/NLS02_DELETION.md) | Private source-complete |
-| NLS03 | [Existing guarded merge lane, native DAG/events and postmerge policy](nls/NLS03_MERGE.md) | Private source-complete |
-| NLS04 | [Installed Ordenator integration with separate merge approval](nls/NLS04_ORDENATOR.md) | Private source-complete; common admission pending |
-| NLS05 | Consolidated source, exact carrier and fault qualification | Planned |
+| NLS01 | [Current bug triage and confirmed native repair](nls/NLS01_TRIAGE.md) | Merged PR #77 |
+| NLS02 | [Deletion-capable author, carrier, native proof, transaction and recovery](nls/NLS02_DELETION.md) | Merged PR #77 |
+| NLS03 | [Existing guarded merge lane, native DAG/events and postmerge policy](nls/NLS03_MERGE.md) | Merged PR #77 |
+| NLS04 | [Installed Ordenator integration with separate merge approval](nls/NLS04_ORDENATOR.md) | Merged PR #77; runner 4.1.4 |
+| NLS05 | Consolidated source, exact carrier and fault qualification | Merged PR #77 |
+| NLS-HF01 | [Portable permission fixture and native failure diagnostics](nls/NLS_HF01.md) | Local candidate; qualification separate |
+| NLS-HF02 | [Targeted owner validation and committed receipt reuse](nls/NLS_HF02.md) | Cumulative successor; qualification separate |
 
 Keep deletion compatibility admission, source, owner execution, hosted CI/CI24,
 physical Termux and controlled merge/provider acceptance independently bound.
-Do not imply merge approval from general remote approval. NLS05 is next; no
-intermediate project launcher or shared-format promotion is authorized here.
+Do not imply merge approval from general remote approval. PR #77 merged at
+`684591ae5e151a0c441aca161c07c21a0f5c8399`, tree
+`816e83d526bd16386b788625d6c94a88a9975323`. The NLS-HF01 successor
+retains the original failed owner attempt and the successful retry as
+separate evidence. Shared runner qualification and current source acceptance
+remain independent.
