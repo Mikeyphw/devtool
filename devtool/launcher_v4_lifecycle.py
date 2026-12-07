@@ -77,11 +77,24 @@ def operate(args, package):
     require(_git(read_root,'rev-parse',source['source_sha']+'^{tree}')==source['source_tree'],'base tree differs')
     native.prove_post_tree(read_root,manifest,payload,post)
     native.prove_history(read_root,package)
-    placement=native.verify_profile_source(read_root,manifest,payload,package.profile(entry),dependencies=True)
+    profile=package.profile(entry)
+    placement=native.verify_profile_source(read_root,manifest,payload,profile,dependencies=False)
     require(not(args.approve_remote and placement['hosted_modules'] and not args.ci24),
             'hosted deferral requires explicit CI24 observation')
     # Resolve recovery only via the native, source-bound recovery adapter.
-    recovery=recover_package(destination,manifest,payload,post,approved=False) if exists else None
+    failure=None
+    if exists and args.action=='diagnose':
+        from .launcher_v4_failure import observe_failed_apply
+        failure=observe_failed_apply(destination,manifest,payload)
+    try:
+        recovery=recover_package(destination,manifest,payload,post,approved=False) if exists else None
+    except (OSError,ValueError,RuntimeError):
+        if args.action!='diagnose' or failure is None or failure.get('status')!='NATIVE_FAILURE_OBSERVED':
+            raise
+        # Historical cause and present recovery readiness are independent.
+        return 2,{'apply_failure':failure,'preparation':plan,
+                  'recovery':{'status':'BLOCKED','mutation_performed':False,'ready':False},
+                  'snapshot_only':True,'runtime':{'commit':args.runtime_commit,'tree':args.runtime_tree}}
     from .ci24_profiles import discover, select, ICERAVEN
     from .ci24_historical import select as historical_select
     from .ci24_receiver import Profile as EvidenceProfile, validate_transition
@@ -118,6 +131,15 @@ def operate(args, package):
             from .launcher_v4_recovery import committed_artifact
             _,digest=committed_artifact(destination,manifest,payload,candidate_source)
             committed_route={'operation':'adopt','artifact_sha256':digest,'head_sha':candidate_source}
+    # Only an exact, clean, recovered committed operation may continue without
+    # the test interpreter's dependencies. A fresh or ambiguous route retains
+    # all existing dependency checks before preparation/recovery/mutation.
+    reuse=committed_route is not None
+    if not reuse:
+        native.verify_validation_dependencies(profile)
+    placement['local_execution']='existing-committed-receipt' if reuse else 'required-on-apply'
+    if reuse:
+        placement['committed_evidence']=committed_route
     from .launcher_v4_lifecycle_graph import build_plan, reviewed_ci_policy
     policy=reviewed_ci_policy(read_root,manifest,payload,required=args.approve_remote)
     graph=build_plan(args,package,manifest,post,destination,runtime,primary,plan,recovery,placement,ci24,policy,
@@ -125,16 +147,28 @@ def operate(args, package):
     diagnostic={'lifecycle_plan':graph.to_dict(),'ci24_provider':ci24,'preparation':plan,'recovery':recovery,'test_placement':placement,
                 'runtime':{'commit':args.runtime_commit,'tree':args.runtime_tree},
                 'package_protocol':package.protocol,'snapshot_only':args.action=='diagnose'}
-    if args.action=='diagnose': return 0,diagnostic
+    if args.action=='diagnose':
+        if failure is not None: diagnostic['apply_failure']=failure
+        return 0,diagnostic
     graph.preflight_permissions()
     # Attach only after graph admission; diagnosis and rejected permissions
     # remain read-only. Use the same existing EXO subscriber as CLI runs.
     from .native_lifecycle_events import lifecycle_observation
     obs = lifecycle_observation(graph, runtime, destination, primary)
-    from .lifecycle_live import lifecycle_display
+    from .lifecycle_live import lifecycle_display, lifecycle_notice
     with lifecycle_display(obs), obs:
-        for stage in ('startup','runtime','source','preparation-plan','postimage','validation-policy'):
+        for stage in ('startup','runtime','source','preparation-plan','postimage'):
             obs.observed(stage)
+        obs.observed('validation-policy',metadata={'local_selector_count':placement['local_required'],
+                     'hosted_module_count':placement['hosted_modules'],
+                     'local_execution':placement['local_execution']})
+        summary=('Validation: existing committed proof; no local test replay' if reuse else
+                 f"Validation: {placement['local_required']} required local selector(s)/check(s) before commit")
+        if placement['hosted_modules']:
+            summary+=f"; {placement['hosted_modules']} hosted module(s), CI24 acceptance pending"
+        if not lifecycle_notice(summary):
+            import sys
+            print(summary,file=sys.stderr,flush=True)
         if exists:
             obs.observed('recovery-plan')
         obs.observed('ci-policy', status='blocked' if policy['status']=='UNVERIFIED' else 'succeeded',

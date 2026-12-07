@@ -316,6 +316,14 @@ def _ci24(repo: Path, sid: str, args) -> tuple[int,dict]:
         return (0 if result.get('ci_verified') is True else 3), result
 
 
+def verify_validation_dependencies(profile: dict) -> None:
+    """Check executable test prerequisites only when a new apply is required."""
+    import importlib.util
+    missing=[name for name in profile['dependencies'] if importlib.util.find_spec(name) is None]
+    if missing:
+        raise MissingValidationDependencies(missing)
+
+
 def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], profile: dict,
                           *, dependencies: bool = True) -> dict:
     """Review selected paths and the fixed hosted provider before native apply.
@@ -323,7 +331,6 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
     A package cannot supply its own workflow, skip flags or dependency install.
     The existing full CI24 runner collects every test module independently.
     """
-    import importlib.util
     source=manifest['source']['source_sha']
     from . import launcher_v4_package as contract
     deleted=deletion_paths(manifest)
@@ -346,8 +353,7 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
                         and result[0].split()[0] in ('100644','100755')
                         and result[0].split()[1]=='blob','declared unittest module missing from reviewed postimage')
         if dependencies:
-            missing=[name for name in profile['dependencies'] if importlib.util.find_spec(name) is None]
-            if missing: raise MissingValidationDependencies(missing)
+            verify_validation_dependencies(profile)
         return {'local_required':len(manifest['plan']['validation']['tests']),
                 'hosted_modules':0,'hosted_provider':'none','hosted_acceptance':'NOT_APPLICABLE'}
     if profile.get('schema')==contract.RECIPE_SCHEMA:
@@ -375,23 +381,51 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
         return {'local_required':len(contract.recipe_tests(profile,repository)),
                 'hosted_modules':0,'hosted_provider':'none','hosted_acceptance':'NOT_APPLICABLE'}
     modules={x.split('::')[0] for x in profile['local_pytest']}|set(profile['hosted_pytest'])
+    # A complete hosted roster can contain hundreds of modules. Read one
+    # immutable tree, rather than spawning one Git process per unchanged file.
+    unchanged=modules-set(payload)
+    bulk=None
+    if len(unchanged)>=16:
+        from .launcher_v4_author import _git_bytes
+        raw=_git_bytes(repo,'ls-tree','-r','-z',source,'--','tests',limit=8*1024*1024)
+        bulk=set();seen=set()
+        for row in raw.split(b'\0'):
+            if not row: continue
+            metadata,name=row.split(b'\t',1)
+            mode,kind,_=metadata.decode('ascii').split()
+            path=name.decode('utf-8')
+            require(path not in seen,'ambiguous committed test inventory')
+            seen.add(path)
+            if kind=='blob' and mode in ('100644','100755'):
+                bulk.add(path)
     for path in sorted(modules):
         require(path not in deleted, 'declared test module deleted from reviewed postimage')
         if path not in payload:
-            result=_git(repo,'ls-tree',source,'--',path).splitlines()
-            require(len(result)==1 and result[0].split('\t',1)[-1]==path
-                    and result[0].split()[0] in ('100644','100755')
-                    and result[0].split()[1]=='blob','declared test module missing from reviewed postimage')
+            if bulk is not None:
+                require(path in bulk,'declared test module missing from reviewed postimage')
+            else:
+                result=_git(repo,'ls-tree',source,'--',path).splitlines()
+                require(len(result)==1 and result[0].split('\t',1)[-1]==path
+                        and result[0].split()[0] in ('100644','100755')
+                        and result[0].split()[1]=='blob','declared test module missing from reviewed postimage')
     if profile['hosted_provider']==CI24_PROVIDER:
         require(manifest['source']['repository'].casefold()=='mikeyphw/devtool','hosted provider repository differs')
         for path,blob in CI24_BLOBS.items():
             require(path not in payload and path not in deleted and _git(repo,'rev-parse',source+':'+path)==blob,
                     'reviewed hosted provider source differs; no deferral allowed')
     if dependencies:
-        missing=[name for name in profile['dependencies'] if importlib.util.find_spec(name) is None]
-        if missing: raise MissingValidationDependencies(missing)
-    return {'local_required':len(profile['local_pytest']),'hosted_modules':len(profile['hosted_pytest']),
-            'hosted_provider':profile['hosted_provider'],'hosted_acceptance':'PENDING' if profile['hosted_pytest'] else 'NOT_APPLICABLE'}
+        verify_validation_dependencies(profile)
+    local=profile['local_pytest']
+    # Profile v1 is unchanged: these are selector counts, never claims about
+    # pytest case counts or hosted acceptance. Keep the full hosted roster in
+    # the bound package, not the terminal/clipboard result.
+    return {'local_required':len(local),'hosted_modules':len(profile['hosted_pytest']),
+            'hosted_provider':profile['hosted_provider'],'hosted_acceptance':'PENDING' if profile['hosted_pytest'] else 'NOT_APPLICABLE',
+            'local_selectors':list(local),'local_argv':list(manifest['plan']['validation']['tests'][0]['command']),
+            'local_selection_unit':'pytest selector (parameterized cases may expand)',
+            'local_reasons':{selector:('reviewed exact local regression' if '::' in selector else 'reviewed full local module')
+                             for selector in local},
+            'hosted_roster_sha256':sha(contract.canonical(profile['hosted_pytest']))}
 
 
 def execute(args, package: Package) -> tuple[int,dict]:
@@ -518,7 +552,13 @@ def execute(args, package: Package) -> tuple[int,dict]:
         prove_post_tree(repo,m,payload,package.entry(entry)['post_tree'])
         prove_history(repo,package)
         if args.approve_remote: v3.required_ci_preflight(repo,runtime,m)
-        rc=v3.apply_package(repo,runtime,m,{'payload/'+k:v for k,v in payload.items()},False)
+        from .launcher_v4_failure import run_snapshot, observe_failed_apply
+        before=run_snapshot(repo)
+        try:
+            rc=v3.apply_package(repo,runtime,m,{'payload/'+k:v for k,v in payload.items()},False)
+        except v3.NativeCommandRefused as exc:
+            exc.apply_failure=observe_failed_apply(repo,m,payload,before=before,fresh=True)
+            raise
         require(rc==0,'native apply did not complete')
         from .delivery_session import inventory
         head=identity(repo,clean=False)['source_sha']
@@ -594,6 +634,8 @@ def main(argv=None) -> int:
         data={'error_type':'NativeCommandRefused','native_exit':rc,'recovery_required':True,
               **refusal_details(exc,'native-child')}
         data.update(refusal_code='NATIVE_CHILD_FAILED', remediation='Inspect the original native child receipt before retrying.')
+        if getattr(exc,'apply_failure',None) is not None:
+            data['apply_failure']=exc.apply_failure
         if getattr(exc,'hosted_observation',None) is not None:
             data.update(exc.hosted_observation)
         if getattr(exc,'execution_ref',None) is not None: data['execution_ref']=exc.execution_ref

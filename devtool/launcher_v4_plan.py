@@ -59,8 +59,35 @@ def _affected(root: Path, post: str, changed: set[str], test_paths: set[str], pr
     return {p for p in test_paths if deps[p]&seen or p in changed}
 
 
+def _review_node(root: Path, post: str, selector: str, tests: set[str]) -> None:
+    """Validate finite static pytest selectors against the committed postimage.
+
+    A function selector includes all of its parametrizations. Dynamic names,
+    collection plugins, arbitrary flags and implicit module expansion are not
+    admitted by this targeted authoring route. Pytest still owns discovery.
+    """
+    package.require(isinstance(selector,str) and len(selector)<=220
+                    and package.TEST_NODE.fullmatch(selector) and '::' in selector,
+                    'targeted placement requires exact pytest function or method selectors')
+    path,*parts=selector.split('::')
+    package.require(path in tests,'mandatory test module missing or unsupported')
+    try:
+        tree=ast.parse(ci.blob(root,post,path),filename=path)
+    except (SyntaxError,UnicodeError) as exc:
+        raise package.PackageError('unreviewed targeted discovery shape: '+path) from exc
+    body=tree.body
+    if len(parts)==2:
+        classes=[node for node in body if isinstance(node,ast.ClassDef) and node.name==parts[0]]
+        package.require(len(classes)==1,'targeted test class missing or ambiguous')
+        body=classes[0].body
+    functions=[node for node in body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==parts[-1]]
+    package.require(parts[-1].startswith('test_') and len(functions)==1,
+                    'targeted test function missing or ambiguous')
+
+
 def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget: int,
-         dependencies: list[str]|None=None) -> dict:
+         dependencies: list[str]|None=None, targeted: bool=False,
+         reasons: dict[str,str]|None=None) -> dict:
     package.token(base,package.GIT,'base');package.token(post,package.GIT,'post')
     actual=identity(root,clean=True)
     package.require(actual['source_sha']==post and _git(root,'rev-list','--parents','-n','1',post)==post+' '+base,
@@ -75,15 +102,32 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
     tests={p for p,r in rows.items() if p.startswith('tests/') and Path(p).name.startswith('test_') and p.endswith('.py') and r[0] in ('100644','100755') and r[1]=='blob'}
     prod={p for p,r in rows.items() if p.startswith('devtool/') and p.endswith('.py') and r[0] in ('100644','100755') and r[1]=='blob'}
     changed=set(x.decode('utf-8') for x in git_bytes(root,'diff-tree','--no-commit-id','--no-renames','--name-only','-r','-z',base,post).split(b'\0') if x)
-    package.require(changed and all(p in tests for p in mandatory),'mandatory module missing or unsupported')
-    local=set(mandatory)|(changed&tests)
-    package.require(len(local)<=local_budget,'mandatory changed tests exceed local budget; review, never drop them')
-    affected=_affected(root,post,changed,tests,prod)
-    # Byte size is a deterministic scheduling proxy, not a claim of measured
-    # duration. All unselected modules remain mandatory on verified hosted CI.
-    ordered=sorted(affected-local,key=lambda p:(rows[p][3],p))
-    local.update(ordered[:local_budget-len(local)])
-    hosted=tests-local
+    package.require(bool(changed),'empty changed scope')
+    if targeted:
+        package.require(isinstance(reasons,dict) and set(reasons)==set(mandatory)
+                        and all(isinstance(v,str) and 0<len(v.strip())<=240
+                                and all(c.isprintable() for c in v) for v in reasons.values()),
+                        'every targeted selector requires an explicit bounded local reason')
+        for selector in mandatory:
+            _review_node(root,post,selector,tests)
+        local=set(mandatory)
+        package.require(len(local)<=local_budget,'mandatory selectors exceed local budget; review, never drop them')
+        # CI24 owns the complete module roster, including modules from which
+        # a safety-critical node is selected locally. Budget is a ceiling, not
+        # a quota. Never promote a whole module just because it changed.
+        hosted=tests
+    else:
+        package.require(reasons is None,'local reasons require targeted placement')
+        package.require(all(p in tests for p in mandatory),'mandatory module missing or unsupported')
+        local=set(mandatory)|(changed&tests)
+        package.require(len(local)<=local_budget,'mandatory changed tests exceed local budget; review, never drop them')
+        # Legacy module-budget mode retains the existing scheduling policy.
+        affected=_affected(root,post,changed,tests,prod)
+        ordered=sorted(affected-local,key=lambda p:(rows[p][3],p))
+        local.update(ordered[:local_budget-len(local)])
+        hosted=tests-local
+    if targeted:
+        affected=_affected(root,post,changed,tests,prod)
     package.require(hosted and len(hosted)<=1024,'hosted roster outside reviewed package capacity')
     profile={'schema':package.PROFILE_SCHEMA,'dependencies':dependencies or ['pytest'],
              'local_pytest':sorted(local),'hosted_pytest':sorted(hosted),'hosted_provider':provider.id}
@@ -91,11 +135,19 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
     changes=[{'path':p,'action':('delete' if p not in ci.tree_entries(root,post,p) else
                                   'modify' if p in ci.tree_entries(root,base,p) else 'add')} for p in sorted(changed)]
     validation=package.validation_profile(profile,actual['repository'],changes)
-    return {'schema':'devtool.launcher-test-placement.v1','source_sha':base,'post_sha':post,'post_tree':actual['source_tree'],
+    result={'schema':'devtool.launcher-test-placement.v1','source_sha':base,'post_sha':post,'post_tree':actual['source_tree'],
             'provider':provider.id,'local_budget':local_budget,'affected_modules':sorted(affected),
-            'mandatory_modules':sorted(set(mandatory)|(changed&tests)),'module_count':len(tests),
-            'selection_proxy':'committed blob size, not measured duration','profile':profile,'native_validation':validation,
+            'mandatory_modules':sorted({x.split('::')[0] for x in mandatory}|(changed&tests)),
+            'module_count':len(tests),
+            'selection_proxy':'explicit reviewed selectors, no automatic expansion' if targeted else 'committed blob size, not measured duration',
+            'profile':profile,'native_validation':validation,
             'hosted_acceptance':'PENDING','release_qualified':False}
+    if targeted:
+        result.update(selection_mode='targeted',local_selector_count=len(local),hosted_module_count=len(hosted),
+                      local_reasons={key:reasons[key] for key in sorted(local)},
+                      hosted_workflow=provider.workflow_for(),
+                      local_argv=validation['validation']['tests'][0]['command'])
+    return result
 
 
 def main(argv=None):
@@ -103,9 +155,13 @@ def main(argv=None):
     p.add_argument('--repo',required=True,type=Path);p.add_argument('--base',required=True);p.add_argument('--post',required=True)
     p.add_argument('--mandatory',required=True,action='append');p.add_argument('--local-budget',required=True,type=int)
     p.add_argument('--dependency',action='append')
+    p.add_argument('--targeted',action='store_true',help='Use only reviewed exact node selectors; CI24 retains full module coverage')
+    p.add_argument('--local-reason',action='append',nargs=2,metavar=('SELECTOR','REASON'))
     a=p.parse_args(argv)
     try:
-        print(json.dumps(plan(a.repo,a.base,a.post,mandatory=a.mandatory,local_budget=a.local_budget,dependencies=a.dependency),sort_keys=True))
+        reasons=dict(a.local_reason) if a.local_reason is not None else None
+        package.require(a.local_reason is None or len(reasons)==len(a.local_reason),'duplicate local selector reason')
+        print(json.dumps(plan(a.repo,a.base,a.post,mandatory=a.mandatory,local_budget=a.local_budget,dependencies=a.dependency,targeted=a.targeted,reasons=reasons),sort_keys=True))
         return 0
     except (OSError,ValueError,RuntimeError,KeyError,TypeError) as e:
         print('TEST_PLACEMENT_REFUSED: '+str(e),file=sys.stderr);return 2

@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 
@@ -31,11 +32,20 @@ def test_result_exact_exit_and_single_write(tmp_path, monkeypatch, action, state
     assert path.read_bytes() == before
 
 
+@pytest.mark.parametrize('creation_umask', [0o022, 0o077])
 @pytest.mark.parametrize('fault', ['shared', 'symlink', 'overlap', 'filename', 'oversized', 'absent'])
-def test_result_refuses_unsafe_or_absent_channel(tmp_path, monkeypatch, fault):
+def test_result_refuses_unsafe_or_absent_channel(tmp_path, monkeypatch, fault, creation_umask):
     root = tmp_path / 'repo'; root.mkdir()
     parent = (root if fault == 'overlap' else tmp_path) / 'ordenator-fixture'
-    parent.mkdir(mode=0o700 if fault != 'shared' else 0o755)
+    mode = 0o755 if fault == 'shared' else 0o700
+    previous_umask = os.umask(creation_umask)
+    try:
+        parent.mkdir(mode=mode)
+    finally:
+        os.umask(previous_umask)
+    # mkdir applies the process umask; explicitly construct the intended fault.
+    parent.chmod(mode)
+    assert parent.stat().st_mode & 0o777 == mode
     path = parent / (RESULT_NAME if fault != 'filename' else 'wrong.json')
     payload = {'x': 'x' * (1024 * 1024) if fault == 'oversized' else 'x'}
     if fault == 'symlink':

@@ -56,7 +56,7 @@ def record_transaction_intent(repo: Path, transaction_id: str) -> None:
 
 
 def _verified_archived_rollback(repo: Path, root: Path, txid: str, run_id: str,
-                                row: dict[str, Any], tx: dict[str, Any]) -> bool:
+                                row: dict[str, Any], tx: dict[str, Any], *, terminal_failure: bool = False) -> bool:
     """Independently verify a historyless, exact RUN-bound native rollback.
 
     Only the canonical transaction summary is used. No fabricated history,
@@ -72,8 +72,11 @@ def _verified_archived_rollback(repo: Path, root: Path, txid: str, run_id: str,
         gs = tx.get("git_state") or {}
         journal = tx.get("git_recovery") or {}
         original_path = str(root / txid / "transaction.json")
-        if (row.get("dispatch_state") != "dispatched" or row.get("transaction_intents") != [txid]
-                or row.get("repo_root") != str(repo) or row.get("status") != "running"
+        expected_status = ("terminal", "failed") if terminal_failure else ("dispatched", "running")
+        if ((row.get("dispatch_state"), row.get("status")) != expected_status
+                or (terminal_failure and (type(row.get("exit_code")) is not int or row["exit_code"] <= 0))
+                or row.get("transaction_intents") != [txid]
+                or row.get("repo_root") != str(repo)
                 or tx.get("origin_run_id") != run_id or tx.get("status") != "rolled-back"
                 or tx.get("schema_version", 0) < 4 or tx.get("pid") != 0 or tx.get("run_id") != ""
                 or not tx.get("rolled_back_at") or receipt.get("schema_version") != 1
