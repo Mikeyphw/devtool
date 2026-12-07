@@ -166,10 +166,19 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
             raise DeliverySessionError('App push cannot override native credential transport')
         from .github_app import AppInstallationProvider, run_git_authenticated
         bound = _checked(session_id, state_root=state_root)
-        provider = AppInstallationProvider.from_environment()
+        fork_review = bound.get('fork_review')
+        if fork_review is not None:
+            from . import ga05_fork
+            if recovery_intent_id is not None:
+                raise DeliverySessionError('Fork review permits positive push reconciliation only')
+            provider = AppInstallationProvider.from_environment(role=fork_review['fork']['role'])
+        else:
+            provider = AppInstallationProvider.from_environment()
         # First, use a least-privileged read credential for the real remote tip;
         # never infer the changed files from HEAD^ alone in multi-commit pushes.
         read_credential = provider.issue(bound['repository'], 'repository_read')
+        if fork_review is not None:
+            ga05_fork._credential_match(read_credential, fork_review['fork'])
         def read_probe(root, branch):
             return _ls_remote(root,branch,runner=lambda r,argv,timeout:
                 run_git_authenticated(r,argv,read_credential,timeout=timeout))
@@ -184,23 +193,29 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
             confirm_intent(session_id,'push',key,{'head_sha':old},state_root=state_root,optional=True)
             return {'state':'PUSH_VERIFIED','pushed_now':False,'head_sha':old,
                     'repository':bound['repository'],'source_bound':True}
+        if fork_review is not None:
+            ga05_fork.recheck(fork_review)
+            if old is not None:
+                raise DeliverySessionError('Fork review feature branch already exists at another commit')
         if old is not None:
             _assert_nonforce_fast_forward(bound['repo_root'],old,bound['head_sha'])
         needs_workflows=_workflow_changes(bound['repo_root'],old,bound['head_sha'])
         # Even an explicit PR delivery preflight is read-only unless the
         # caller authorizes the mutation. Never mint a write token for preview.
         if not yes:
-            outcome=push(session_id,yes=False,state_root=state_root,
-                         remote_probe=read_probe,auth='auto')
+            outcome=_push_transport(session_id,yes=False,state_root=state_root,
+                         remote_probe=read_probe,app_access=read_credential)
             outcome['workflow_write_scope_required']=needs_workflows
             return outcome
         permission='branch_write_workflows' if needs_workflows else 'branch_write'
         credential = provider.issue(bound['repository'], permission)
+        if fork_review is not None:
+            ga05_fork._credential_match(credential, fork_review['fork'])
         # No new journal intent is recorded if the credential cannot be used
         # by the real native Git transport. Historic DT19 failed this ordering.
         from .github_app import _check_git_argv
-        push_args = _push_argv(bound['head'], create_only=old is None and (recovery_intent_id is not None or bound.get("reviewed_merge") is not None),
-                               reviewed_source=bound["head_sha"] if bound.get("reviewed_merge") is not None else None)
+        push_args = _push_argv(bound['head'], create_only=old is None and (recovery_intent_id is not None or bound.get("reviewed_merge") is not None or fork_review is not None),
+                               reviewed_source=bound["head_sha"] if bound.get("reviewed_merge") is not None or fork_review is not None else None)
         _check_git_argv(push_args, credential.capability)
         if old is None and recovery_intent_id is not None and prior_branch_absent:
             # Probe actual receive-pack/auth with a nonmutating Git dry run
@@ -224,16 +239,33 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
         def app_git_push(root,branch):
             if branch != bound['head']:
                 raise DeliverySessionError('App recovery branch changed')
-            return run_git_authenticated(root,push_args,credential,timeout=150)
-        result=push(session_id,yes=yes,state_root=state_root,remote_probe=app_remote_probe,
-                    git_push=app_git_push,auth='auto',recovery_intent_id=recovery_intent_id,
+            options = {'fork_review':fork_review} if fork_review is not None else {}
+            return run_git_authenticated(root,push_args,credential,timeout=150,**options)
+        result=_push_transport(session_id,yes=yes,state_root=state_root,remote_probe=app_remote_probe,
+                    git_push=app_git_push,app_access=credential,recovery_intent_id=recovery_intent_id,
                     prior_process_finished=prior_process_finished, prior_branch_absent=prior_branch_absent)
         result['credential']=credential.public_receipt()
         result['workflow_change_permission_required']=needs_workflows
         return result
     if auth != 'auto':
         raise DeliverySessionError('Unsupported GitHub push authentication mode')
+    return _push_transport(session_id, yes=yes, state_root=state_root, remote_probe=remote_probe,
+                           git_push=git_push, recovery_intent_id=recovery_intent_id,
+                           prior_process_finished=prior_process_finished, prior_branch_absent=prior_branch_absent)
+
+
+def _push_transport(session_id, *, yes=False, state_root=None, remote_probe=_ls_remote,
+                    git_push=None, app_access=None, recovery_intent_id=None,
+                    prior_process_finished=False, prior_branch_absent=False):
     item=_checked(session_id,state_root=state_root)
+    fork_review=item.get('fork_review')
+    if fork_review is not None:
+        from . import ga05_fork
+        if app_access is None or recovery_intent_id is not None:
+            raise DeliverySessionError('Fork review requires scoped App transport and positive reconciliation')
+        ga05_fork._credential_match(app_access, fork_review['fork'])
+        if yes and git_push is None:
+            raise DeliverySessionError('Fork review requires native exact App push transport')
     key=f"{item['repository']}:refs/heads/{item['head']}:{item['head_sha']}"
     current=remote_probe(item['repo_root'],item['head'])
     if item.get('reviewed_merge') is not None and current != item['head_sha']:
@@ -245,6 +277,10 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
         confirm_intent(session_id,'push',key,{'head_sha':current},state_root=state_root,optional=True)
         return {'state':'PUSH_VERIFIED','pushed_now':False,'head_sha':current,
                 'repository':item['repository'],'source_bound':True}
+    if fork_review is not None:
+        ga05_fork.recheck(fork_review)
+        if current is not None:
+            raise DeliverySessionError('Fork review feature branch already exists at another commit')
     if current is not None:
         if recovery_intent_id is not None and prior_branch_absent:
             raise DeliverySessionError('Previously absent branch now exists at an unexpected commit')
@@ -438,17 +474,27 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
     base_repo = _slug(item.get('base_repository') or slug)
     head_repo = _slug(item.get('head_repository') or slug)
     pinned_base = item.get('base_sha')
+    fork_review = item.get('fork_review')
+    if fork_review is not None:
+        from . import ga05_fork
+        if auth != 'app' or recovery_intent_id:
+            raise DeliverySessionError('Fork review requires scoped App PR transport and positive reconciliation')
     if auth == 'app':
         from .github_app import make_app_client
     if client is None:
         if auth == 'app':
-            client = make_app_client(base_repo,'pr_create')
+            client = (make_app_client(base_repo, 'pr_create' if yes else 'pr_read',
+                                      role=ga05_fork.target(fork_review)['role']) if fork_review is not None
+                      else make_app_client(base_repo,'pr_create'))
         else:
             token, _ = resolve_token(auth)
             client = GitHubActionsClient(token)
     head_client = (make_app_client(head_repo,'repository_read',role='head')
                    if auth == 'app' and head_repo.casefold()!=base_repo.casefold()
                    else client)
+    if fork_review is not None:
+        ga05_fork.verify_client(client, ga05_fork.target(fork_review))
+        ga05_fork.verify_client(head_client, fork_review['fork'])
     remote = _pr_head_after_push(head_client, head_repo, head, sha, item.get('remote_verified') is True)
     if remote != sha:
         raise DeliverySessionError('Remote branch is missing or has different SHA; push/reconcile first')
@@ -456,8 +502,11 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
     if pinned_base is not None and base_tip != pinned_base:
         raise DeliverySessionError('Base branch drift: pinned upstream commit differs')
     def inventory_read() -> list[dict[str, Any]]:
-        if item.get('reviewed_merge') is not None:
+        if item.get('reviewed_merge') is not None or fork_review is not None:
             rows = pull_requests(client, base_repo, head, base, head_repository=head_repo, inventory_state='all')
+            if fork_review is not None:
+                for row in rows:
+                    ga05_fork.verify_pr_identity(fork_review, row)
             if any(row.get('state') != 'open' for row in rows):
                 raise DeliverySessionError('Reviewed merge branch has historical PR disposition; no new PR')
             return rows
@@ -472,9 +521,14 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
                 (h.get('repo') or {}).get('full_name','').casefold() == head_repo.casefold() and
                 b.get('ref') != base):
                 raise DeliverySessionError('Existing open PR targets another base; manual reconciliation required')
-        found = [_pr_match(x, base_repo, head, base, sha,
-                           head_repository=head_repo, base_sha=pinned_base) for x in inventory]
-        found = [x for x in found if x is not None]
+        found = []
+        for entry in inventory:
+            match = _pr_match(entry, base_repo, head, base, sha,
+                              head_repository=head_repo, base_sha=pinned_base)
+            if match is not None:
+                if fork_review is not None and type(entry.get('draft')) is bool:
+                    match['draft'] = entry['draft']
+                found.append(match)
         if len(found) > 1:
             raise DeliverySessionError('Multiple matching PRs; refuse ambiguous reconciliation')
         return found
@@ -528,7 +582,7 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
             raise DeliverySessionError('Previous PR creation outcome unresolved or historically confirmed; reconcile, do not retry')
         return {'state':'PR_RECONCILIATION_REQUIRED','created_now':False,'head_sha':sha,
                 'intent_id':pending['id'],'attempt':pending['attempt'],'request_sha256':pending['request_sha256'],
-                'successor_permitted':pending['attempt']==1 and pending['state']=='unresolved' and pinned_base is not None}
+                'successor_permitted':fork_review is None and pending['attempt']==1 and pending['state']=='unresolved' and pinned_base is not None}
     if recovery_intent_id and (not yes or not prior_process_finished or not pending or pending['id']!=recovery_intent_id or pending['attempt']!=1 or pending['state']!='unresolved' or pinned_base is None):
         raise DeliverySessionError('PR recovery requires explicit approval, original unresolved intent, exact pinned base and completed prior process; no third attempt')
     if (prior_process_finished or acknowledge_original_request) and not recovery_intent_id:
@@ -583,9 +637,17 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
         intent=record_intent(session_id,'pr_create',key,approved=True,state_root=state_root,request_sha256=request_digest)
     if not intent['new']:
         raise DeliverySessionError('Previous PR creation outcome unresolved; reconcile, do not retry')
+    if fork_review is not None:
+        ga05_fork.recheck(fork_review)
+        ga05_fork.verify_client(client, ga05_fork.target(fork_review))
+        ga05_fork.verify_client(head_client, fork_review['fork'])
     response = _github_request(client, 'POST', f'/repos/{base_repo}/pulls', payload)
     if not isinstance(response, dict):
         raise DeliverySessionError('PR creation returned non-object; outcome uncertain')
+    if fork_review is not None:
+        ga05_fork.verify_pr_identity(fork_review, response)
+        if response.get('draft') is not True:
+            raise DeliverySessionError('PR response did not prove draft creation; reconcile manually')
     created = _pr_match(response, base_repo, head, base, sha,
                         head_repository=head_repo, base_sha=pinned_base)
     if created is None:
@@ -595,8 +657,8 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
             pinned_base is not None and _remote_head(client, base_repo, base) != pinned_base):
         raise DeliverySessionError('Remote source or pinned base moved after PR POST; reconcile without retry')
     verified = observe_matches(created_number=created['number'])
-    if len(verified) != 1:
-        raise DeliverySessionError('PR POST accepted but independent source verification pending')
+    if len(verified) != 1 or (fork_review is not None and verified[0].get('draft') is not True):
+        raise DeliverySessionError('PR POST accepted but independent source/draft verification pending')
     confirm_intent(session_id,'pr_create',key,{'head_sha':sha,'pr_number':created['number']},state_root=state_root)
     record_pr_observation(session_id, verified[0], state_root=state_root)
     return {'state': 'PR_VERIFIED', 'created_now': True, **verified[0]}
@@ -620,6 +682,42 @@ def _ci_candidate(run: dict[str, Any], item: Mapping[str, Any],
         return None
     if (run.get('repository') or {}).get('full_name', item['repository']).lower() != item['repository'].lower():
         return None
+    review = item.get('fork_review')
+    if review is not None:
+        from .ga05_fork import target
+        base, head = target(review), review['fork']
+        for key, expected in (('repository', base), ('head_repository', head)):
+            row = run.get(key)
+            if (not isinstance(row, dict) or type(row.get('id')) is not int
+                    or row['id'] != expected['repository_id']
+                    or row.get('full_name', '').casefold() != expected['repository'].casefold()):
+                return None
+        if (run.get('event') != 'pull_request' or not pr_info
+                or type(run.get('run_attempt')) is not int or run['run_attempt'] < 1):
+            return None
+        associations = run.get('pull_requests')
+        if not isinstance(associations, list):
+            return None
+        if associations:
+            def bound_pr(pr):
+                if not isinstance(pr, dict) or pr.get('number') != pr_info['number']:
+                    return False
+                for key, expected, ref, sha in (
+                    ('head', head, item['head'], item['head_sha']),
+                    ('base', base, item['base'], item['base_sha'])):
+                    side = pr.get(key)
+                    if not isinstance(side, dict):
+                        return False
+                    repo = side.get('repo')
+                    if (not isinstance(repo, dict) or type(repo.get('id')) is not int
+                            or repo['id'] != expected['repository_id']
+                            or side.get('ref') != ref or side.get('sha') != sha):
+                        return False
+                return True
+            if len(associations) != 1 or not bound_pr(associations[0]):
+                return None
+        elif not merge_sha or run.get('head_sha') != merge_sha:
+            return None
     event = run.get('event')
     sha = str(run.get('head_sha') or '').lower()
     branch = str(run.get('head_branch') or '')
@@ -718,14 +816,39 @@ def observe_ci(session_id: str, *, required: tuple[str,...] = (),
         from .github_app import make_app_client
     if client is None:
         if auth == 'app':
-            client = make_app_client(base_repo,'checks_read')
+            if item.get('fork_review') is not None:
+                from .ga05_fork import target
+                client = make_app_client(base_repo, 'checks_evidence', role=target(item['fork_review'])['role'])
+            else:
+                client = make_app_client(base_repo,'checks_read')
         else:
             token, _ = resolve_token(auth)
             client = GitHubActionsClient(token)
     head_client = (make_app_client(head_repo,'repository_read',role='head')
                    if auth == 'app' and head_repo.casefold()!=base_repo.casefold()
                    else client)
+    fork_review = item.get('fork_review')
+    if fork_review is not None:
+        from . import ga05_fork
+        if auth == 'app':
+            ga05_fork.verify_client(client, ga05_fork.target(fork_review))
+            ga05_fork.verify_client(head_client, fork_review['fork'])
     pr_info = item.get('pr')
+    if fork_review is not None:
+        from .ga05_fork import target_policy
+        if not pr_info or required_event != 'pull_request' or not strict_registration:
+            raise DeliverySessionError('Fork CI requires a bound PR and strict registration')
+        def fork_policy_guard():
+            policy, _ = target_policy(client, fork_review)
+            if (policy.sha256 != policy_sha256 or tuple(policy.names) != required
+                    or policy.workflow_ids != workflow_ids):
+                raise DeliverySessionError('Fork CI requires the exact reviewed target policy')
+        original_guard = policy_guard
+        def policy_guard():
+            if original_guard is not None:
+                original_guard()
+            fork_policy_guard()
+        fork_policy_guard()
     if pr_info and pr_info.get('head_sha') != item['head_sha']:
         raise DeliverySessionError('Saved PR provenance is stale')
     registrar = None
@@ -779,6 +902,8 @@ def observe_ci(session_id: str, *, required: tuple[str,...] = (),
         if not pr_info:
             return None, None
         live = client._get(f"/repos/{item['repository']}/pulls/{pr_info['number']}")
+        if fork_review is not None:
+            ga05_fork.verify_pr_identity(fork_review, live)
         verified = _pr_match(live, base_repo, item['head'], item['base'], item['head_sha'],
                              head_repository=head_repo, base_sha=item.get('base_sha'))
         if not verified or verified['number'] != pr_info['number']:

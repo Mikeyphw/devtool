@@ -148,7 +148,8 @@ def detached_worktree(root: Path, destination: Path, commit: str, tree: str, *,
             raise PreparationError('RUNTIME_WORKTREE_RESULT_UNVERIFIED')
 
 
-def candidate_worktree(root: Path, destination: Path, pinned: dict[str,str], *, approved: bool) -> dict[str, Any]:
+def candidate_worktree(root: Path, destination: Path, pinned: dict[str,str], *, approved: bool,
+                       source_guard: Callable[[], None] | None = None) -> dict[str, Any]:
     """Create or inspect one separate named feature worktree, never switch/reset."""
     root=preflight._regular_root(root,'candidate source')
     destination=canonical_host_path(destination)
@@ -183,8 +184,12 @@ def candidate_worktree(root: Path, destination: Path, pinned: dict[str,str], *, 
         return {'disposition':'CREATE_EXISTING_BRANCH' if exact else 'CREATE_FEATURE_BRANCH','mutation_performed':False,'expected':pinned}
     plan=observe_candidate()
     if not approved or not plan['disposition'].startswith('CREATE_'):
+        if source_guard is not None:
+            source_guard()
         return plan
     with SingleRunLock(root,command='native-candidate-prepare',run_id=uuid4().hex):
+        if source_guard is not None:
+            source_guard()
         if observe_candidate()!=plan:
             raise PreparationError('CANDIDATE_PREPARATION_RACE')
         if not destination.parent.is_dir():

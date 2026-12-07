@@ -68620,6 +68620,34 @@
     },
     {
       "aliases": [],
+      "canonical": "--auth",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [
+          "auto",
+          "env",
+          "gh",
+          "none",
+          "app"
+        ],
+        "dest": "auth",
+        "help": "GitHub authentication source for read-only qualification",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "delivery",
+          "session",
+          "report"
+        ],
+        "required": false
+      },
+      "scope": "delivery session report",
+      "sensitive": false,
+      "stable_id": "cli.option.delivery.session.report.auth",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
       "canonical": "--id",
       "config_field_id": null,
       "metadata": {
@@ -100025,6 +100053,29 @@
                                 "nargs": null,
                                 "option_strings": [
                                   "--regression-request-id"
+                                ],
+                                "required": false,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": [
+                                  "auto",
+                                  "env",
+                                  "gh",
+                                  "none",
+                                  "app"
+                                ],
+                                "const": null,
+                                "default": "auto",
+                                "dest": "auth",
+                                "group": null,
+                                "help": "GitHub authentication source for read-only qualification",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--auth"
                                 ],
                                 "required": false,
                                 "type": null

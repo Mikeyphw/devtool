@@ -2240,6 +2240,7 @@ Read-only delivery evidence report
 | `--id DELIVERY_ID` | Exact 32-character session ID Required. |
 | `--json` | Emit machine-readable result |
 | `--regression-request-id REGRESSION_REQUEST_ID` | Read-only qualification against a correlated Actions dispatch request |
+| `--auth AUTH` | GitHub authentication source for read-only qualification Choices: auto, env, gh, none, app |
 
 ### `devtool delivery session push`
 

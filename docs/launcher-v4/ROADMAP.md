@@ -110,8 +110,8 @@ It is additive to the original M00–M50 and UX01–UX07 inventories.
 | NLS03 | [Existing guarded merge lane, native DAG/events and postmerge policy](nls/NLS03_MERGE.md) | Merged PR #77 |
 | NLS04 | [Installed Ordenator integration with separate merge approval](nls/NLS04_ORDENATOR.md) | Merged PR #77; runner 4.1.4 |
 | NLS05 | Consolidated source, exact carrier and fault qualification | Merged PR #77 |
-| NLS-HF01 | [Portable permission fixture and native failure diagnostics](nls/NLS_HF01.md) | Local candidate; qualification separate |
-| NLS-HF02 | [Targeted owner validation and committed receipt reuse](nls/NLS_HF02.md) | Cumulative successor; qualification separate |
+| NLS-HF01 | [Portable permission fixture and native failure diagnostics](nls/NLS_HF01.md) | Superseded by cumulative HF02; not owner-applied |
+| NLS-HF02 | [Targeted owner validation and committed receipt reuse](nls/NLS_HF02.md) | Merged PR #78; native/hosted acceptance separate |
 
 Keep deletion compatibility admission, source, owner execution, hosted CI/CI24,
 physical Termux and controlled merge/provider acceptance independently bound.
@@ -121,3 +121,10 @@ Do not imply merge approval from general remote approval. PR #77 merged at
 retains the original failed owner attempt and the successful retry as
 separate evidence. Shared runner qualification and current source acceptance
 remain independent.
+
+PR #78 merged at `a90fb57ea802d52b6473347306f57ac07f5ce261`, tree
+`8ad4bddb078928ef394b70c211e3d87b2b2dfb60`. Its original PR head
+`494b9aa4b24cb9f3dabae2b269f4e6fa87adf94e` had 7 successful workflows,
+CI24 run 47861277304 with all 24 shards and aggregate successful. Four
+post-merge workflows passed; hosted artifact contents and physical/release
+acceptance are separate. Continue unified [W5](../DEVTOOL_W5_FORK_LIFECYCLE.md).

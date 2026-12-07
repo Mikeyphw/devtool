@@ -450,13 +450,23 @@ def _check_git_argv(argv: list[str], capability: str) -> None:
 
 
 def run_git_authenticated(repo: str | Path, argv: list[str], access: InstallationAccess,
-                          *, timeout: float = 150) -> subprocess.CompletedProcess[str]:
+                          *, timeout: float = 150, fork_review: Mapping[str, Any] | None = None) -> subprocess.CompletedProcess[str]:
     """One exact native Git operation with an ephemeral fd-backed AskPass token."""
     repo = Path(repo).resolve()
     _https_origin(repo, access.repository)
     _check_git_argv(argv, access.capability)
     exact_merge = argv[0] == 'push' and re.fullmatch(r'[0-9a-f]{40}', argv[-1].split(':', 1)[0])
-    if exact_merge:
+    if fork_review is not None:
+        from .ga05_fork import normalize, verify_checkout, recheck, _credential_match
+        review = normalize(fork_review)
+        feature = review['feature']; destination = 'refs/heads/' + feature['branch']
+        if (not exact_merge or argv != ['push', '--porcelain', '--force-with-lease='+destination+':',
+                                        'origin', feature['commit']+':'+destination]):
+            raise GitHubAppError('APP_GIT_FORK_REVIEW_CREATE_ONLY_REQUIRED')
+        _credential_match(access, review['fork'])
+        verify_checkout(repo, review)
+        recheck(review)
+    elif exact_merge:
         from .native_repository import identity
         from .native_runtime_preflight import _git
         source, destination = argv[-1].split(':', 1)

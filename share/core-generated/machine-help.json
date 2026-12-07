@@ -40234,6 +40234,24 @@
           "spellings": [
             "--regression-request-id"
           ]
+        },
+        {
+          "choices": [
+            "auto",
+            "env",
+            "gh",
+            "none",
+            "app"
+          ],
+          "dest": "auth",
+          "help": "GitHub authentication source for read-only qualification",
+          "hidden": false,
+          "id": "cli.option.delivery.session.report.auth",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--auth"
+          ]
         }
       ],
       "path": [
@@ -43214,7 +43232,7 @@
       "summary": "M7 credential health and guided recovery"
     }
   ],
-  "digest": "64eb59038bb8a5d719512e3c202be1dac4eef0e5c4f6757bf62cc1918d9bb910",
+  "digest": "303095b115211f47cd34df88734790b204e79c7e2e9e41a8750218b3f3eefaab",
   "kind": "devtool.machine-help",
   "parser_parity": {
     "covered": [
@@ -43802,7 +43820,7 @@
     "registry_command_count": 442
   },
   "performance_budget_ms": 5000,
-  "registry_digest": "7c8421a90520e741e4e39e2b136053b01b96ec5b46b4a1f7e1e2a0cb798afd3c",
+  "registry_digest": "88812df0415938470206765f7516516729abc7ee256a5fc08dffda28c4051dd1",
   "registry_schema_version": 1,
   "schema_version": 1
 }

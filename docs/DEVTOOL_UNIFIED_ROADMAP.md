@@ -403,3 +403,11 @@ Hotfix of RICH-U-C01; no new original overlay identity. Continue existing PR56 f
 ### W4 Textual parity — same-PR subordinate repair
 
 `RICH-U-C01-F04-HF06` continues PR #56 from the exact HF05 published head `8409f9d1b9cc637bcc3c5abaa99e106f7406b5b6`. The explicit Textual GitHub page shares native workflow, exact-attempt job and log operations with Rich and adds a read-only native PR-session view. Preserve native mutation confirmation, selection identity, safe paging, search and compact portrait layout. See the W4 acceptance guide. No original milestone or acceptance verdict is promoted solely by this source change.
+
+### W5 — native fork lifecycle candidate
+
+Merged PR #78 is the source baseline; [W5 / GA-05](DEVTOOL_W5_FORK_LIFECYCLE.md)
+uses the original native session, scoped App transport and shared presentation.
+The original GA-05 contract, W3/W4 residual acceptance, device and release
+gates remain unchanged. This candidate does not attest its own owner or hosted
+acceptance.

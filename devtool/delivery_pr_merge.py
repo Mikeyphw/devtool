@@ -126,7 +126,7 @@ def _rules(client, binding, branch):
     return journal._digest({'protected': protected, 'effective': rules, 'rulesets': reviewed})
 
 
-def _open_plan(client, binding, root):
+def _open_plan(client, binding, root, fork_review=None):
     rid, info = _repo(client, binding)
     _require(info.get('allow_merge_commit') is True and info.get('archived') is False
              and info.get('disabled') is False and (info.get('permissions') or {}).get('push') is True,
@@ -143,7 +143,11 @@ def _open_plan(client, binding, root):
              and _remote_head(client, slug, binding['head']) == binding['head_sha'], 'Remote branch drift')
     synthetic = _commit(client, binding, pr.get('merge_commit_sha'))
     rules = _rules(client, binding, branch)
-    policy = load_policy(root, expected_repository=slug, expected_base=binding['base'])
+    if fork_review is not None:
+        from .ga05_fork import target_policy
+        policy, _ = target_policy(client, fork_review)
+    else:
+        policy = load_policy(root, expected_repository=slug, expected_base=binding['base'])
     from .ci24_profiles import select, bind
     profile = select(root, binding['head_sha'], slug)
     bind(root, binding['head_sha'], profile)
@@ -252,6 +256,9 @@ def _run(operation, sid, root, binding, record, *, approved, expected_plan,
         rid, _ = _repo(client, binding)
         live = _pr(client, binding, rid)
         complete(metadata={'session_id': sid, 'head_sha': binding['head_sha']})
+    if record.get('fork_review') is not None:
+        from .ga05_fork import target
+        _require(rid == target(record['fork_review'])['repository_id'], 'Fork merge provider numeric identity drift')
     key = journal.pr_merge_key(record)
     previous = [x for x in record['intents'] if x['operation'] == 'pr_merge']
     if previous:
@@ -289,7 +296,7 @@ def _run(operation, sid, root, binding, record, *, approved, expected_plan,
     if operation in ('merge-status', 'postmerge') or previous:
         return {**result, 'state': 'MERGE_RECONCILIATION_REQUIRED' if previous else 'MERGE_NOT_OBSERVED'}
     with obs.boundary('merge-plan') as complete:
-        plan, policy = _open_plan(client, binding, root)
+        plan, policy = _open_plan(client, binding, root, **({'fork_review': record['fork_review']} if record.get('fork_review') is not None else {}))
         digest = journal._digest(plan)
         complete(metadata={'session_id': sid, 'head_sha': binding['head_sha']})
     result.update(plan_sha256=digest, plan=plan, state='MERGE_PLAN_REQUIRES_FRESH_QUALIFICATION')
@@ -301,9 +308,12 @@ def _run(operation, sid, root, binding, record, *, approved, expected_plan,
         _require(record.get('resumable') is True, 'Existing session mutations require reconciliation')
         complete(metadata={'session_id': sid})
     def guard():
-        current, _ = _binding(sid, root, state_root)
+        current, latest_record = _binding(sid, root, state_root)
+        if latest_record.get('fork_review') is not None:
+            from .ga05_fork import verify_session
+            verify_session(latest_record, latest_record['fork_review'], remote=True)
         _require(current == binding, 'Native merge source binding drift')
-        fresh, _ = _open_plan(client, binding, root)
+        fresh, _ = _open_plan(client, binding, root, **({'fork_review': latest_record['fork_review']} if latest_record.get('fork_review') is not None else {}))
         _require(fresh == plan, 'Merge plan or provider policy drift')
     def required_ci():
         ci = observe_ci(sid, required=policy.names, workflow_ids=policy.workflow_ids,
@@ -368,7 +378,7 @@ def _run(operation, sid, root, binding, record, *, approved, expected_plan,
         for row in final_ci['runs']:
             remote = client.get_run(binding['repository'], row['id'])
             branch = remote.get('head_branch')
-            match = _ci_candidate(remote, binding, {'number': binding['number']},
+            match = _ci_candidate(remote, {**binding, **({'fork_review':record['fork_review']} if record.get('fork_review') is not None else {})}, {'number': binding['number']},
                                   plan['synthetic_merge_sha'])
             identity = dict(identity=row['id'], attempt=row['attempt'], wid=row['workflow_id'],
                             head=row['head_sha'], branch=branch)
