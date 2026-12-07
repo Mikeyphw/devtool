@@ -174,6 +174,12 @@ def _read(path: Path) -> dict[str, Any]:
         for item in publications
     ):
         raise DeliverySessionError("Invalid Check publication journal")
+    if 'fork_review' in raw:
+        from .ga05_fork import normalize
+        try:
+            normalize(raw['fork_review'])
+        except (ValueError, RuntimeError, TypeError, KeyError) as exc:
+            raise DeliverySessionError('Invalid native fork review journal') from exc
     return raw
 
 
@@ -238,7 +244,8 @@ def _identity(repo: Path, *, head: str | None, base: str,
 def plan(repo: Path, *, base: str = "main", head: str | None = None,
          overlay: Path | None = None, base_repository: str | None = None,
          head_repository: str | None = None, base_sha: str | None = None,
-         reviewed_merge: Mapping[str, Any] | None = None) -> dict[str, Any]:
+         reviewed_merge: Mapping[str, Any] | None = None,
+         fork_review: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Read-only source inspection. Does not create a journal or mutate Git."""
     result = _identity(Path(repo), head=head, base=base,
                        base_repository=base_repository, head_repository=head_repository,
@@ -249,7 +256,7 @@ def plan(repo: Path, *, base: str = "main", head: str | None = None,
     # fork delivery *before* session creation. M4/M5 still own write authority.
     from .github_relationships import guard_delivery_plan, RelationshipRefused
     try:
-        ga02_guard = guard_delivery_plan(
+        ga02_guard = None if fork_review is not None else guard_delivery_plan(
             head_repository=result["head_repository"],
             base_repository=result["base_repository"],
             head_branch=result["head"], base_branch=result["base"],
@@ -270,6 +277,11 @@ def plan(repo: Path, *, base: str = "main", head: str | None = None,
             raise DeliverySessionError('Reviewed merge session binding differs')
         verify_checkout(Path(result['repo_root']), binding)
         result['reviewed_merge'] = binding
+    if fork_review is not None:
+        from .ga05_fork import verify_session
+        if overlay is not None:
+            raise DeliverySessionError('Fork review cannot rebind an overlay')
+        result['fork_review'] = verify_session(result, dict(fork_review), remote=True)
     if overlay is not None:
         supplied = Path(overlay).expanduser()
         if supplied.is_symlink():
@@ -292,20 +304,25 @@ def start(repo: Path, *, base: str = "main", head: str | None = None,
           overlay: Path | None = None, state_root: Path | None = None,
           base_repository: str | None = None, head_repository: str | None = None,
           base_sha: str | None = None,
-          reviewed_merge: Mapping[str, Any] | None = None) -> dict[str, Any]:
+          reviewed_merge: Mapping[str, Any] | None = None,
+          fork_review: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Create a PLANNED session only. No overlay or remote operation executes."""
     inspected = plan(repo, base=base, head=head, overlay=overlay,
                      base_repository=base_repository, head_repository=head_repository,
-                     base_sha=base_sha, reviewed_merge=reviewed_merge)
+                     base_sha=base_sha, reviewed_merge=reviewed_merge, fork_review=fork_review)
     folder = _state_root(state_root)
     with _locked(folder):
         if reviewed_merge is not None:
             from .native_merge_delivery import verify_checkout
             verify_checkout(Path(inspected['repo_root']), inspected['reviewed_merge'])
-        if reviewed_merge is not None or len(_git(Path(inspected['repo_root']), 'rev-list', '--parents', '-n', '1', inspected['head_sha']).split()) > 2:
-            existing = _reviewed_merge_session(folder, inspected, state_root=state_root)
-            if existing is not None:
-                return _public(existing)
+        if fork_review is not None:
+            from .ga05_fork import verify_session
+            verify_session(inspected, inspected['fork_review'], remote=True)
+        # A bound branch must never acquire a second ordinary session that
+        # drops its review. Keep legacy ordinary-to-ordinary behavior.
+        existing = _reviewed_merge_session(folder, inspected, state_root=state_root)
+        if existing is not None:
+            return _public(existing)
         identity = uuid.uuid4().hex
         path = _path(folder, identity)
         if path.exists() or path.is_symlink():
@@ -323,6 +340,8 @@ def start(repo: Path, *, base: str = "main", head: str | None = None,
                   "remote_verified": False, "release_qualified": False}
         if reviewed_merge is not None:
             record['reviewed_merge'] = inspected['reviewed_merge']
+        if fork_review is not None:
+            record['fork_review'] = inspected['fork_review']
         _write(path, record)
     return _public(record)
 
@@ -352,12 +371,12 @@ def _reviewed_merge_session(folder: Path, inspected: Mapping[str, Any], *, state
             if (record['repository'].casefold() != inspected['repository'].casefold()
                     or record['head'] != inspected['head']):
                 continue
-            if 'reviewed_merge' in record or 'reviewed_merge' in inspected:
+            if any(k in record or k in inspected for k in ('reviewed_merge', 'fork_review')):
                 matches.append(record)
     if not matches:
         return None
-    if (len(matches) != 1 or 'reviewed_merge' not in inspected
-            or matches[0].get('reviewed_merge') != inspected['reviewed_merge']
+    if (len(matches) != 1 or not any(k in inspected for k in ('reviewed_merge', 'fork_review'))
+            or any(matches[0].get(k) != inspected.get(k) for k in ('reviewed_merge', 'fork_review'))
             or any(matches[0].get(k) != inspected.get(k) for k in
                    ('repo_root', 'git_dir', 'head_sha', 'base', 'base_sha', 'head_repository', 'base_repository'))):
         raise DeliverySessionError('Existing merge delivery session requires reconciliation; no new journal')
@@ -373,7 +392,7 @@ def _public(record: Mapping[str, Any]) -> dict[str, Any]:
         "base_repository": record.get("base_repository", record["repository"]),
         "base_sha": record.get("base_sha"),
     } | {
-        key: record[key] for key in ("pr", "ci", "native_apply", "check_publications", "reviewed_merge") if key in record
+        key: record[key] for key in ("pr", "ci", "native_apply", "check_publications", "reviewed_merge", "fork_review") if key in record
     }
 
 
@@ -468,6 +487,8 @@ def recover_pr_intent(identity: str, key: str, prior_intent_id: str, *, approved
     folder=_state_root(state_root,identity=identity)
     with _locked(folder):
         path=_path(folder,identity);record=_read(path)
+        if 'fork_review' in record:
+            raise DeliverySessionError('Fork review permits positive PR reconciliation only')
         matches=_pr_intent_group(record,key)
         if len(matches)!=1 or matches[0].get('id')!=prior_intent_id or matches[0].get('state')!='unresolved':
             raise DeliverySessionError('Original unresolved PR intent missing or successor already recorded; no further POST')
@@ -534,6 +555,9 @@ def _status_record(record: dict[str, Any], *, inspect_git: bool = True) -> dict[
                 if (record['base_sha'] != record['reviewed_merge']['base_commit']
                         or record['base'] != record['reviewed_merge']['base_branch']):
                     raise DeliverySessionError('Reviewed merge base binding drifted')
+            if 'fork_review' in record:
+                from .ga05_fork import verify_session
+                verify_session(record, record['fork_review'])
         except (RuntimeError, ValueError, OSError):
             result["source_binding"] = "unavailable"
         result["resumable"] = bool(result["resumable"] and result["source_binding"] == "matching")
@@ -691,6 +715,13 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
             verify_checkout(Path(record['repo_root']), record['reviewed_merge'])
             if record['base_sha'] != record['reviewed_merge']['base_commit']:
                 raise DeliverySessionError('Reviewed merge base binding drifted')
+        if 'fork_review' in record:
+            if operation not in ('push', 'pr_create', 'pr_merge'):
+                raise DeliverySessionError('Operation not admitted by the fork review write lane')
+            from .ga05_fork import verify_session, target
+            verified = verify_session(record, record['fork_review'], remote=True)
+            if operation == 'pr_merge' and (verified['mode'] != 'sync' or merge_repository_id != target(verified)['repository_id']):
+                raise DeliverySessionError('Fork merge repository identity or supported lane differs')
         if any(c.get("phase") != "confirmed" for c in record.get("check_publications", [])):
             raise DeliverySessionError("Unresolved GA03 check publication requires reconciliation")
         if operation == 'pr_merge':
@@ -751,6 +782,8 @@ def recover_push_intent(identity: str, key: str, prior_intent_id: str, *,
     with _locked(folder):
         path = _path(folder, identity)
         record = _read(path)
+        if 'fork_review' in record:
+            raise DeliverySessionError('Fork review permits positive push reconciliation only')
         exact = f"{record['repository']}:refs/heads/{record['head']}:{record['head_sha']}"
         if key != exact or record.get('remote_verified') is True:
             raise DeliverySessionError('Push recovery source/key already verified or changed')
@@ -1037,6 +1070,8 @@ def record_pr_observation(identity: str, observation: Mapping[str, Any], *,
         record['pr']['head_repository'] = head_repo
         record['pr']['base_repository'] = base_repo
         record['pr']['base_sha'] = pr.get('base_sha')
+        if record.get('fork_review') is not None and type(pr.get('draft')) is bool:
+            record['pr']['draft'] = pr['draft']
         record['updated_at'] = _utc()
         if prior != record['pr']:
             record['events'].append({'kind':'pr_observed','at':record['updated_at'],
@@ -1492,6 +1527,9 @@ def adopt_applied(repo: Path, overlay: Path, *, base: str = 'main',
                 continue
             for candidate in journal_root.glob('*.json'):
                 existing = _read(candidate)  # Corrupt journal blocks guessing.
+                if ('fork_review' in existing and existing['repository'].casefold() == inspected['repository'].casefold()
+                        and existing['head'] == inspected['head']):
+                    raise DeliverySessionError('Fork review branch cannot be rebound to an overlay')
                 if (existing['repo_root'] == inspected['repo_root']
                         and existing['head_sha'] == inspected['head_sha']
                         and existing['git_dir'] == inspected['git_dir']

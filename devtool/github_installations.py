@@ -14,7 +14,7 @@ import time
 import json
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from .github_app import _NoRedirect
 
@@ -208,10 +208,17 @@ class AnonymousGitHubMetadata:
             raise InstallationIdentityRefused('GA02_PUBLIC_HTTP_SLUG_INVALID')
         if len(parts)>2:
             if (len(parts)!=4 or parts[2] not in ('commits','branches') or
-                    not parts[3] or '/' in parts[3] or '%' in parts[3] or
+                    not parts[3] or '/' in parts[3] or
                     parts[3].startswith(('-', '.')) or '..' in parts[3] or
                     any(c in parts[3] for c in ('?', '#', '@', '\\', '\r', '\n'))):
                 raise InstallationIdentityRefused('GA02_PUBLIC_HTTP_ENDPOINT_REFUSED')
+            try:
+                decoded = unquote(parts[3], errors='strict')
+                _branch(decoded)
+                if quote(decoded, safe='') != parts[3]:
+                    raise ValueError('noncanonical ref')
+            except (InstallationIdentityRefused, UnicodeError, ValueError):
+                raise InstallationIdentityRefused('GA02_PUBLIC_HTTP_ENDPOINT_REFUSED') from None
 
         headers={'Accept':'application/vnd.github+json',
                  'X-GitHub-Api-Version':'2022-11-28',

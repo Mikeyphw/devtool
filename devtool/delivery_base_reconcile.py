@@ -120,6 +120,8 @@ def advance_base_pin(session_id: str, *, expected_old_sha: str,
         record = ds._read(path)  # Schema, mode, SHA and journal digest verified.
         if record.get('id') != session_id:
             raise BasePinRefused('BASE_PIN_SESSION_ID_DRIFT')
+        if 'fork_review' in record:
+            raise BasePinRefused('BASE_PIN_FORK_REVIEW_REQUIRES_NEW_REVIEW')
         current = record.get('base_sha')
         if current not in (old, new):
             raise BasePinRefused('BASE_PIN_UNEXPECTED_OLD_SHA')

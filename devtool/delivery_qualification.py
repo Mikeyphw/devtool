@@ -17,6 +17,7 @@ from .delivery_ci_policy import (load_policy, assert_observation,
 from .delivery_github import _ci_candidate, _pr_match, _pr_merge_sha, _remote_head
 from .delivery_session import DeliverySessionError, status
 from .github_actions import GitHubActionsClient, GitHubActionsError, resolve_token
+from .github_app import GitHubAppError
 
 _SHARD = re.compile(r'Python 3\.13 / shard ([1-9]|1[0-9]|2[0-4])/24\Z')
 _SUMMARY = 'Summarize all 24 shards (fail closed)'
@@ -27,18 +28,21 @@ _ARTIFACT_SUMMARY = 'devtool-full-pytest-summary'
 
 
 
-def _live_pr(client: Any, item: Mapping[str, Any]) -> tuple[dict[str, Any], str | None]:
+def _live_pr(client: Any, item: Mapping[str, Any], *, head_client=None) -> tuple[dict[str, Any], str | None]:
     """Prove PR head/fork/upstream identity and current source without mutation."""
     head_repo = item.get('head_repository') or item['repository']
     base_repo = item.get('base_repository') or item['repository']
     if head_repo.casefold() != base_repo.casefold() and not item.get('base_sha'):
         raise DeliverySessionError('Fork qualification requires pinned upstream base SHA')
-    if _remote_head(client, head_repo, item['head']) != item['head_sha']:
+    if _remote_head(head_client if head_client is not None else client, head_repo, item['head']) != item['head_sha']:
         raise DeliverySessionError('Provider head SHA drift; qualification blocked')
     pr = item.get('pr')
     if not isinstance(pr,dict) or type(pr.get('number')) is not int:
         raise DeliverySessionError('No saved source-bound PR identity')
     live = client._get(f"/repos/{base_repo}/pulls/{pr['number']}")
+    if item.get('fork_review') is not None:
+        from .ga05_fork import verify_pr_identity
+        verify_pr_identity(item['fork_review'], live)
     matched = _pr_match(live, base_repo, item['head'], item['base'], item['head_sha'],
                         head_repository=head_repo, base_sha=item.get('base_sha'))
     if matched is None or matched['number'] != pr['number']:
@@ -57,9 +61,13 @@ def _required_ci(client: Any, item: Mapping[str, Any], live_pr: dict[str, Any],
     try:
         base_repo = item.get('base_repository') or item['repository']
         head_repo = item.get('head_repository') or item['repository']
-        if base_repo.casefold() == head_repo.casefold():
+        remote_policy = base_repo.casefold() != head_repo.casefold() or item.get('fork_review') is not None
+        if not remote_policy:
             policy = load_policy(Path(item['repo_root']),
                                  expected_repository=base_repo,expected_base=item['base'])
+        elif item.get('fork_review') is not None:
+            from .ga05_fork import target_policy
+            policy, pinned_base = target_policy(client, item['fork_review'])
         else:
             from .delivery_ci_policy import load_upstream_policy
             policy, pinned_base = load_upstream_policy(client,
@@ -73,13 +81,17 @@ def _required_ci(client: Any, item: Mapping[str, Any], live_pr: dict[str, Any],
     except (DeliveryCIPolicyError, DeliverySessionError, GitHubActionsError, OSError, ValueError, KeyError):
         return {'state':'REVERIFICATION_BLOCKED','passed':False,'exact_attempts':[],
                 'scope':'required_delivery_ci'}
-    if base_repo.casefold() != head_repo.casefold():
+    if remote_policy:
         try:
             from .delivery_ci_policy import load_upstream_policy
-            _, final_base = load_upstream_policy(client,
-                expected_repository=base_repo,expected_base=item['base'],
-                expected_base_sha=pinned_base)
-            if final_base != pinned_base:
+            if item.get('fork_review') is not None:
+                from .ga05_fork import target_policy
+                final_policy, final_base = target_policy(client, item['fork_review'])
+            else:
+                final_policy, final_base = load_upstream_policy(client,
+                    expected_repository=base_repo,expected_base=item['base'],
+                    expected_base_sha=pinned_base)
+            if final_base != pinned_base or final_policy.sha256 != policy.sha256:
                 raise DeliverySessionError('Upstream base drifted during CI inspection')
         except (DeliverySessionError, DeliveryCIPolicyError, GitHubActionsError, OSError):
             return {'state':'BASE_DRIFT','passed':False,'exact_attempts':[],
@@ -220,6 +232,68 @@ def _regression(client: Any, item: Mapping[str, Any], request_id: str,
             'scope':'repository_regression','request_id':request_id,'run_id':rid}
 
 
+def _fork_regression(client, item):
+    """Verify native CI24 archives rather than infer qualification from green jobs.
+
+    An upstream PR number is never adopted in the fork repository. A contribution
+    requires its own independently admitted head-repository CI24 receipt.
+    """
+    from . import qualification_workflows as native
+    from .ci24_profiles import select, bind
+    from .ga05_fork import verify_client
+    review = item['fork_review']; head = review['fork']
+    root = Path(item['repo_root']); source = item['head_sha']; slug = head['repository']
+    pending = {'state':'NATIVE_CI24_PENDING','passed':False,'scope':'repository_regression'}
+    try:
+        verify_client(client, head)
+        profile = select(root, source, slug)
+        bind(root, source, profile)
+        path = native._state_path(root, source, 'ci24')
+        if not path.exists() and not path.is_symlink():
+            if review['mode'] != 'sync' or item['base'] != 'main' or not profile.pr_workflow:
+                return {**pending, 'state':'NATIVE_HEAD_CI24_RECEIPT_REQUIRED'}
+            registered = native.ci24_adopt_pr(root, pr_number=item['pr']['number'], client=client, slug=slug)
+            if registered.get('run_id') is None:
+                return pending
+        result = native.ci24_resume(root, client=client, slug=slug)
+        v = result.get('verification') or {}; observation = result.get('last_observation') or {}
+        rid, attempt = v.get('run_id'), v.get('run_attempt')
+        if not (result.get('state') == 'PASS_CI24_VERIFIED' and result.get('ci_verified') is True
+                and result.get('qualification_scope') == 'exact-source'
+                and result.get('source_sha') == result.get('tested_source_sha') == source
+                and result.get('repository','').casefold() == slug.casefold()
+                and result.get('qualification_complete') is True
+                and v.get('status') == 'PASS_CI24_VERIFIED' and v.get('complete') is True
+                and v.get('shards_verified') == v.get('shard_archives_verified') == 24
+                and v.get('summary_archives_verified') == 1
+                and type(rid) is int and rid > 0 and type(attempt) is int and attempt > 0
+                and rid == result.get('run_id') == observation.get('run_id')
+                and observation.get('status') == 'VERIFIED'):
+            return pending
+        if result.get('event') == 'pull_request' and (review['mode'] != 'sync'
+                or result.get('pr_number') != item['pr']['number']):
+            return {**pending,'state':'NATIVE_CI24_PR_BINDING_DIFFERS'}
+        raw = client.get_run(slug, rid)
+        if not (raw.get('id') == rid and raw.get('run_attempt') == attempt
+                and raw.get('workflow_id') == result.get('workflow_id')
+                and raw.get('event') == result.get('event','workflow_dispatch')
+                and raw.get('head_sha') == source and raw.get('head_branch') == item['head']
+                and raw.get('status') == 'completed' and raw.get('conclusion') == 'success'
+                and all(type((raw.get(k) or {}).get('id')) is int
+                        and raw[k]['id'] == head['repository_id']
+                        and raw[k].get('full_name','').casefold() == slug.casefold()
+                        for k in ('repository','head_repository'))):
+            return {**pending,'state':'NATIVE_CI24_RUN_BINDING_DIFFERS'}
+        return {'state':'PASSED','passed':True,'scope':'repository_regression',
+                'native_ci24':True,'source_sha':source,'repository':slug,
+                'repository_id':head['repository_id'],'run_id':rid,'attempt':attempt,
+                'shards_passed':24,'summary_passed':True,'archive_verification_complete':True,
+                'qualification_scope':'exact-source'}
+    except (DeliverySessionError, GitHubActionsError, GitHubAppError, ValueError, TypeError,
+            KeyError, AttributeError, OSError, RuntimeError):
+        return {**pending,'state':'NATIVE_CI24_REVERIFICATION_BLOCKED'}
+
+
 def qualify(session_id: str, *, request_id: str = '', client: Any = None,
             auth: str = 'auto', session_state_root: Path | None = None,
             dispatch_state_root: Path | None = None) -> dict[str, Any]:
@@ -232,21 +306,48 @@ def qualify(session_id: str, *, request_id: str = '', client: Any = None,
         reason='local source drift or unresolved mutation intent'
     else:
         try:
+            if item.get('fork_review') is not None and auth != 'app':
+                raise DeliverySessionError('Fork qualification requires explicit scoped App read transport')
             if client is None:
                 if auth == 'app':
                     # Qualify in the upstream/base repository using only the
                     # read-scoped installation; never borrow fork credentials.
                     from .github_app import make_app_client
-                    client = make_app_client(item.get('base_repository') or item['repository'],
-                                             'checks_read')
+                    review = item.get('fork_review')
+                    if review is not None:
+                        from .ga05_fork import target
+                        client = make_app_client(target(review)['repository'], 'checks_evidence', role=target(review)['role'])
+                    else:
+                        client = make_app_client(item.get('base_repository') or item['repository'], 'checks_read')
                 else:
                     token,_ = resolve_token(auth)
                     client = GitHubActionsClient(token)
-            live, merge = _live_pr(client,item)
+            head_client = client
+            review = item.get('fork_review')
+            if review is not None and auth == 'app':
+                from .ga05_fork import verify_client, target
+                verify_client(client, target(review))
+                if review['mode'] == 'contribute':
+                    from .github_app import make_app_client
+                    # Head reads and the independent fork regression observer
+                    # must not use an upstream-scoped App credential.
+                    head_client = make_app_client(review['fork']['repository'], 'checks_evidence', role='head')
+                verify_client(head_client, review['fork'])
+            live, merge = _live_pr(client,item,head_client=head_client)
             required = _required_ci(client,item,live,merge)
-            regression = _regression(client,item,request_id,state_root=dispatch_state_root)
-        except (DeliverySessionError, GitHubActionsError, ValueError, TypeError, OSError):
+            if review is not None:
+                regression = _fork_regression(head_client, item)
+                if _live_pr(client,item,head_client=head_client) != (live,merge):
+                    required = {**required, 'passed':False,'state':'PR_DRIFT'}
+                    regression = {**regression,'passed':False,'state':'PR_DRIFT'}
+                    raise DeliverySessionError('PR identity changed during fork qualification')
+            else:
+                regression = _regression(head_client,item,request_id,state_root=dispatch_state_root)
+        except (DeliverySessionError, GitHubActionsError, GitHubAppError, ValueError, TypeError, OSError):
             reason='current remote PR or head could not be verified'
+            if item.get('fork_review') is not None:
+                required = {**required, 'passed':False, 'state':'REVERIFICATION_BLOCKED'}
+                regression = {**regression, 'passed':False, 'state':'REVERIFICATION_BLOCKED'}
     premerge = bool(not reason and required['passed'] and regression['passed'])
     return {'schema':'devtool.delivery-qualification.v1','repository':item.get('repository'),
             'base_repository':item.get('base_repository'),

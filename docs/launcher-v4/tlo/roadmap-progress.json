@@ -2,9 +2,9 @@
   "schema": "devtool.tlo.roadmap-progress.v1",
   "scope": "M30\u2013M50; previous A\u2013G historical statuses unchanged",
   "roadmap_sha256": "ef08a0b491def7e96f64f189db287e38139c69209c75feb7491ac0fb43c67b40",
-  "source_implemented": 17,
+  "source_implemented": 19,
   "independently_accepted": 0,
-  "next": "Consolidated Batch M source and exact-package qualification; then M48 after native delivery and merge reconciliation.",
+  "next": "M49 external native/device acceptance and M50 controlled promotion remain independently gated; merged HF02 PR #78 resumes unified W5 fork lifecycle work.",
   "milestones": [
     {
       "id": "M30",
@@ -192,9 +192,10 @@
       "dependencies": "M32, M44; explicit format policy approval/admission",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M45_CARRIER_AUTHOR.md; tests/test_tlo_m45_carrier_author.py; pinned canonical builder double rebuild and byte-identical historical Batch L reconstruction",
-      "pending": "Private milestone; final M46/M47, exact consolidated source/inner/outer native behavioral and owner/hosted/device/release gates remain."
+      "pending": "Owner/device/release and applicable source-bound consumer evidence remain separate.",
+      "merged_evidence": "PR #71 merged 1d0a0d3b46ca2fe0ff4db58ec472456d1bcb18ad; source merge verified; independent acceptance remains separate."
     },
     {
       "id": "M46",
@@ -203,9 +204,10 @@
       "dependencies": "M45, M40",
       "implementation": "SOURCE_COMPLETE",
       "acceptance": "PARTIALLY_VERIFIED",
-      "delivery": "NOT_DELIVERED",
+      "delivery": "MERGED",
       "evidence": "M46_TERMINAL_FIDELITY.md; tests/test_tlo_m46_terminal_fidelity.py; real native PTY commit/JSON continuation and private exact pinned canonical runner fixture",
-      "pending": "Private milestone; consolidated M47 source/inner/outer, actual final guarded invocation, owner native/hosted/device/release and shared-engine promotion remain separate."
+      "pending": "Owner/device/release and applicable source-bound consumer evidence remain separate.",
+      "merged_evidence": "PR #71 merged 1d0a0d3b46ca2fe0ff4db58ec472456d1bcb18ad; source merge verified; independent acceptance remains separate."
     },
     {
       "id": "M47",
@@ -213,19 +215,21 @@
       "name": "Compatibility, authoring, installation and consumer integration",
       "dependencies": "M45, M46",
       "implementation": "SOURCE_COMPLETE",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "MERGED",
       "evidence": "M47_CONSUMER_COMPATIBILITY.md; tests/test_tlo_m47_consumer_compatibility.py; source-bound HookLab UXM05 and IceravenX UX08 consumer reviews; optional native installation and recovery controls",
-      "pending": "Consolidated source and package qualification; IceravenX independent CI24 producer admission and physical/hosted acceptance remain separate."
+      "pending": "Owner/device/release and applicable source-bound consumer evidence remain separate.",
+      "merged_evidence": "PR #71 merged 1d0a0d3b46ca2fe0ff4db58ec472456d1bcb18ad; source merge verified; independent acceptance remains separate."
     },
     {
       "id": "M48",
       "batch": "N",
       "name": "Exact final source/package and fault qualification",
       "dependencies": "M31\u2013M47",
-      "implementation": "PLANNED",
-      "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "implementation": "SOURCE_COMPLETE",
+      "acceptance": "PARTIALLY_VERIFIED",
+      "delivery": "MERGED",
+      "merged_evidence": "PR #72 merged 7e5605f325074fe1efb710665c1b672ce3bd03e7; exact private qualification source merged; external gates separate."
     },
     {
       "id": "M49",
@@ -243,7 +247,8 @@
       "dependencies": "M48; M49 evidence as required for the specific promotion/release scope; explicit owner approval",
       "implementation": "PLANNED",
       "acceptance": "PENDING",
-      "delivery": "NOT_DELIVERED"
+      "delivery": "NOT_DELIVERED",
+      "merged_evidence": "M50-HF01 source PR #73 merged bafb481dc703ace77f3802bd4d22521f4cd0e570; no blanket promotion or release acceptance."
     }
   ],
   "batch_h_acceptance": {

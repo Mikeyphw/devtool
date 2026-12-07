@@ -92,6 +92,18 @@ def project_delivery_status(record: Mapping[str, Any], *,
     if not source or not _ID.fullmatch(sid):
         raise ValueError('Invalid native session identity')
 
+    fork_review = None
+    if 'fork_review' in record:
+        from .ga05_fork import normalize, target
+        review = normalize(record['fork_review'])
+        # Native source matching is evidence of the reviewed checkout only.
+        # Remote review is deliberately never promoted by this read-only UI.
+        fork_review = {'mode': review['mode'], 'state': 'RECORDED_NEEDS_REMOTE_RECHECK',
+                       'fork': {k: review['fork'][k] for k in ('repository','repository_id','branch','commit','protected')},
+                       'upstream': {k: review['upstream'][k] for k in ('repository','repository_id','branch','commit','protected')},
+                       'target_repository': target(review)['repository'],
+                       'candidate_commit': review['feature']['commit'],
+                       'write_authorized': False}
     native = _mapping(record.get('native_apply'))
     overlay = _mapping(record.get('overlay'))
     pr = _mapping(record.get('pr'))
@@ -134,6 +146,18 @@ def project_delivery_status(record: Mapping[str, Any], *,
                            and regression_proof.get('artifacts_verified') == 25
                            and regression_proof.get('attribution_proven') is True
                            and regression_proof.get('workflow_path') == '.github/workflows/devtool-full-repository-pytest.yml')
+    if fork_review is not None:
+        regression_pass = bool(safe_source and proof_bound and regression_proof.get('state') == 'PASSED'
+            and regression_proof.get('passed') is True and regression_proof.get('native_ci24') is True
+            and regression_proof.get('source_sha') == source
+            and regression_proof.get('repository','').casefold() == head_repo.casefold()
+            and regression_proof.get('repository_id') == fork_review['fork']['repository_id']
+            and regression_proof.get('qualification_scope') == 'exact-source'
+            and regression_proof.get('archive_verification_complete') is True
+            and regression_proof.get('shards_passed') == 24 and regression_proof.get('summary_passed') is True
+            and type(regression_proof.get('run_id')) is int and regression_proof['run_id'] > 0
+            and type(regression_proof.get('attempt')) is int and regression_proof['attempt'] > 0
+            and proof.get('pre_merge_qualification') == 'PASSED')
     runs = _ci_runs(ci.get('runs'))
     stream = _mapping(record.get('event_stream'))
     events = [dict(item) for item in (stream.get('events') or [])[-30:]
@@ -185,7 +209,7 @@ def project_delivery_status(record: Mapping[str, Any], *,
         block('SOURCE_BINDING_UNVERIFIED', 'Native worktree, branch or commit differs from the recorded session')
     if pending_intents or record.get('resumable') is not True:
         block('MUTATION_RECONCILIATION_REQUIRED','An unresolved native intent or non-resumable session cannot authorize another mutation')
-    if not committed:
+    if not committed and fork_review is None:
         block('NATIVE_COMMIT_UNVERIFIED','No matching completed native transaction and validation receipt')
     if committed and not package_verified:
         block('PACKAGE_RECEIPT_UNVERIFIED','Native package SHA-256 does not match the recorded overlay')
@@ -224,9 +248,10 @@ def project_delivery_status(record: Mapping[str, Any], *,
                   'branch':_text(record.get('head'),limit=160),
                   'head_sha':source,
                   'source_binding':_text(record.get('source_binding')) or 'unavailable'},
+        **({'fork_review':fork_review} if fork_review is not None else {}),
         'package':{'path':_text(overlay.get('path'),limit=1024) or None,
                    'sha256':pkg_sha,'verified': 'recorded-matching' if package_verified else 'unknown'},
-        'transaction':{'state':_text(native.get('state')) or 'UNKNOWN',
+        'transaction':{'state':_text(native.get('state')) or ('NOT_APPLICABLE_REVIEWED_GIT' if fork_review is not None else 'UNKNOWN'),
                        'id':_text(native.get('transaction_id')) or None,
                        'history_id':_text(native.get('history_id')) or None,
                        'operation_id':_text(native.get('operation_id')) or None,
@@ -283,6 +308,13 @@ def render_status_text(projection: Mapping[str, Any], *, compact: bool = False) 
         f"24-shard regression: {_text(regression.get('state'))} run={_text(regression.get('run_id')) or 'none'} attempt={_text(regression.get('attempt')) or 'none'}",
         f"Overall: {_text(ci.get('overall_acceptance'))}; release/device: NOT_PERFORMED",
     ]
+    review = _mapping(projection.get('fork_review'))
+    if review:
+        for key in ('fork', 'upstream'):
+            row = _mapping(review[key])
+            lines.append(f"Reviewed {key}: {_text(row['repository'])} #{row['repository_id']} "
+                         f"{_text(row['branch'])} {_text(row['commit'])} protected={row['protected']}")
+        lines.append(f"Fork review: {_text(review['mode'])}; {_text(review['state'])}; no write grant")
     if compact:
         lines.extend(f"Blocker: {_text(item.get('code'))} — {_text(item.get('reason'),limit=200)}"
                      for item in blockers[:3] if isinstance(item,Mapping))

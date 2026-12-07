@@ -67,12 +67,13 @@ def run_delivery_command(args: Any) -> int:
             identity = str(getattr(args,'delivery_id','') or '')
             action = {'status':status,'resume':resume,'report':report}[operation]
             payload = action(identity)
-            if operation == 'report' and getattr(args,'regression_request_id',None):
-                from .delivery_qualification import qualify
-                payload['qualification'] = qualify(identity, request_id=args.regression_request_id,
-                                                   auth=str(getattr(args,'auth','auto') or 'auto'))
             if Path(payload['repo_root']).resolve() != root:
                 raise DeliverySessionError('Session belongs to another repository/worktree')
+            if operation == 'report' and (getattr(args,'regression_request_id',None) or
+                    (payload.get('fork_review') is not None and getattr(args,'auth','auto') == 'app')):
+                from .delivery_qualification import qualify
+                payload['qualification'] = qualify(identity, request_id=getattr(args,'regression_request_id','') or '',
+                                                   auth=str(getattr(args,'auth','auto') or 'auto'))
             # C2: a single read-only operator projection, with legacy raw
             # session fields retained for machine clients and receipt readers.
             from .operator_status import project_delivery_status
@@ -111,25 +112,38 @@ def run_delivery_command(args: Any) -> int:
                 base_branch = str(bound['base'])
                 fork_delivery = repo_name.casefold() != str(bound['head_repository']).casefold()
                 client_for_policy = None
-                if fork_delivery:
+                fork_review = bound.get('fork_review')
+                remote_policy = fork_delivery or fork_review is not None
+                if remote_policy:
                     from .github_actions import GitHubActionsClient, resolve_token
                     from .delivery_ci_policy import load_upstream_policy
                     auth_mode=str(getattr(args,'auth','auto') or 'auto')
                     if auth_mode=='app':
                         from .github_app import make_app_client
-                        client_for_policy=make_app_client(repo_name,'checks_read')
+                        if fork_review is not None:
+                            from .ga05_fork import target, verify_client
+                            client_for_policy=make_app_client(repo_name,'checks_evidence',role=target(fork_review)['role'])
+                            verify_client(client_for_policy,target(fork_review))
+                        else:
+                            client_for_policy=make_app_client(repo_name,'checks_read')
                     else:
                         token,_=resolve_token(auth_mode)
                         client_for_policy=GitHubActionsClient(token)
-                    policy, base_at_start = load_upstream_policy(
-                        client_for_policy,expected_repository=repo_name,
-                        expected_base=base_branch,expected_base_sha=bound.get('base_sha'))
+                    if fork_review is not None:
+                        from .ga05_fork import target_policy
+                        policy, base_at_start = target_policy(client_for_policy, fork_review)
+                    else:
+                        policy, base_at_start = load_upstream_policy(
+                            client_for_policy,expected_repository=repo_name,
+                            expected_base=base_branch,expected_base_sha=bound.get('base_sha'))
                 else:
                     policy = load_policy(root, expected_repository=repo_name,
                                          expected_base=base_branch)
                 check_requested(tuple(getattr(args,'require_workflow',[]) or ()), policy)
                 def guard() -> None:
-                    if fork_delivery:
+                    if fork_review is not None:
+                        again,base_now = target_policy(client_for_policy, fork_review)
+                    elif remote_policy:
                         again,base_now = load_upstream_policy(
                             client_for_policy, expected_repository=repo_name,
                             expected_base=base_branch,expected_base_sha=base_at_start)
@@ -214,6 +228,7 @@ def run_delivery_command(args: Any) -> int:
                                          checks=int(getattr(args,'checks',1)),
                                          interval=float(getattr(args,'interval',5)),
                                          auth=str(getattr(args,'auth','auto') or 'auto'),
+                                         client=client_for_policy if fork_review is not None else None,
                                          progress=progress,
                                          credential_health=credential_health,
                                          sleep=rich_monitor.wait_interval)
