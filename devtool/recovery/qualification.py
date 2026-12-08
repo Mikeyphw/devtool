@@ -473,9 +473,11 @@ def _exact_job_scope(jobs, policy):
     return True, sorted(skipped)
 
 
-def _evaluate(state, pr, expected, *, not_before=None, require_exact_base=False):
+def _evaluate(state, pr, expected, *, not_before=None, require_exact_base=False, progress=None):
     result = []
-    for workflow in expected:
+    for index, workflow in enumerate(expected, 1):
+        if progress is not None:
+            progress(index, len(expected))
         matches = _matching_runs(state, pr, workflow, not_before=not_before,
                                  require_exact_base=require_exact_base)
         current = matches[0] if matches else None
@@ -483,7 +485,10 @@ def _evaluate(state, pr, expected, *, not_before=None, require_exact_base=False)
                           current.get('conclusion') == 'success')
         exact = None
         jobs = []
-        if successful and require_exact_base:
+        terminal = bool(current and current.get('status') == 'completed' and
+                        current.get('conclusion') in ('success', 'failure', 'cancelled', 'timed_out',
+                                                      'action_required', 'neutral', 'skipped', 'stale', 'startup_failure'))
+        if terminal and require_exact_base:
             # The list is a discovery surface, not proof that the selected run
             # remains the current exact attempt while we collect its jobs.
             endpoint = f"repos/{state['repo']}/actions/runs/{current['id']}"
@@ -492,7 +497,8 @@ def _evaluate(state, pr, expected, *, not_before=None, require_exact_base=False)
                                        not_before=not_before)
             exact = readback() and _exact_run_source(state, current, pr)
             if exact:
-                jobs = _run_jobs(state['repo'], current['id'], current['run_attempt'])
+                if successful:
+                    jobs = _run_jobs(state['repo'], current['id'], current['run_attempt'])
                 latest = _matching_runs(state, pr, workflow, not_before=not_before,
                                         require_exact_base=True)
                 exact = bool(latest and _same_exact_run(latest[0], current, state, pr, workflow,
@@ -516,10 +522,11 @@ def _evaluate(state, pr, expected, *, not_before=None, require_exact_base=False)
             entry['job_scope_verified'] = scope_pass
             entry['source_declared_skipped_jobs'] = skipped
             entry['all_jobs_executed_successfully'] = all_jobs_pass
+            entry['terminal_nonpassing_verified'] = bool(terminal and exact is True and not entry['verified_success'])
             entry['exact_run_verified'] = exact is True
             entry['exact_run_verification'] = ('verified' if exact is True else
                                                'drift-or-inconsistent-provider-evidence' if exact is False else
-                                               'not-successful-or-not-registered')
+                                               'not-terminal-or-not-registered')
         result.append(entry)
     return result
 

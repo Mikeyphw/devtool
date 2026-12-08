@@ -59,7 +59,7 @@ and cannot bypass the normal delivery/merge policy.
    for the target branch. Ambiguous path/glob filters require a separate review.
    An interrupted, already-started close/reopen can still be reconciled with
    its original journal. `--watch` observes exact scoped
-   PR workflow/job results until success or timeout (nonzero if not successful).
+   PR workflow/job results until success, an independently read-back terminal nonpassing attempt, or timeout (nonzero if not successful). The watcher emits flushed phase and CI-count progress to stderr while preserving JSON stdout and durable reports. An inconsistent or superseded attempt is not classified as a verified terminal failure.
    Without retrigger approval it observes only. Interrupted activation and
    close/reopen are reconciled by readback, with exact renewed authorization
    for remaining writes. `devtool recovery adopt status --session SESSION`
