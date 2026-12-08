@@ -7663,6 +7663,36 @@
     {
       "aliases": [],
       "canonical_path": [
+        "recovery",
+        "adopt"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "recovery",
+        "stability": "experimental",
+        "summary": "Adopt current repository state without a historical recovery journal",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.recovery.adopt.help",
+        "cli.option.recovery.adopt.repo.repo",
+        "cli.option.recovery.adopt.repository_id.repository_id",
+        "cli.option.recovery.adopt.pr.pr",
+        "cli.option.recovery.adopt.review.review",
+        "cli.option.recovery.adopt.review_sha256.review_sha256",
+        "cli.option.recovery.adopt.ack_adopt.ack_adopt",
+        "cli.option.recovery.adopt.adoption_root.adoption_root",
+        "cli.option.recovery.adopt.session.session",
+        "cli.option.recovery.adopt.ack_enable_actions.ack_enable_actions",
+        "cli.option.recovery.adopt.ack_retrigger.ack_retrigger",
+        "cli.option.recovery.adopt.watch.watch",
+        "cli.option.recovery.adopt.timeout_seconds.timeout_seconds"
+      ],
+      "stable_id": "cli.command.recovery.adopt"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
         "credentials"
       ],
       "metadata": {
@@ -71616,6 +71646,281 @@
         "hidden": false,
         "nargs": 0,
         "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--repo",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "repo",
+        "help": "Exact OWNER/REPO",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.repo.repo",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--repository-id",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "repository_id",
+        "help": "Exact current numeric repository ID",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.repository_id.repository_id",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--pr",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "pr",
+        "help": "Exact open same-repository PR number",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.pr.pr",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--review",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "review",
+        "help": "Reviewed adoption JSON file",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.review.review",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--review-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "review_sha256",
+        "help": "SHA-256 of exact reviewed JSON",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.review_sha256.review_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--ack-adopt",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "ack_adopt",
+        "help": "Exact OWNER/REPO@ID for current-state backup preparation",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.ack_adopt.ack_adopt",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--adoption-root",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "adoption_root",
+        "help": "Separate private adoption journal root",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.adoption_root.adoption_root",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--session",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "session",
+        "help": "Existing adoption session path",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.session.session",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--ack-enable-actions",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "ack_enable_actions",
+        "help": "Exact OWNER/REPO@ID for Actions activation",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.ack_enable_actions.ack_enable_actions",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--ack-retrigger",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "ack_retrigger",
+        "help": "Exact OWNER/REPO#NUMBER for PR close/reopen",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.ack_retrigger.ack_retrigger",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--watch",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "watch",
+        "help": "Watch exact scoped CI until completion or timeout",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.watch.watch",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--timeout-seconds",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "timeout_seconds",
+        "help": "CI watch timeout (60–7200 seconds)",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "recovery",
+          "adopt"
+        ],
+        "required": false
+      },
+      "scope": "recovery adopt",
+      "sensitive": false,
+      "stable_id": "cli.option.recovery.adopt.timeout_seconds.timeout_seconds",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
           "credentials"
         ],
         "required": false
@@ -134800,6 +135105,250 @@
                     "allow_abbrev": true,
                     "defaults": {},
                     "description": "Resumable GitHub backup and safe repository recreation; uses Rich UI.",
+                    "epilog": null,
+                    "formatter": "HelpFormatter",
+                    "groups": [],
+                    "mutexes": [],
+                    "subparsers": null,
+                    "usage": null
+                  }
+                },
+                {
+                  "aliases": [],
+                  "help": "Adopt current repository state without a historical recovery journal",
+                  "help_present": true,
+                  "name": "adopt",
+                  "parser": {
+                    "actions": [
+                      {
+                        "action": "store",
+                        "choices": [
+                          "plan",
+                          "prepare",
+                          "status",
+                          "continue"
+                        ],
+                        "const": null,
+                        "default": null,
+                        "dest": "mode",
+                        "group": null,
+                        "help": "Read-only plan, prepare reviewed current-state evidence, inspect status or continue recovery",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [],
+                        "required": true,
+                        "type": null
+                      },
+                      {
+                        "action": "store",
+                        "choices": null,
+                        "const": null,
+                        "default": null,
+                        "dest": "repo",
+                        "group": null,
+                        "help": "Exact OWNER/REPO",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [
+                          "--repo"
+                        ],
+                        "required": false,
+                        "type": null
+                      },
+                      {
+                        "action": "store",
+                        "choices": null,
+                        "const": null,
+                        "default": null,
+                        "dest": "repository_id",
+                        "group": null,
+                        "help": "Exact current numeric repository ID",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [
+                          "--repository-id"
+                        ],
+                        "required": false,
+                        "type": "int"
+                      },
+                      {
+                        "action": "store",
+                        "choices": null,
+                        "const": null,
+                        "default": null,
+                        "dest": "pr",
+                        "group": null,
+                        "help": "Exact open same-repository PR number",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [
+                          "--pr"
+                        ],
+                        "required": false,
+                        "type": "int"
+                      },
+                      {
+                        "action": "store",
+                        "choices": null,
+                        "const": null,
+                        "default": null,
+                        "dest": "review",
+                        "group": null,
+                        "help": "Reviewed adoption JSON file",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [
+                          "--review"
+                        ],
+                        "required": false,
+                        "type": null
+                      },
+                      {
+                        "action": "store",
+                        "choices": null,
+                        "const": null,
+                        "default": null,
+                        "dest": "review_sha256",
+                        "group": null,
+                        "help": "SHA-256 of exact reviewed JSON",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [
+                          "--review-sha256"
+                        ],
+                        "required": false,
+                        "type": null
+                      },
+                      {
+                        "action": "store",
+                        "choices": null,
+                        "const": null,
+                        "default": null,
+                        "dest": "ack_adopt",
+                        "group": null,
+                        "help": "Exact OWNER/REPO@ID for current-state backup preparation",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [
+                          "--ack-adopt"
+                        ],
+                        "required": false,
+                        "type": null
+                      },
+                      {
+                        "action": "store",
+                        "choices": null,
+                        "const": null,
+                        "default": null,
+                        "dest": "adoption_root",
+                        "group": null,
+                        "help": "Separate private adoption journal root",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [
+                          "--adoption-root"
+                        ],
+                        "required": false,
+                        "type": null
+                      },
+                      {
+                        "action": "store",
+                        "choices": null,
+                        "const": null,
+                        "default": null,
+                        "dest": "session",
+                        "group": null,
+                        "help": "Existing adoption session path",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [
+                          "--session"
+                        ],
+                        "required": false,
+                        "type": null
+                      },
+                      {
+                        "action": "store",
+                        "choices": null,
+                        "const": null,
+                        "default": null,
+                        "dest": "ack_enable_actions",
+                        "group": null,
+                        "help": "Exact OWNER/REPO@ID for Actions activation",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [
+                          "--ack-enable-actions"
+                        ],
+                        "required": false,
+                        "type": null
+                      },
+                      {
+                        "action": "store",
+                        "choices": null,
+                        "const": null,
+                        "default": null,
+                        "dest": "ack_retrigger",
+                        "group": null,
+                        "help": "Exact OWNER/REPO#NUMBER for PR close/reopen",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [
+                          "--ack-retrigger"
+                        ],
+                        "required": false,
+                        "type": null
+                      },
+                      {
+                        "action": "store_true",
+                        "choices": null,
+                        "const": true,
+                        "default": false,
+                        "dest": "watch",
+                        "group": null,
+                        "help": "Watch exact scoped CI until completion or timeout",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": 0,
+                        "option_strings": [
+                          "--watch"
+                        ],
+                        "required": false,
+                        "type": null
+                      },
+                      {
+                        "action": "store",
+                        "choices": null,
+                        "const": null,
+                        "default": 1800,
+                        "dest": "timeout_seconds",
+                        "group": null,
+                        "help": "CI watch timeout (60–7200 seconds)",
+                        "metavar": null,
+                        "mutex": null,
+                        "nargs": null,
+                        "option_strings": [
+                          "--timeout-seconds"
+                        ],
+                        "required": false,
+                        "type": "int"
+                      }
+                    ],
+                    "add_help": true,
+                    "allow_abbrev": false,
+                    "defaults": {},
+                    "description": "Adopt current repository state without a historical recovery journal",
                     "epilog": null,
                     "formatter": "HelpFormatter",
                     "groups": [],

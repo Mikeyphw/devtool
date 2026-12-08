@@ -403,3 +403,23 @@ Hotfix of RICH-U-C01; no new original overlay identity. Continue existing PR56 f
 ### W4 Textual parity — same-PR subordinate repair
 
 `RICH-U-C01-F04-HF06` continues PR #56 from the exact HF05 published head `8409f9d1b9cc637bcc3c5abaa99e106f7406b5b6`. The explicit Textual GitHub page shares native workflow, exact-attempt job and log operations with Rich and adds a read-only native PR-session view. Preserve native mutation confirmation, selection identity, safe paging, search and compact portrait layout. See the W4 acceptance guide. No original milestone or acceptance verdict is promoted solely by this source change.
+
+### B0 — Current-state recovery adoption (RA01)
+
+Native `recovery adopt` separates recovery of an intact current repository from
+historical recreation evidence when the original journal is unavailable. Scope:
+exact current repository/PR/ref and protection review, current Git backup pair,
+workflow registration migration proposal, independently declared credential
+verification, explicitly approved Actions activation, resumable native PR
+retrigger and exact scoped CI observation. See [Recovery adoption](DEVTOOL_RECOVERY_ADOPTION.md).
+Actual host adoption, policy migration, guarded merge, hosted CI/CI24 and release
+acceptance remain independent; historical restoration evidence is never inferred.
+
+RA01-HF01 audits exact current-state adoption without changing historic restore
+semantics or ordinary merge guards. Required CI observation corroborates
+individual run and attempt identity, final selection, PR refs and synthetic
+parents; source-declared conditional skips remain separately recorded. New
+PR retriggers require reviewed reopened-event eligibility. Deployed PAT scope,
+external inventory drift and existing canonical historical journals fail closed.
+Owner live acceptance, policy migration and physical/hosted acceptance remain
+separate.
