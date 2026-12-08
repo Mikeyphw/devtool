@@ -288,8 +288,8 @@ def test_profile_missing_local_dependency_and_module(monkeypatch,tmp_path):
     monkeypatch.setattr(native,'_git',lambda *args:'')
     with pytest.raises(ValueError,match='missing from reviewed postimage'):
         native.verify_profile_source(tmp_path,m,{},conf,dependencies=False)
-    import importlib.util
-    monkeypatch.setattr(importlib.util,'find_spec',lambda name:None)
+    from devtool import host_capabilities
+    monkeypatch.setattr(host_capabilities,'probe_validation_python',lambda names:{'missing':names,'broken':[]})
     with pytest.raises(ValueError,match='required local validation dependency missing'):
         native.verify_profile_source(tmp_path,m,{'tests/test_value.py':b'def test_ok(): pass\n'},conf)
 
@@ -368,6 +368,9 @@ def test_single_command_prepares_and_continues(reference,runtime,tmp_path,forwar
             git(other,'remote','set-url','origin','https://github.com/example/showcase-private.git')
             fresh=tmp_path/'fresh-candidate'
             args.repo=fresh;args.primary=other;args.approve_prepare=True;args.approve_apply=True
+            def unexpected_proof(*args):
+                pytest.fail('fresh missing dependency must refuse before post-tree proof')
+            mp.setattr(native,'prove_post_tree',unexpected_proof)
             with pytest.raises(p.MissingValidationDependencies):
                 native.execute(args,package)
             assert not fresh.exists() and git(other,'rev-parse','HEAD')==config['base_commit']

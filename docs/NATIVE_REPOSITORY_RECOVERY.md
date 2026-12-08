@@ -74,9 +74,15 @@ GitHub reads before retrying, and preserve the original journal.
 ## Native delivery
 
 Changes must be built from a **clean named feature worktree**. The native
-builder stages source and a schema-v1 reviewed plan outside the repository,
-then invokes the existing trusted `devtool.launcher_contract_v3` builder. The
-builder enforces exact branch/commit/tree, source preimage and payload hashes.
+forward author uses `devtool.launcher_v4_author` with the exact committed
+direct-child source, reviewed validation profile and independently pinned
+configuration. Use the existing native workflow-recovery or reviewed-merge
+authoring route when applicable; a nonrepresentable recovery contract requires
+review, never a weaker fallback. The retained `devtool.launcher_contract_v3`
+author is only for exact historical reproduction or separately reviewed legacy
+runtime bootstrap. Existing source-bound packages and recovery sessions remain
+valid. The builder enforces exact branch/commit/tree, source preimage and payload
+hashes.
 Validation is mandatory and includes all native recovery tests. A completed
 local commit is distinct from a durable remote delivery session and from hosted
 CI. Use the native launcher/session for push, draft PR and required CI only

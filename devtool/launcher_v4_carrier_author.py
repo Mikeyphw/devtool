@@ -78,6 +78,7 @@ class Authority:
     merge_shared_size: int = 0
     delete_shared_sha256: str | None = None
     delete_shared_size: int = 0
+    default_lifecycle_approvals: bool = False
 
 
 def authority(baseline: Path, expected: str, showcase: Path) -> Authority:
@@ -99,6 +100,13 @@ def authority(baseline: Path, expected: str, showcase: Path) -> Authority:
     builder = asset(doc['builder'], MAX_SMALL)
     foundation = asset(doc['foundation'], MAX_SMALL)
     runner = asset(doc['runner'], MAX_SMALL)
+    runner_version = doc.get('runner_version')
+    p.require(runner_version in (None, '4.1.0', '4.1.1', '4.1.2', '4.1.3', '4.1.4', '4.1.5'),
+              'unreviewed runner approval semantics')
+    defaults = runner_version in ('4.1.2', '4.1.3', '4.1.4', '4.1.5')
+    p.require(not defaults or isinstance(doc.get('approval_compatibility'), dict)
+              and doc['approval_compatibility'].get('outer_protocol_unchanged') is True,
+              'runner approval compatibility missing')
     capacity = doc['capacity_compatibility']['shared_file']
     shared = asset(capacity, MAX_LAUNCHER)
     historical = p.token(doc['historical_native_shared_sha256'], p.SHA, 'historical shared pin')
@@ -123,11 +131,43 @@ def authority(baseline: Path, expected: str, showcase: Path) -> Authority:
         p.require(evidence.get('schema') == 'agent.ordenator.deletion-compatibility.v1'
                   and evidence.get('status') == 'PASS' and evidence.get('standard_protocol_unchanged') is True
                   and evidence.get('shared') == _pin(delete_shared)
-                  and evidence.get('builder') == _pin(builder) and evidence.get('foundation') == _pin(foundation),
+                  and all(evidence.get(key) == row.get(key) for key in
+                          ('runtime_commit', 'runtime_tree', 'runtime_inventory_sha256')),
                   'deletion compatibility evidence differs')
+        if evidence.get('builder') != _pin(builder) or evidence.get('foundation') != _pin(foundation):
+            # NLS-HF01 upgraded the common outer builder, reference and runner
+            # while retaining the admitted deletion reader. Verify both ends of
+            # that exact successor receipt; do not rewrite the historical proof
+            # or infer compatibility merely from a newer version string.
+            successor = doc.get('hf01_compatibility')
+            p.require(isinstance(successor, dict), 'deletion compatibility successor missing')
+            review = p.strict_json(asset(successor['qualification'], MAX_SMALL))
+            previous = successor.get('previous')
+            p.require(isinstance(previous, dict)
+                      and review.get('schema') == 'agent.ordenator.hf01-compatibility.v1'
+                      and review.get('status') == 'PASS'
+                      and review.get('historical_profiles_unchanged') is True
+                      and review.get('outer_protocol_unchanged') is True
+                      and review.get('previous') == previous
+                      and review.get('assets') == {'builder': _pin(builder), 'foundation': _pin(foundation),
+                                                   'runner': _pin(runner)}
+                      and review.get('qualification_archive') == doc.get('runner_qualification')
+                      and all(key in successor and review.get(key) == successor[key] for key in
+                              ('runtime_commit', 'runtime_tree', 'runtime_inventory_sha256', 'behavioral_scope')),
+                      'deletion compatibility successor evidence differs')
+            # The baseline points at both the old and new exact artifacts.
+            # Verify old bytes as well as the recorded identities, before the
+            # new builder may execute. The old shared reader never changes.
+            p.require(evidence.get('builder') == _pin(asset(previous['builder'], MAX_SMALL))
+                      and evidence.get('foundation') == _pin(asset(previous['foundation'], MAX_SMALL))
+                      and evidence.get('runner') == _pin(asset(previous['runner'], MAX_SMALL))
+                      and evidence.get('qualification_archive') == previous.get('runner_qualification'),
+                      'deletion compatibility predecessor evidence differs')
+            asset(previous['runner_qualification'])
+            asset(doc['runner_qualification'])
     return Authority(expected, builder, foundation, p.sha(runner), p.sha(shared), len(shared), historical,
                      p.sha(merge_shared) if merge_shared else None, len(merge_shared) if merge_shared else 0,
-                     p.sha(delete_shared) if delete_shared else None, len(delete_shared) if delete_shared else 0)
+                     p.sha(delete_shared) if delete_shared else None, len(delete_shared) if delete_shared else 0, defaults)
 
 
 def _package(data: bytes, shared: bytes, auth: Authority, runtime: Path) -> tuple[p.Package, dict]:
@@ -391,7 +431,7 @@ def review_consumer(raw: bytes, expected_sha256: str, auth: Authority, runtime: 
 
 def guarded_invocation(artifact: Path, expected_sha256: str, auth: Authority, *,
                        action: str, approve_prepare: bool = False, approve_apply: bool = False,
-                       approve_remote: bool = False, ci24: bool = False,
+                       approve_remote: bool = False, approve_recovery: bool = False, ci24: bool = False,
                        session_id: str | None = None, copy_output: bool = False,
                        json_mode: bool = False, downloads_dir: Path | None = None) -> str:
     """Render a private candidate command, not an approval or qualification.
@@ -410,9 +450,9 @@ def guarded_invocation(artifact: Path, expected_sha256: str, auth: Authority, *,
               and p.strict_json(actual['manifest.json']).get('reference') is False,
               'non-delivery or changed outer foundation')
     p.require(action in ('run', 'deliver', 'status', 'doctor', 'inspect'), 'unsupported standard guard action')
-    p.require(all(type(flag) is bool for flag in (approve_prepare, approve_apply, approve_remote,
+    p.require(all(type(flag) is bool for flag in (approve_prepare, approve_apply, approve_remote, approve_recovery,
                                                   ci24, copy_output, json_mode)), 'explicit boolean selectors required')
-    p.require(not (approve_prepare or approve_apply) or action == 'run', 'apply approval not applicable')
+    p.require(not (approve_prepare or approve_apply or approve_recovery) or action == 'run', 'apply/recovery approval not applicable')
     p.require(not approve_prepare or approve_apply, 'preparation requires apply approval')
     p.require(not approve_remote or action in ('run', 'deliver'), 'remote approval not applicable')
     p.require(not ci24 or approve_remote, 'CI24 requires remote approval')
@@ -426,9 +466,18 @@ def guarded_invocation(artifact: Path, expected_sha256: str, auth: Authority, *,
     args = [action, '--name', artifact.name, '--sha256', expected_sha256]
     if session_id is not None:
         args += ['--session-id', session_id]
-    for flag, selected in (('--approve-prepare', approve_prepare), ('--approve-apply', approve_apply),
-                           ('--approve-remote', approve_remote), ('--ci24', ci24),
-                           ('--json', json_mode), ('--copy-output', copy_output)):
+    # Modern admitted runners grant applicable lifecycle permissions by
+    # default. A false authoring decision is an explicit refusal, not omission.
+    # Historical opt-in runner commands retain their original semantics.
+    approvals = {'prepare': approve_prepare, 'apply': approve_apply,
+                 'recovery': approve_recovery, 'remote': approve_remote}
+    allowed = tuple(approvals) if action == 'run' else ('remote',) if action == 'deliver' else ()
+    for name in allowed:
+        if approvals[name]:
+            args.append('--approve-' + name)
+        elif auth.default_lifecycle_approvals:
+            args.append('--no-approve-' + name)
+    for flag, selected in (('--ci24', ci24), ('--json', json_mode), ('--copy-output', copy_output)):
         if selected:
             args.append(flag)
     if downloads_dir is not None:

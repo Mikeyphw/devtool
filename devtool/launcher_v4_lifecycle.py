@@ -75,12 +75,17 @@ def operate(args, package):
         read_root=primary
     # All package/source/dependency checks precede preparation and recovery.
     require(_git(read_root,'rev-parse',source['source_sha']+'^{tree}')==source['source_tree'],'base tree differs')
-    native.prove_post_tree(read_root,manifest,payload,post)
-    native.prove_history(read_root,package)
     profile=package.profile(entry)
     placement=native.verify_profile_source(read_root,manifest,payload,profile,dependencies=False)
     require(not(args.approve_remote and placement['hosted_modules'] and not args.ci24),
             'hosted deferral requires explicit CI24 observation')
+    # A definite fresh application can fail cheaply before expensive post-tree
+    # proof. An existing postimage must first be reconciled to a native receipt.
+    preflight_probed=not exists or candidate_source==source['source_sha']
+    if preflight_probed:
+        native.verify_validation_dependencies(profile)
+    native.prove_post_tree(read_root,manifest,payload,post)
+    native.prove_history(read_root,package)
     # Resolve recovery only via the native, source-bound recovery adapter.
     failure=None
     if exists and args.action=='diagnose':
@@ -135,7 +140,7 @@ def operate(args, package):
     # the test interpreter's dependencies. A fresh or ambiguous route retains
     # all existing dependency checks before preparation/recovery/mutation.
     reuse=committed_route is not None
-    if not reuse:
+    if not reuse and not preflight_probed:
         native.verify_validation_dependencies(profile)
     placement['local_execution']='existing-committed-receipt' if reuse else 'required-on-apply'
     if reuse:

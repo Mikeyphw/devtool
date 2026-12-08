@@ -4,7 +4,7 @@
 
 ## Architecture
 
-`python3 -B -m devtool.launcher_contract_v3 build ...` is the **canonical builder**. Generated `.pyz` files include only a small `__main__.py`, one immutable `manifest.json`, and the source-pinned payload. They do **not** bundle another Devtool, GitHub client, scheduler, overlay engine or copied launcher runtime. Each package binds the target origin/branch/HEAD/tree, every committed modify-preimage blob, payload SHA256, and **Devtool's full HEAD/tree, native CLI schema blob and shared v3 module blob**.
+This is the retained v3 compatibility contract. **New project packages use the shared [Launcher V4 declarative author](launcher-v4/BATCH_E.md)**. The v3 builder is reserved for exact historical reproduction or separately reviewed legacy runtime bootstrap. Existing immutable v3 packages retain their original native operation grammar and source/runtime pins. Generated `.pyz` files include only a small `__main__.py`, one immutable `manifest.json`, and the source-pinned payload. They do **not** bundle another Devtool, GitHub client, scheduler, overlay engine or copied launcher runtime. Each package binds the target origin/branch/HEAD/tree, every committed modify-preimage blob, payload SHA256, and **Devtool's full HEAD/tree, native CLI schema blob and shared v3 module blob**.
 
 Before any module import, the bootstrap checks Devtool's exact pinned HEAD and tree with Git replacement objects disabled. The v3 module then verifies selected worktree/origin/cleanliness, committed schema and module blobs, imported module path and the native CLI contract. The target and runtime execution worktrees are separated by the exact-runtime resolver before any native overlay mutation. A caller can run the launcher inside its target worktree, including a Devtool worktree; the runtime is resolved to a stable exact pinned checkout or detached cache. Never silently repin an existing immutable package after its commit.
 
@@ -12,12 +12,13 @@ All mutation uses the native `delivery adoption scaffold` -> `validate overlay` 
 
 The optional native paths use *existing* Devtool `plan`, `capabilities`, `overlay recovery-plan`, `artifacts verify --receipt`, `delivery session resume`, `status`, and `report`, without another implementation of those features. Planning is read-only and does not execute a DAG. `diagnose` never automatically rolls back. `verify-artifact` verifies a specific receipt but does not establish signing, production authenticity, or formal release authorization.
 
-## Build an immutable feature launcher
+## Explicit legacy compatibility authoring
 
-The feature checkout must be an existing, clean **named feature branch DIFFERENT from the intended PR base** (usually `main`), with canonical GitHub `origin`, and `plan.json` must use Devtool S7 schema v1 (bounded `add`/`modify` entries) with a separate matching payload tree. This contract intentionally excludes delete; an authorized native delete overlay requires separate review/contract.
+The feature checkout must be an existing, clean **named feature branch DIFFERENT from the intended PR base** (usually `main`), with canonical GitHub `origin`, and `plan.json` must use Devtool S7 schema v1 (bounded `add`/`modify` entries) with a separate matching payload tree. Delete-capable historical or explicitly reviewed bootstrap packages require the separately admitted native deletion contract. Ordinary new deletion deliveries use the shared V4 author.
 
 ```zsh
 python3 -B -m devtool.launcher_contract_v3 build \
+  --reviewed-legacy-runtime "$REVIEWED_RUNTIME_SHA" \
   --repo "$HOME/Code/target-feature" \
   --devtool-repo "$HOME/Code/devtool" \
   --plan "$HOME/storage/downloads/plan.json" \
@@ -28,7 +29,9 @@ python3 -B -m devtool.launcher_contract_v3 build \
   --pr-title 'Introduce reviewed feature'
 ```
 
-The output is exclusively created (`O_EXCL`) outside the target; it refuses overwrites, wrong source/remote, missing preimages, symlink traversal, unreviewed add/modify, and oversized/extra ZIP members. Archive SHA256 is an integrity check, **not a signature**.
+Set `REVIEWED_RUNTIME_SHA` to the independently reviewed full runtime commit, not an automatically selected HEAD. For historical reproduction, replace that option with `--reproduce-sha256` and the independently recorded original archive digest. The new bytes must match exactly before publication; a missing or conflicting selection refuses before source processing. These options do not grant qualification or execution permission.
+
+The output is exclusively created (`O_EXCL`) outside both target and runtime; it refuses overwrites, wrong source/remote, missing preimages, symlink traversal, unreviewed add/modify, and oversized/extra ZIP members. Archive SHA256 is an integrity check, **not a signature**.
 
 **Base branch safety:** A PR cannot be opened from `main` into `main`. The
 launcher refuses package building when `source.branch == delivery.base` and
@@ -36,7 +39,7 @@ refuses legacy base-branch packages during both `check` and `apply` **before**
 scaffolding, validation, atomic application, commit, durable session creation
 or push. It does not silently rename branches, rewrite a pinned manifest, reset
 `main`, or create a hidden worktree. Prepare a clean named feature checkout and
-build a **new immutable package** with that branch explicitly source-pinned.
+build a **new declarative package** with the V4 forward author and that branch explicitly source-pinned.
 Existing legacy packages remain inspectable, and committed sessions remain
 available for read-only status/report/recovery. An already committed
 base-branch overlay must **not** be reapplied. Native delivery refuses pushing

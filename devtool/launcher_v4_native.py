@@ -318,10 +318,11 @@ def _ci24(repo: Path, sid: str, args) -> tuple[int,dict]:
 
 def verify_validation_dependencies(profile: dict) -> None:
     """Check executable test prerequisites only when a new apply is required."""
-    import importlib.util
-    missing=[name for name in profile['dependencies'] if importlib.util.find_spec(name) is None]
-    if missing:
-        raise MissingValidationDependencies(missing)
+    from .host_capabilities import probe_validation_python
+    observation=probe_validation_python(profile['dependencies'])
+    require(not observation['broken'], 'required local validation Python dependency import failed')
+    if observation['missing']:
+        raise MissingValidationDependencies(observation['missing'])
 
 
 def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], profile: dict,
@@ -378,6 +379,8 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
         for root,pattern in discovery:
             require(any(contract.recipe_covered(path,[(root,pattern)]) for path in regular_paths(root)|set(payload)),
                     'required recipe discovery roster empty')
+        if dependencies:
+            verify_validation_dependencies(profile)
         return {'local_required':len(contract.recipe_tests(profile,repository)),
                 'hosted_modules':0,'hosted_provider':'none','hosted_acceptance':'NOT_APPLICABLE'}
     modules={x.split('::')[0] for x in profile['local_pytest']}|set(profile['hosted_pytest'])

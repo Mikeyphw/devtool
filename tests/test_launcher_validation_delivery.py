@@ -154,10 +154,21 @@ class ValidationAwareDeliveryContractTests(unittest.TestCase):
         ast.parse(src)
         self.assertIn("NEW_PACKAGE_REQUIRES_EXECUTABLE_VALIDATION",src)
         parser = launcher.make_parser(True)
-        args = parser.parse_args(['build', '--repo','/tmp/repo','--devtool-repo','/tmp/devtool',
-                                  '--plan','/tmp/plan','--payload','/tmp/payload','--output','/tmp/out.pyz',
-                                  '--name','fixture','--commit-message','fixture','--pr-title','fixture'])
-        self.assertFalse(args.allow_legacy_static)
+        command = ['build', '--repo','/tmp/repo','--devtool-repo','/tmp/devtool',
+                   '--plan','/tmp/plan','--payload','/tmp/payload','--output','/tmp/out.pyz',
+                   '--name','fixture','--commit-message','fixture','--pr-title','fixture']
+        # NLS09 retires implicit legacy authoring, but neither explicit
+        # compatibility route implies permission for static-only validation.
+        with self.assertRaises(SystemExit) as refused:
+            parser.parse_args(command)
+        self.assertEqual(refused.exception.code, 2)
+        for selector in (['--reviewed-legacy-runtime', 'a'*40],
+                         ['--reproduce-sha256', 'b'*64]):
+            with self.subTest(selector=selector[0]):
+                args = parser.parse_args(command + selector)
+                self.assertFalse(args.allow_legacy_static)
+                args = parser.parse_args(command + selector + ['--allow-legacy-static'])
+                self.assertTrue(args.allow_legacy_static)
 
     def test_exclusive_tasks_cannot_carry_unexecuted_validator(self):
         p,_=plan()

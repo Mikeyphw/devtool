@@ -112,6 +112,11 @@ It is additive to the original M00–M50 and UX01–UX07 inventories.
 | NLS05 | Consolidated source, exact carrier and fault qualification | Merged PR #77 |
 | NLS-HF01 | [Portable permission fixture and native failure diagnostics](nls/NLS_HF01.md) | Local candidate; qualification separate |
 | NLS-HF02 | [Targeted owner validation and committed receipt reuse](nls/NLS_HF02.md) | Cumulative successor; qualification separate |
+| NLS06 | [Forward consumer adoption](nls/NLS06_CONSUMER_ADOPTION.md) | Private cumulative source stage |
+| NLS07 | [Guarded merge and postmerge recovery](nls/NLS07_GUARDED_MERGE.md) | Private cumulative source stage |
+| NLS08 | [Host capabilities and portable validation](nls/NLS08_PORTABLE_VALIDATION.md) | Private cumulative source stage |
+| NLS09 | [Legacy orchestration retirement](nls/NLS09_LEGACY_RETIREMENT.md) | Private cumulative source stage |
+| NLS10 | Consolidated final qualification | Planned |
 
 Keep deletion compatibility admission, source, owner execution, hosted CI/CI24,
 physical Termux and controlled merge/provider acceptance independently bound.

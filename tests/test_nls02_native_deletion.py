@@ -265,7 +265,7 @@ def test_v3_deletion_only_builder(deletion,tmp_path,runtime):  # noqa: F811
     from devtool import launcher_contract_v3 as v3
     repo,config,raw,package,gone,_=deletion;m,payload=package.native();target=target_for(tmp_path,repo,config)
     folder=tmp_path/'payload';folder.mkdir();spec=tmp_path/'plan.json';spec.write_bytes(p.canonical(m['plan']));out=tmp_path/'private.pyz'
-    args=argparse.Namespace(repo=str(target),source_repo=str(target),devtool_repo=str(runtime),plan=str(spec),payload=str(folder),name=m['name'],commit_message=m['delivery']['commit_message'],pr_title=m['delivery']['pr_title'],pr_body='',base='main',output=str(out),allow_legacy_static=False)
+    args=argparse.Namespace(repo=str(target),source_repo=str(target),devtool_repo=str(runtime),plan=str(spec),payload=str(folder),name=m['name'],commit_message=m['delivery']['commit_message'],pr_title=m['delivery']['pr_title'],pr_body='',base='main',output=str(out),allow_legacy_static=False,reviewed_legacy_runtime=git(runtime,'rev-parse','HEAD'))
     v3.build_package(args)
     manifest,files=v3.read_embedded_package(out)
     assert manifest['inventory']==m['inventory'] and manifest['deletion_contract']==DELETE_CONTRACT and not files

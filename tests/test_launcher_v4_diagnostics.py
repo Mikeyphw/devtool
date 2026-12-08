@@ -1,7 +1,6 @@
 """Shared Launcher refusal reporting: exact codes, native binding and redaction."""
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -46,8 +45,8 @@ def test_real_dependency_refusal(monkeypatch, tmp_path):
     conf = profile(); conf['dependencies'] = ['rich', 'pytest']
     m = manifest(config=conf)
     payload = {'tests/test_value.py': b'def test_ok(): pass\n'}
-    original = importlib.util.find_spec
-    monkeypatch.setattr(importlib.util, 'find_spec', lambda name: None if name == 'rich' else original(name))
+    from devtool import host_capabilities
+    monkeypatch.setattr(host_capabilities, 'probe_validation_python', lambda names: {'missing': ['rich'], 'broken': []})
     with pytest.raises(p.PackageError) as error:
         native.verify_profile_source(tmp_path, m, payload, conf)
     result = p.refusal_details(error.value, 'native-preflight')
