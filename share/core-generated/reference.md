@@ -1,6 +1,6 @@
 # Devtool generated CORE reference
 
-Registry digest: `7c8421a90520e741e4e39e2b136053b01b96ec5b46b4a1f7e1e2a0cb798afd3c`
+Registry digest: `66cdbad4e9a8802d732b64a1548691be7e06b6555acb76561647fcc1e951a8e2`
 
 This file is generated from the CORE command/config registry and the canonical CLI schema.
 
@@ -442,6 +442,7 @@ This file is generated from the CORE command/config registry and the canonical C
 - `recovery doctor` — Read-only local recovery prerequisites
 - `recovery plan` — Read-only remote repository feasibility inventory
 - `recovery report` — Read-only durable repository recovery report
+- `recovery adopt` — Adopt current repository state without a historical recovery journal
 - `credentials` — M7 credential health and guided recovery
 - `credentials doctor` — M7 credential health and guided recovery
 - `credentials repair` — M7 credential health and guided recovery

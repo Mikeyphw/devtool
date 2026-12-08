@@ -358,7 +358,7 @@ def _runs(repo, workflow_id):
     return rr.collect(endpoint, key='workflow_runs', limit_pages=10, strict_count=True)
 
 
-def _associated_with_pr(run, pr, workflow, replacement_id, *, not_before=None):
+def _associated_with_pr(run, pr, workflow, replacement_id, *, not_before=None, require_exact_base=False):
     if (type(run.get('id')) is not int or run['id'] <= 0 or
         type(run.get('run_attempt')) is not int or run['run_attempt'] <= 0 or
         run.get('workflow_id') != workflow['id'] or
@@ -383,6 +383,12 @@ def _associated_with_pr(run, pr, workflow, replacement_id, *, not_before=None):
         if base.get('ref') != pr['base']['ref'] or (
                 base.get('sha') is not None and base['sha'] != pr['base']['sha']):
             continue
+        if require_exact_base and (base.get('sha') != pr['base']['sha'] or
+                head.get('ref') != pr['head']['ref'] or
+                (base.get('repo') or {}).get('id') != replacement_id or
+                (head.get('repo') or {}).get('id') != replacement_id or
+                not re.fullmatch(r'[0-9a-f]{40}', run.get('head_sha') or '')):
+            continue
         # run.head_sha may be the synthetic refs/pull/N/merge SHA; do not
         # require it to equal the PR source branch SHA.
         return True
@@ -402,29 +408,119 @@ def _run_jobs(repo, run_id, attempt):
              'conclusion':j.get('conclusion')} for j in jobs]
 
 
-def _evaluate(state, pr, expected, *, not_before=None):
+def _matching_runs(state, pr, workflow, *, not_before, require_exact_base):
+    rows = _runs(state['repo'], workflow['id'])
+    if require_exact_base:
+        _core().require(all(isinstance(r, dict) for r in rows), 'malformed Actions run inventory')
+    matches = [r for r in rows
+               if _associated_with_pr(r, pr, workflow, state['created_new_id'],
+                                      not_before=not_before, require_exact_base=require_exact_base)]
+    matches.sort(key=lambda x: (x.get('created_at') or '', int(x.get('id') or 0)), reverse=True)
+    if require_exact_base:
+        _core().require(len({r['id'] for r in matches}) == len(matches),
+                        'duplicate matching Actions run identity')
+    return matches
+
+
+def _same_exact_run(observed, selected, state, pr, workflow, *, not_before):
+    """Bind each authoritative run readback to the selected exact PR attempt."""
+    if not isinstance(observed, dict) or not _associated_with_pr(
+            observed, pr, workflow, state['created_new_id'], not_before=not_before,
+            require_exact_base=True):
+        return False
+    return all(observed.get(key) == selected.get(key) for key in
+               ('id', 'workflow_id', 'run_attempt', 'head_sha', 'status', 'conclusion', 'created_at'))
+
+
+def _exact_run_source(state, run, pr):
+    """A distinct run SHA must be the exact base/head synthetic merge commit."""
+    if run['head_sha'] == pr['head']['sha']:
+        return True
+    obj = _core().api(f"repos/{state['repo']}/git/commits/{run['head_sha']}")
+    parents = obj.get('parents') if isinstance(obj, dict) else None
+    return bool(isinstance(obj, dict) and obj.get('sha') == run['head_sha'] and
+                isinstance(parents, list) and all(isinstance(p, dict) for p in parents) and
+                [p.get('sha') for p in parents] == [pr['base']['sha'], pr['head']['sha']])
+
+
+def _exact_job_scope(jobs, policy):
+    """Corroborate all declared static jobs and allow only source-bound skips."""
+    if policy is None:
+        return bool(jobs) and all(j['status'] == 'completed' and j['conclusion'] == 'success'
+                                  for j in jobs), []
+    rr = _core()
+    rr.require(isinstance(policy, dict) and set(policy) == {'required', 'conditional'} and
+               all(isinstance(policy[k], list) and all(isinstance(name, str) and name for name in policy[k])
+                   for k in ('required', 'conditional')), 'invalid reviewed static job policy')
+    required, conditional = set(policy['required']), set(policy['conditional'])
+    rr.require(bool(required) and not required & conditional and
+               len(required) == len(policy['required']) and len(conditional) == len(policy['conditional']),
+               'ambiguous reviewed static job roster')
+    names = [j['name'] for j in jobs]
+    if (not all(isinstance(name, str) for name in names) or len(names) != len(set(names)) or
+            set(names) != required | conditional):
+        return False, []
+    skipped = []
+    for job in jobs:
+        if job['status'] != 'completed':
+            return False, []
+        if job['conclusion'] == 'success':
+            continue
+        if job['name'] in conditional and job['conclusion'] == 'skipped':
+            skipped.append(job['name'])
+        else:
+            return False, []
+    return True, sorted(skipped)
+
+
+def _evaluate(state, pr, expected, *, not_before=None, require_exact_base=False):
     result = []
     for workflow in expected:
-        matches = [r for r in _runs(state['repo'], workflow['id'])
-                   if _associated_with_pr(r,pr,workflow,state['created_new_id'],
-                                          not_before=not_before)]
-        matches.sort(key=lambda x:(x.get('created_at') or '', int(x.get('id') or 0)),
-                     reverse=True)
+        matches = _matching_runs(state, pr, workflow, not_before=not_before,
+                                 require_exact_base=require_exact_base)
         current = matches[0] if matches else None
-        jobs = (_run_jobs(state['repo'],current['id'],current['run_attempt']) if current and
-                current.get('status')=='completed' and
-                current.get('conclusion')=='success' else [])
-        jobs_pass = bool(jobs) and all(j['status']=='completed' and
-                                        j['conclusion']=='success' for j in jobs)
-        result.append({'workflow': workflow, 'status': current.get('status') if current else 'missing',
-                       'conclusion': current.get('conclusion') if current else None,
-                       'run_id':current.get('id') if current else None,
-                       'run_attempt': current.get('run_attempt') if current else None,
-                       'run_head_sha':current.get('head_sha') if current else None,
-                       'url':current.get('html_url') if current else None,
-                       'jobs': jobs, 'jobs_verified_success':jobs_pass,
-                       'verified_success':bool(current and current.get('status') == 'completed' and
-                                               current.get('conclusion') == 'success' and jobs_pass)})
+        successful = bool(current and current.get('status') == 'completed' and
+                          current.get('conclusion') == 'success')
+        exact = None
+        jobs = []
+        if successful and require_exact_base:
+            # The list is a discovery surface, not proof that the selected run
+            # remains the current exact attempt while we collect its jobs.
+            endpoint = f"repos/{state['repo']}/actions/runs/{current['id']}"
+            def readback():
+                return _same_exact_run(_core().api(endpoint), current, state, pr, workflow,
+                                       not_before=not_before)
+            exact = readback() and _exact_run_source(state, current, pr)
+            if exact:
+                jobs = _run_jobs(state['repo'], current['id'], current['run_attempt'])
+                latest = _matching_runs(state, pr, workflow, not_before=not_before,
+                                        require_exact_base=True)
+                exact = bool(latest and _same_exact_run(latest[0], current, state, pr, workflow,
+                                                       not_before=not_before) and readback())
+        elif successful:
+            jobs = _run_jobs(state['repo'], current['id'], current['run_attempt'])
+        all_jobs_pass = bool(jobs) and all(j['status'] == 'completed' and
+                                           j['conclusion'] == 'success' for j in jobs)
+        scope_pass, skipped = (_exact_job_scope(jobs, workflow.get('job_policy'))
+                               if require_exact_base else (all_jobs_pass, []))
+        entry = {'workflow': workflow, 'status': current.get('status') if current else 'missing',
+                 'conclusion': current.get('conclusion') if current else None,
+                 'run_id': current.get('id') if current else None,
+                 'run_attempt': current.get('run_attempt') if current else None,
+                 'run_head_sha': current.get('head_sha') if current else None,
+                 'url': current.get('html_url') if current else None,
+                 'jobs': jobs, 'jobs_verified_success': all_jobs_pass,
+                 'verified_success': bool(successful and scope_pass and
+                                          (not require_exact_base or exact is True))}
+        if require_exact_base:
+            entry['job_scope_verified'] = scope_pass
+            entry['source_declared_skipped_jobs'] = skipped
+            entry['all_jobs_executed_successfully'] = all_jobs_pass
+            entry['exact_run_verified'] = exact is True
+            entry['exact_run_verification'] = ('verified' if exact is True else
+                                               'drift-or-inconsistent-provider-evidence' if exact is False else
+                                               'not-successful-or-not-registered')
+        result.append(entry)
     return result
 
 

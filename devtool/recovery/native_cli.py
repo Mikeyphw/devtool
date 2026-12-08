@@ -37,6 +37,9 @@ def run_native(args: argparse.Namespace) -> int:
                 setattr(args, key, raw)
             if raw is not None and not isinstance(raw, Path):
                 setattr(args, key, Path(raw))
+        if args.command == 'adopt':
+            from .adoption import run_native as adopt
+            return adopt(args)
         if args.command == 'doctor':
             from .health import doctor
             return doctor(args)
@@ -183,7 +186,7 @@ def run_native(args: argparse.Namespace) -> int:
         CONSOLE.print(Panel(detail,title='Recovery stopped — no unsafe retry',style='red'))
         if getattr(args,'session',None):
             CONSOLE.print(f'[yellow]Journal preserved:[/yellow] {args.session}')
-            CONSOLE.print('Inspect: devtool recovery status --session '+
+            CONSOLE.print(('Inspect: devtool recovery adopt status --session ' if args.command == 'adopt' else 'Inspect: devtool recovery status --session ')+
                           repr(str(args.session)))
             CONSOLE.print('Resume only after resolving the reported error; '
                           'do not delete the repository manually.')

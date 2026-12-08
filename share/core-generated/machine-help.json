@@ -42737,6 +42737,177 @@
     {
       "adoption_source": "core-registry",
       "aliases": [],
+      "domain": "recovery",
+      "id": "cli.command.recovery.adopt",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "repo",
+          "help": "Exact OWNER/REPO",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.repo.repo",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--repo"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "repository_id",
+          "help": "Exact current numeric repository ID",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.repository_id.repository_id",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--repository-id"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "pr",
+          "help": "Exact open same-repository PR number",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.pr.pr",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--pr"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "review",
+          "help": "Reviewed adoption JSON file",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.review.review",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--review"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "review_sha256",
+          "help": "SHA-256 of exact reviewed JSON",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.review_sha256.review_sha256",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--review-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "ack_adopt",
+          "help": "Exact OWNER/REPO@ID for current-state backup preparation",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.ack_adopt.ack_adopt",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--ack-adopt"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "adoption_root",
+          "help": "Separate private adoption journal root",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.adoption_root.adoption_root",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--adoption-root"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "session",
+          "help": "Existing adoption session path",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.session.session",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--session"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "ack_enable_actions",
+          "help": "Exact OWNER/REPO@ID for Actions activation",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.ack_enable_actions.ack_enable_actions",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--ack-enable-actions"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "ack_retrigger",
+          "help": "Exact OWNER/REPO#NUMBER for PR close/reopen",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.ack_retrigger.ack_retrigger",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--ack-retrigger"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "watch",
+          "help": "Watch exact scoped CI until completion or timeout",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.watch.watch",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--watch"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "timeout_seconds",
+          "help": "CI watch timeout (60–7200 seconds)",
+          "hidden": false,
+          "id": "cli.option.recovery.adopt.timeout_seconds.timeout_seconds",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--timeout-seconds"
+          ]
+        }
+      ],
+      "path": [
+        "recovery",
+        "adopt"
+      ],
+      "stability": "experimental",
+      "summary": "Adopt current repository state without a historical recovery journal"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
       "domain": "credentials",
       "id": "cli.command.credentials",
       "options": [
@@ -43214,7 +43385,7 @@
       "summary": "M7 credential health and guided recovery"
     }
   ],
-  "digest": "64eb59038bb8a5d719512e3c202be1dac4eef0e5c4f6757bf62cc1918d9bb910",
+  "digest": "a4c7fa83404d100f523a49bba3f67aa6dfd3070825fa1fab32aaea07d2911204",
   "kind": "devtool.machine-help",
   "parser_parity": {
     "covered": [
@@ -43641,6 +43812,7 @@
       "pytest select",
       "recovery",
       "recovery activate-actions",
+      "recovery adopt",
       "recovery attest-manual",
       "recovery ci-check",
       "recovery credentials",
@@ -43798,11 +43970,11 @@
     "missing_options": [],
     "option_extra_count": 0,
     "option_missing_count": 0,
-    "parser_command_count": 571,
-    "registry_command_count": 442
+    "parser_command_count": 572,
+    "registry_command_count": 443
   },
   "performance_budget_ms": 5000,
-  "registry_digest": "7c8421a90520e741e4e39e2b136053b01b96ec5b46b4a1f7e1e2a0cb798afd3c",
+  "registry_digest": "66cdbad4e9a8802d732b64a1548691be7e06b6555acb76561647fcc1e951a8e2",
   "registry_schema_version": 1,
   "schema_version": 1
 }

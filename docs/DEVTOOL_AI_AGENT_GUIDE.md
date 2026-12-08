@@ -6617,7 +6617,7 @@ Native source-bound report without duplicating delivery engines
 
 Native GitHub repository backup, recreation and recovery
 
-**Subcommands:** `inspect`, `wizard`, `sessions`, `prepare`, `execute`, `reconcile-default`, `activate-actions`, `workflow-audit`, `qualify-pr`, `recover-operational`, `credentials`, `status`, `attest-manual`, `ci-check`, `verify`, `doctor`, `plan`, `report`
+**Subcommands:** `inspect`, `wizard`, `sessions`, `prepare`, `execute`, `reconcile-default`, `activate-actions`, `workflow-audit`, `qualify-pr`, `recover-operational`, `credentials`, `status`, `attest-manual`, `ci-check`, `verify`, `doctor`, `plan`, `report`, `adopt`
 
 ### `devtool recovery inspect`
 
@@ -6800,6 +6800,26 @@ Read-only durable repository recovery report
 | Argument / option | Meaning |
 | --- | --- |
 | `--session SESSION` | Existing recovery session Required. |
+
+### `devtool recovery adopt`
+
+Adopt current repository state without a historical recovery journal
+
+| Argument / option | Meaning |
+| --- | --- |
+| `MODE` | Read-only plan, prepare reviewed current-state evidence, inspect status or continue recovery Choices: plan, prepare, status, continue |
+| `--repo REPO` | Exact OWNER/REPO |
+| `--repository-id REPOSITORY_ID` | Exact current numeric repository ID |
+| `--pr PR` | Exact open same-repository PR number |
+| `--review REVIEW` | Reviewed adoption JSON file |
+| `--review-sha256 REVIEW_SHA256` | SHA-256 of exact reviewed JSON |
+| `--ack-adopt ACK_ADOPT` | Exact OWNER/REPO@ID for current-state backup preparation |
+| `--adoption-root ADOPTION_ROOT` | Separate private adoption journal root |
+| `--session SESSION` | Existing adoption session path |
+| `--ack-enable-actions ACK_ENABLE_ACTIONS` | Exact OWNER/REPO@ID for Actions activation |
+| `--ack-retrigger ACK_RETRIGGER` | Exact OWNER/REPO#NUMBER for PR close/reopen |
+| `--watch` | Watch exact scoped CI until completion or timeout |
+| `--timeout-seconds TIMEOUT_SECONDS` | CI watch timeout (60–7200 seconds) |
 
 ### `devtool credentials`
 
