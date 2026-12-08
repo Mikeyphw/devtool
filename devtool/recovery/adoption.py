@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.parse
@@ -675,8 +676,22 @@ def _repository_lock(repo, repository_id):
     return rr.locked(rr.safe_root(lock_root / (repo.lower().replace('/', '--') + f'-{repository_id}')))
 
 
+def _watch_progress(watch, stage, entries=None):
+    """Keep stdout machine-readable; emit only fixed stage names and counts."""
+    if not watch:
+        return
+    message = 'Recovery adoption: ' + stage
+    if entries is not None:
+        total = len(entries)
+        passed = sum(e['verified_success'] for e in entries)
+        failed = sum(e.get('terminal_nonpassing_verified', False) for e in entries)
+        message += f' | {passed}/{total} verified, {failed} terminal nonpassing, {total-passed-failed} pending/unverified'
+    print(message, file=sys.stderr, flush=True)
+
+
 def continue_session(session, *, ack_actions=None, ack_retrigger=None, watch=False, timeout_seconds=1800):
     rr.require(60 <= timeout_seconds <= 7200, 'CI watch timeout must be 60–7200 seconds')
+    _watch_progress(watch, 'verifying journal and backup pair')
     with rr.locked(session), ExitStack() as locks:
         state = _state(session)
         review = _verify_pair(session, state)
@@ -686,6 +701,7 @@ def continue_session(session, *, ack_actions=None, ack_retrigger=None, watch=Fal
         repo = state['repo']
         rr.require(ack_actions is None or ack_actions == f'{repo}@{state["created_new_id"]}', 'Actions approval must match OWNER/REPO@ID')
         rr.require(ack_retrigger is None or ack_retrigger == f'{repo}#{b["pr"]["number"]}', 'PR approval must match OWNER/REPO#NUMBER')
+        _watch_progress(watch, 'checking live repository and reviewed source')
         pr = _check_live(state, review, allow_closed=bool(state.get('pr_ci_retriggers')))
         record = state.get('pr_ci_retriggers', {}).get(str(pr['number']))
         if ack_retrigger and not (record and (pr['state'] == 'closed' or record.get('phase') in ('closed', 'reopened'))):
@@ -702,6 +718,7 @@ def continue_session(session, *, ack_actions=None, ack_retrigger=None, watch=Fal
             rr.require(observed in (b['actions'], desired), 'uncertain Actions activation or policy drift')
         else:
             rr.require(observed == desired, 'Actions policy changed after activation')
+        _watch_progress(watch, 'verifying credentials and administrator identity')
         proof = _verify_credentials(state, policy)
         rr.require(proof['admin']['login'] == b['actor'], 'credential actor differs from adoption review')
         state['credential_observation'] = proof
@@ -717,8 +734,10 @@ def continue_session(session, *, ack_actions=None, ack_retrigger=None, watch=Fal
             # Persist intent before any remote write; lost response is reconciled by readback.
             state['stage'] = 'activation-intent'
             rr.save_state(session, state)
+            _watch_progress(watch, 'activating reviewed Actions policy')
             rr.api(f'repos/{repo}/actions/permissions', method='PUT', payload=desired)
         rr.require(_actions(repo) == desired, 'Actions activation readback differs')
+        _watch_progress(watch, 'Actions policy verified')
         state['stage'] = 'actions-enabled'
         rr.save_state(session, state)
         pr = _check_live(state, review, allow_closed=bool(state.get('pr_ci_retriggers')))
@@ -729,20 +748,31 @@ def continue_session(session, *, ack_actions=None, ack_retrigger=None, watch=Fal
                 _require_missing_historical_journal(repo, state['created_new_id'])
                 entries = ci._evaluate(state, pr, expected, require_exact_base=True)
                 rr.require(not all(e['verified_success'] for e in entries), 'required CI already passed; no retrigger needed')
+            _watch_progress(watch, 'reconciling approved PR retrigger')
             record = ci._retrigger(session, state, pr, expected, ack_retrigger)
         elif record and record['phase'] != 'reopened':
             raise rr.Refused('interrupted PR retrigger requires exact renewed acknowledgement')
         deadline = time.monotonic() + timeout_seconds
         while True:
+            _watch_progress(watch, 'observing exact PR workflow attempts')
             pr = _check_live(state, review)
             rr.require(_actions(repo) == desired, 'Actions policy drift during CI observation')
-            entries = ci._evaluate(state, pr, expected, not_before=record['started_at'] if record else None, require_exact_base=True)
+            entries = ci._evaluate(state, pr, expected, not_before=record['started_at'] if record else None,
+                                   require_exact_base=True,
+                                   progress=(lambda index, total: _watch_progress(True, f'checking workflow {index}/{total}')) if watch else None)
             _check_live(state, review)
             rr.require(_actions(repo) == desired, 'Actions policy drift during CI observation')
             result = _report(session, state, review, entries)
-            if result['scoped_ci_verified'] or not watch or time.monotonic() >= deadline:
+            _watch_progress(watch, 'CI observation', entries)
+            if result['scoped_ci_verified'] or not watch:
                 return result
-            time.sleep(15)
+            if any(e.get('terminal_nonpassing_verified') for e in entries):
+                _watch_progress(watch, 'required CI did not qualify; stopping without replay')
+                return result
+            if time.monotonic() >= deadline:
+                _watch_progress(watch, 'CI watch deadline reached')
+                return result
+            time.sleep(min(15, max(0, deadline-time.monotonic())))
 
 
 def run_native(args):

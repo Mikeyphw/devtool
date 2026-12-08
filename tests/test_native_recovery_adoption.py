@@ -4,6 +4,8 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
+import contextlib
+import io
 import json
 from pathlib import Path
 import subprocess
@@ -141,6 +143,62 @@ class AdoptionTests(unittest.TestCase):
                       'repository': {'id': ID}, 'status': 'completed', 'conclusion': 'success', 'head_sha': self.head,
                       'created_at': rr.now(), 'run_attempt': 2, 'pull_requests': [copy.deepcopy(self.pr)]}]
         self.jobs = [{'id': 56, 'run_id': 55, 'run_attempt': 2, 'name': 'test', 'status': 'completed', 'conclusion': 'success'}]
+
+    def test_watch_stops_on_exact_terminal_failure_without_replay(self):
+        session = self.prepare(); self.activate(session); self.success_run()
+        self.runs[0]['conclusion'] = 'failure'
+        progress = io.StringIO()
+        with contextlib.redirect_stderr(progress), patch.object(a.time, 'sleep') as sleep:
+            result = a.continue_session(session, watch=True)
+        sleep.assert_not_called()
+        self.assertFalse(result['scoped_ci_verified'])
+        self.assertTrue(result['hosted_ci'][0]['terminal_nonpassing_verified'])
+        self.assertIn('required CI did not qualify', progress.getvalue())
+        self.assertIn('1 terminal nonpassing', progress.getvalue())
+        self.assertEqual(len(self.writes), 1)
+        self.assertTrue((session/'adoption-report.json').is_file())
+
+    def test_watch_pending_then_success_reports_progress(self):
+        session = self.prepare(); self.activate(session)
+        progress = io.StringIO()
+        with contextlib.redirect_stderr(progress), patch.object(a.time, 'sleep', side_effect=lambda _: self.success_run()) as sleep:
+            result = a.continue_session(session, watch=True)
+        sleep.assert_called_once()
+        self.assertTrue(result['scoped_ci_verified'])
+        self.assertIn('1 pending/unverified', progress.getvalue())
+        self.assertIn('1/1 verified', progress.getvalue())
+
+    def test_watch_does_not_fail_fast_on_drifted_terminal_attempt(self):
+        session = self.prepare(); self.activate(session); self.success_run()
+        self.runs[0]['conclusion'] = 'failure'
+        original = self.api
+        def api(endpoint, **kwargs):
+            row = original(endpoint, **kwargs)
+            if endpoint.endswith('/actions/runs/55'):
+                row['run_attempt'] += 1
+            return row
+        with patch.object(rr, 'api', side_effect=api):
+            result = a.continue_session(session)
+        self.assertFalse(result['hosted_ci'][0]['terminal_nonpassing_verified'])
+        self.assertFalse(result['scoped_ci_verified'])
+
+    def test_cli_watch_terminal_failure_exits_nonzero_and_json_stdout(self):
+        from devtool.cli import build_parser
+        from devtool.recovery.native_cli import run_native
+        session = self.prepare(); self.activate(session); self.success_run()
+        self.runs[0]['conclusion'] = 'failure'
+        args = build_parser().parse_args(['recovery','adopt','continue','--session',str(session),'--watch'])
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), patch.object(a.time, 'sleep') as sleep:
+            rc = run_native(args)
+        self.assertEqual(rc, 1)
+        sleep.assert_not_called()
+        report = json.loads(stdout.getvalue())
+        self.assertFalse(report['scoped_ci_verified'])
+        self.assertEqual(report['hosted_ci'][0]['conclusion'], 'failure')
+        self.assertIn('CI observation',stderr.getvalue())
+        self.assertIn('checking workflow 1/1',stderr.getvalue())
+        self.assertEqual(len(self.writes),1)
 
     def test_review_and_real_backup_pair_are_read_only(self):
         review = self.reviewed(); session = self.prepare(review)
