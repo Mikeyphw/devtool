@@ -81,12 +81,13 @@ class Authority:
     default_lifecycle_approvals: bool = False
 
 
-def authority(baseline: Path, expected: str, showcase: Path) -> Authority:
+def authority(baseline: Path, expected: str, showcase: Path, *, _lineage=()) -> Authority:
     """Read only the separately selected, authenticated baseline and pinned inputs.
 
     The caller resolves the canonical operating contract/companion chain. A
     digest copied from the input itself is not independent authority.
     """
+    p.require(expected not in _lineage and len(_lineage) < 16, 'cyclic or excessive reviewed carrier lineage')
     raw = p.pinned_read(baseline, expected, limit=p.MAX_JSON)
     doc = p.strict_json(raw)
     p.require(doc.get('schema') == BASELINE_SCHEMA and doc.get('version') == '4.1.0'
@@ -101,6 +102,57 @@ def authority(baseline: Path, expected: str, showcase: Path) -> Authority:
     foundation = asset(doc['foundation'], MAX_SMALL)
     runner = asset(doc['runner'], MAX_SMALL)
     runner_version = doc.get('runner_version')
+    # A new common runner may be admitted only by a separately authenticated
+    # baseline and a complete, versioned successor receipt. Reuse the entire
+    # verified predecessor authority; never infer approval semantics from a
+    # version number, and never rebind historical readers or qualifications.
+    successor = doc.get('successor_compatibility')
+    if successor is not None:
+        p.require(isinstance(successor, dict) and set(successor) == {
+            'schema', 'protocol_major', 'approval_semantics', 'previous_baseline',
+            'qualification', 'qualification_archive'}, 'invalid reviewed carrier successor')
+        p.require(successor['schema'] == 'agent.ordenator.carrier-successor.v1'
+                  and type(successor['protocol_major']) is int and successor['protocol_major'] == 1
+                  and successor['approval_semantics'] == 'default-lifecycle-separate-merge-v1',
+                  'unsupported reviewed carrier successor protocol')
+        p.require(isinstance(runner_version, str) and re.fullmatch(r'4\.1\.(?:[0-9]+)', runner_version),
+                  'unsupported runner version family')
+        prev = successor['previous_baseline']
+        previous_bytes = asset(prev, p.MAX_JSON)
+        previous_doc = p.strict_json(previous_bytes)
+        prior = authority(showcase / p.safe_name(prev['file']), prev['sha256'], showcase,
+                          _lineage=(*_lineage, expected))
+        p.require(prior.default_lifecycle_approvals and
+                  isinstance(previous_doc.get('runner_version'), str) and
+                  re.fullmatch(r'4\.1\.(?:[0-9]+)', previous_doc['runner_version']) and
+                  int(runner_version.rsplit('.', 1)[1]) > int(previous_doc['runner_version'].rsplit('.', 1)[1]),
+                  'reviewed carrier successor version or approval semantics differ')
+        replaced = {'builder', 'foundation', 'runner', 'runner_version', 'qualification',
+                    'runner_qualification', 'successor_compatibility'}
+        p.require({k: v for k, v in doc.items() if k not in replaced} ==
+                  {k: v for k, v in previous_doc.items() if k not in replaced},
+                  'historical carrier authority changed')
+        review = p.strict_json(asset(successor['qualification'], MAX_SMALL))
+        p.require(set(review) == {'schema', 'status', 'protocol_major', 'approval_semantics',
+                                 'runner_version', 'previous_baseline', 'assets', 'qualification_archive',
+                                 'outer_protocol_unchanged', 'historical_profiles_unchanged'}
+                  and review['schema'] == 'agent.ordenator.carrier-successor-qualification.v1'
+                  and review['status'] == 'PASS'
+                  and type(review['protocol_major']) is int and review['protocol_major'] == successor['protocol_major']
+                  and review['approval_semantics'] == successor['approval_semantics']
+                  and review['runner_version'] == runner_version
+                  and review['previous_baseline'] == prev
+                  and review['assets'] == {'builder': _pin(builder), 'foundation': _pin(foundation),
+                                            'runner': _pin(runner)}
+                  and review['outer_protocol_unchanged'] is True
+                  and review['historical_profiles_unchanged'] is True
+                  and review['qualification_archive'] == successor['qualification_archive'] == doc['runner_qualification']
+                  and successor['qualification'] == doc['qualification'], 'reviewed carrier successor evidence differs')
+        asset(successor['qualification_archive'])
+        return Authority(expected, builder, foundation, p.sha(runner), prior.shared_sha256,
+                         prior.shared_size, prior.historical_shared_sha256, prior.merge_shared_sha256,
+                         prior.merge_shared_size, prior.delete_shared_sha256, prior.delete_shared_size,
+                         prior.default_lifecycle_approvals)
     p.require(runner_version in (None, '4.1.0', '4.1.1', '4.1.2', '4.1.3', '4.1.4', '4.1.5'),
               'unreviewed runner approval semantics')
     defaults = runner_version in ('4.1.2', '4.1.3', '4.1.4', '4.1.5')
