@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import os
+import re
+from pathlib import Path
+
 from .artifacts import artifact_validation_refs, artifact_validation_tests
 from .config import SUPPORTED_RUNNERS, load_project_config
 from .models import CommandSpec, OperationResult, Issue
@@ -21,6 +25,39 @@ def _load_validation_config(repo_root, manifest):
             allow_ambiguous_target=True,
         )
     return config
+
+
+def _declared_test_environment(repo_root, cwd, declaration, config_env):
+    """Preserve sibling imports for the exact reviewed forward-unittest command.
+
+    The immutable carrier imports the test by its qualified module name, while
+    normal unittest discovery also exposes its containing directory. Supply
+    that directory only to this child; do not alter the command, parent Python
+    path, required status, or the execution of other validation declarations.
+    """
+    from .launcher_v4_package import UNIT_BOOT, UNIT_MODULE
+
+    env = dict(config_env)
+    argv = declaration.get("command", [])
+    if not (declaration.get("runner") == "python" and declaration.get("required") is True
+            and re.fullmatch(r"forward-unittest-[1-9][0-9]*", declaration.get("id", ""))
+            and len(argv) == 5 and argv[:4] == ["python3", "-B", "-c", UNIT_BOOT]):
+        return env
+    path = argv[4]
+    if not UNIT_MODULE.fullmatch(path):
+        raise ValueError("Invalid forward unittest module path")
+    root = Path(repo_root).resolve(strict=True)
+    if Path(cwd).resolve(strict=True) != root:
+        raise ValueError("Forward unittest requires the exact repository root")
+    module = root / path
+    if module.resolve(strict=True) != module or not module.is_file():
+        raise ValueError("Forward unittest requires a regular non-symlink source module")
+    parent = str(module.parent)
+    if os.pathsep in parent:
+        raise ValueError("Forward unittest directory contains an environment path separator")
+    existing = env.get("PYTHONPATH", os.environ.get("PYTHONPATH", ""))
+    env["PYTHONPATH"] = parent + (os.pathsep + existing if existing else "")
+    return env
 
 
 def _run_specs(config, specs, *, verbose, dry_run, log_path, tasker_progress):
@@ -161,7 +198,7 @@ def run_artifact_tests(repo_root, manifest, *, verbose=False, dry_run=False, log
             name=f"artifact-test:{declaration['id']}",
             argv=list(declaration["command"]),
             cwd=cwd,
-            env=dict(config.env),
+            env=_declared_test_environment(repo_root, cwd, declaration, config.env),
             metadata=test_metadata,
         ))
     planned_refs = [_plan_validation_ref(config, declaration) for declaration in references]

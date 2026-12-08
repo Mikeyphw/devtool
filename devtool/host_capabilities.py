@@ -10,6 +10,8 @@ import importlib.util
 import os
 from pathlib import Path
 import stat
+import shutil
+import subprocess
 import sys
 import tempfile
 from typing import Any
@@ -46,13 +48,80 @@ def canonical_host_path(value: str | Path) -> Path:
     return path
 
 
+class ValidationPythonUnavailable(RuntimeError):
+    """Fixed diagnostic; never expose subprocess output or environment values."""
+
+
+# The child must run the interpreter selected by the declared python3 argv,
+# not the launcher's potentially different interpreter. Isolated startup
+# prevents a candidate or PYTHONPATH from supplying fake dependency modules.
+_VALIDATION_PYTHON_PROBE = """import contextlib, importlib, json, os, sys
+if sys.version_info < (3, 11):
+    sys.exit(3)
+missing, broken = [], []
+with open(os.devnull, 'w') as sink, contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+    import unittest
+    for name in sys.argv[1:]:
+        try:
+            importlib.import_module(name)
+        except ModuleNotFoundError as exc:
+            (missing if exc.name == name else broken).append(name)
+        except Exception:
+            broken.append(name)
+print(json.dumps({'missing': missing, 'broken': broken}, separators=(',', ':')))
+"""
+
+
+def probe_validation_python(dependencies: list[str]) -> dict[str, list[str]]:
+    """One bounded actual child probe of the reviewed local Python roster.
+
+    No tests, project imports, dependency installation or cache. A later
+    native apply rechecks current capability; committed continuation does not
+    need this probe. Discovery/availability alone is not test acceptance.
+    """
+    from .launcher_v4_package import DEPENDENCIES, strict_json
+
+    if (not isinstance(dependencies, list) or
+            any(type(name) is not str or name not in DEPENDENCIES for name in dependencies)
+            or len(set(dependencies)) != len(dependencies)):
+        raise ValidationPythonUnavailable('invalid validation Python dependency roster')
+    executable = shutil.which('python3')
+    if not executable or not Path(executable).is_absolute():
+        raise ValidationPythonUnavailable('required local validation Python unavailable')
+    try:
+        result = subprocess.run([executable, '-I', '-B', '-c', _VALIDATION_PYTHON_PROBE, *dependencies],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=15, check=False)
+        if result.returncode != 0 or len(result.stdout) > 4096:
+            raise ValueError('probe failed')
+        data = strict_json(result.stdout)
+        if (type(data) is not dict or set(data) != {'missing', 'broken'} or
+                any(type(data[k]) is not list for k in data)):
+            raise ValueError('probe shape')
+        observed = data['missing'] + data['broken']
+        if (any(type(name) is not str or name not in dependencies for name in observed)
+                or len(set(observed)) != len(observed)):
+            raise ValueError('probe roster')
+    except (OSError, subprocess.SubprocessError, ValueError, UnicodeError):
+        raise ValidationPythonUnavailable('required local validation Python probe failed') from None
+    return data
+
+
+def _discover_module(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError, OSError):
+        return False
+
+
 def observe() -> dict[str, Any]:
     """Read-only capability evidence, not an assertion of device acceptance."""
     return {'host': detect_host_context().to_dict(),
             'interpreter': {'path': sys.executable, 'version': list(sys.version_info[:3]),
                             'executable': os.access(sys.executable, os.X_OK)},
-            'dependencies': {name: importlib.util.find_spec(name) is not None
+            'dependencies': {name: _discover_module(name)
                              for name in ('rich', 'yaml', 'textual', 'pytest')},
+            'dependency_observation': 'MODULE_DISCOVERY_ONLY',
             'process_ownership': observe_process(os.getpid(), process_start_token(os.getpid()), boot_token()),
             'hardlink_api': callable(getattr(os, 'link', None)),
             'hardlink_filesystem': 'UNPROBED',
@@ -118,7 +187,8 @@ def probe_publication(directory: Path) -> dict[str, Any]:
     directory = canonical_host_path(directory)
     if (directory != directory.resolve(strict=True) or not directory.is_dir() or
             any(p.is_symlink() for p in (directory,*directory.parents)) or
-            directory.stat().st_uid != os.geteuid() or directory.stat().st_mode & 0o077 or
+            not callable(getattr(os, 'geteuid', None)) or directory.stat().st_uid != os.geteuid() or
+            directory.stat().st_mode & 0o077 or
             str(directory).startswith(('/sdcard/', '/storage/', '/mnt/media_rw/'))):
         raise PublicationError('Capability probe requires an existing private owned directory')
     result = {'hardlink': 'UNSUPPORTED', 'atomic_replace': False,
@@ -135,17 +205,26 @@ def probe_publication(directory: Path) -> dict[str, Any]:
                 result['hardlink']='REFUSED'
         staged=root/'stage'; staged.write_bytes(b'new')
         old=root/'old'; old.write_bytes(b'old')
-        os.replace(staged,old)
-        result['atomic_replace']=old.read_bytes()==b'new' and not staged.exists()
+        try:
+            os.replace(staged,old)
+            result['atomic_replace']=old.read_bytes()==b'new' and not staged.exists()
+        except OSError:
+            pass
         dest=root/'exclusive'
-        publish_exclusive(original,dest,file_digest(original))
         try:
             publish_exclusive(original,dest,file_digest(original))
-        except FileExistsError:
-            result['exclusive_publication']=dest.read_bytes()==original.read_bytes()
-        fd=os.open(root,os.O_RDONLY)
+            try:
+                publish_exclusive(original,dest,file_digest(original))
+            except FileExistsError:
+                result['exclusive_publication']=dest.read_bytes()==original.read_bytes()
+        except OSError:
+            pass
         try:
-            os.fsync(fd);result['directory_fsync']=True
-        finally:
-            os.close(fd)
+            fd=os.open(root,os.O_RDONLY)
+            try:
+                os.fsync(fd);result['directory_fsync']=True
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
     return result

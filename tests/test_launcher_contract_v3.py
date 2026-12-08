@@ -122,7 +122,7 @@ class ContractTests(unittest.TestCase):
              plan=str(plan),payload=str(payload),output=str(package),
              name='detached-runtime-hf03',commit_message='test: detached runtime',
              pr_title='Detached runtime',pr_body='fixture',base='main',
-             allow_legacy_static=True)
+             allow_legacy_static=True, reviewed_legacy_runtime=g(runtime,'rev-parse','HEAD'))
         lc.build_package(args)
         manifest,body=lc.read_embedded_package(package)
         self.assertEqual(manifest['devtool']['source_sha'],g(runtime,'rev-parse','HEAD'))

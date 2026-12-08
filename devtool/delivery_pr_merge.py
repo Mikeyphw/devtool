@@ -126,6 +126,59 @@ def _rules(client, binding, branch):
     return journal._digest({'protected': protected, 'effective': rules, 'rulesets': reviewed})
 
 
+def _reviewed_merge_policy(root, binding):
+    """The candidate cannot authorize its own reduced CI policy."""
+    from .delivery_ci_policy import POLICY_PATH
+
+    def entry(commit):
+        row = journal._git(root, 'ls-tree', commit, '--', POLICY_PATH)
+        _require(re.fullmatch(r'100644 blob [0-9a-f]{40}\t' + re.escape(POLICY_PATH), row),
+                 'Exact regular committed required CI policy required on both sides')
+        return row
+
+    _require(entry(binding['base_sha']) == entry(binding['head_sha']),
+             'Required CI policy changed from reviewed target; separate review required')
+    _require(journal._git(root, 'rev-parse', 'HEAD') == binding['head_sha'], 'Required CI policy source drift')
+    policy = load_policy(root, expected_repository=binding['repository'], expected_base=binding['base'])
+    _require(journal._git(root, 'rev-parse', 'HEAD') == binding['head_sha'], 'Required CI policy source drift')
+    return policy
+
+
+def _pr_association(row, binding, rid, *, pr_id, strict):
+    """Recheck the verified PR relationship on every final provider read.
+
+    Required CI retains its pinned synthetic-merge fallback for an empty
+    association. CI24 open-PR adoption does not. Contradictions never fall back.
+    """
+    associations = row.get('pull_requests')
+    if not isinstance(associations, list):
+        return False
+    if not associations:
+        return not strict
+    if len(associations) != 1 or not isinstance(associations[0], dict):
+        return False
+    pr = associations[0]
+    head, base = pr.get('head'), pr.get('base')
+    if (type(pr.get('number')) is not int or pr['number'] != binding['number']
+            or ('id' in pr and (type(pr['id']) is not int or pr['id'] != pr_id))
+            or not isinstance(head, dict) or head.get('sha') != binding['head_sha']
+            or (base is not None and not isinstance(base, dict))):
+        return False
+    if strict and (head.get('ref') != binding['head'] or not isinstance(base, dict)
+                   or base.get('ref') != binding['base']):
+        return False
+    for side, ref, sha in ((head, binding['head'], binding['head_sha']),
+                           (base or {}, binding['base'], binding['base_sha'])):
+        if ('ref' in side and side['ref'] != ref) or ('sha' in side and side['sha'] != sha):
+            return False
+        if 'repo' in side:
+            repo = side['repo']
+            if (not isinstance(repo, dict) or type(repo.get('id')) is not int or repo['id'] != rid
+                    or ('full_name' in repo and repo['full_name'] != binding['repository'])):
+                return False
+    return True
+
+
 def _open_plan(client, binding, root):
     rid, info = _repo(client, binding)
     _require(info.get('allow_merge_commit') is True and info.get('archived') is False
@@ -143,11 +196,12 @@ def _open_plan(client, binding, root):
              and _remote_head(client, slug, binding['head']) == binding['head_sha'], 'Remote branch drift')
     synthetic = _commit(client, binding, pr.get('merge_commit_sha'))
     rules = _rules(client, binding, branch)
-    policy = load_policy(root, expected_repository=slug, expected_base=binding['base'])
+    policy = _reviewed_merge_policy(root, binding)
     from .ci24_profiles import select, bind
     profile = select(root, binding['head_sha'], slug)
     bind(root, binding['head_sha'], profile)
-    plan = {**binding, 'repository_id': rid, 'policy_sha256': policy.sha256, 'rules_sha256': rules,
+    plan = {**binding, 'repository_id': rid, 'pr_id': _positive(pr.get('id')),
+            'policy_sha256': policy.sha256, 'rules_sha256': rules,
             'ci24_provider': profile.id, 'synthetic_merge_sha': synthetic, 'atomic_base_guard': False,
             'expected_head_guard': True}
     return plan, policy
@@ -158,6 +212,7 @@ def _merged(client, binding, rid, pr):
     commit = _commit(client, binding, pr.get('merge_commit_sha'))
     _require(_remote_head(client, binding['repository'], binding['base']) == commit,
              'Current base is not the exact verified merge commit')
+    _require(_repo(client, binding)[0] == rid, 'Merge readback repository identity changed')
     return {'head_sha': binding['head_sha'], 'base_sha': binding['base_sha'],
             'pr_number': binding['number'], 'merge_commit': commit, 'source_tree': binding['source_tree'],
             'repository_id': rid}
@@ -263,6 +318,9 @@ def _run(operation, sid, root, binding, record, *, approved, expected_plan,
     if live.get('merged') is True:
         with obs.boundary('merge-readback') as complete:
             proof = _merged(client, binding, rid, live)
+            _require(_binding(sid, root, state_root)[0] == binding, 'Merge readback source binding changed')
+            if previous and retained.get('state') == 'confirmed':
+                _require(retained.get('evidence') == proof, 'Merge readback conflicts with confirmed native receipt')
             complete(metadata={'session_id': sid, 'commit': proof['merge_commit'],
                                'provider_state': 'MERGED_OBSERVED'})
         if operation == 'merge' and previous:
@@ -372,11 +430,15 @@ def _run(operation, sid, root, binding, record, *, approved, expected_plan,
                                   plan['synthetic_merge_sha'])
             identity = dict(identity=row['id'], attempt=row['attempt'], wid=row['workflow_id'],
                             head=row['head_sha'], branch=branch)
-            _require(bool(branch) and match is not None and match['name'] == row['name']
+            _require(branch in (binding['head'], str(binding['number'])) and match is not None
+                     and match['name'] == row['name'] and _pr_association(remote, binding, rid, pr_id=plan['pr_id'], strict=False)
+                     and (remote['head_sha'] == plan['synthetic_merge_sha'] or branch == binding['head'])
                      and attempt_matches(remote, **identity), 'Required CI run or attempt changed before merge')
             runs = client.exact_workflow_runs(binding['repository'], row['workflow_id'], row['head_sha'],
                                              branch, event='pull_request')
-            _require(len(runs) == 1 and attempt_matches(runs[0], **identity),
+            _require(len(runs) == 1 and attempt_matches(runs[0], **identity)
+                     and runs[0].get('name') == row['name'] and _pr_association(runs[0], binding, rid, pr_id=plan['pr_id'], strict=False)
+                     and _ci_candidate(runs[0], binding, {'number': binding['number']}, plan['synthetic_merge_sha']) is not None,
                      'Required CI exact run inventory changed before merge')
 
     def ci24_guard():
@@ -384,10 +446,11 @@ def _run(operation, sid, root, binding, record, *, approved, expected_plan,
                         head=binding['head_sha'], branch=binding['head'])
         rows = client.exact_workflow_runs(binding['repository'], workflow_id,
                                           binding['head_sha'], binding['head'], event='pull_request')
-        _require(len(rows) == 1 and attempt_matches(rows[0], **identity),
+        _require(len(rows) == 1 and attempt_matches(rows[0], **identity)
+                 and _pr_association(rows[0], binding, rid, pr_id=plan['pr_id'], strict=True),
                  'CI24 exact run inventory changed before merge')
         remote = client.get_run(binding['repository'], run_id)
-        _require(attempt_matches(remote, **identity),
+        _require(attempt_matches(remote, **identity) and _pr_association(remote, binding, rid, pr_id=plan['pr_id'], strict=True),
                  'Verified CI24 run or attempt changed before merge')
     guard()
     required_attempt_guard()

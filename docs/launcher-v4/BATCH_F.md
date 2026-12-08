@@ -7,7 +7,10 @@ BakaSU, AST, MMRL, ObtainX, XBSctl, xdm-xgo and subsequent consumers. Ordinary
 new direct-child packages use `devtool.launcher_v4_author` and data schema
 `devtool.launcher-data.v2`. The older v3 executable builder remains available
 for exact historical reproduction and separately reviewed runtime bootstrap;
-it is not the forward project authoring route. A reviewed two-parent merge
+it is not the forward project authoring route. NLS09 requires an explicit
+independent original archive digest for v3 reproduction, or an exact independently
+reviewed runtime commit for legacy bootstrap; neither selection grants execution
+authority. See [NLS09](nls/NLS09_LEGACY_RETIREMENT.md). A reviewed two-parent merge
 continues to use native reviewed merge delivery; never flatten its history.
 
 ## Validation and compatibility

@@ -31,7 +31,7 @@ class Fake:
         self.info = {'id': 99, 'full_name': REPO, 'allow_merge_commit': True,
                      'archived':False, 'disabled':False, 'permissions':{'push':True}}
         repo = {'id':99,'full_name':REPO}
-        self.pr = {'number':74,'state':'open','merged':False,'draft':False,
+        self.pr = {'id':740,'number':74,'state':'open','merged':False,'draft':False,
                    'mergeable':True,'mergeable_state':'clean','auto_merge':None,
                    'head':{'ref':binding['head'],'sha':binding['head_sha'],'repo':dict(repo)},
                    'base':{'ref':'main','sha':binding['base_sha'],'repo':dict(repo)},
@@ -53,7 +53,9 @@ class Fake:
                              'pull_requests':[{'number':74,'head':{'sha':binding['head_sha']}}]}
         self.ci24_run = {'id':11,'workflow_id':43,'run_attempt':1,'event':'pull_request','head_sha':binding['head_sha'],
                          'head_branch':binding['head'],'repository':dict(repo),'head_repository':dict(repo),
-                         'status':'completed','conclusion':'success'}
+                         'status':'completed','conclusion':'success',
+                         'pull_requests':[{'number':74,'head':{'sha':binding['head_sha'],'ref':binding['head']},
+                                           'base':{'ref':binding['base'],'sha':binding['base_sha']}}]}
     def _get(self, path):
         self.calls.append(path)
         if path == '/repos/'+REPO: return deepcopy(self.info)
@@ -86,7 +88,12 @@ class Fake:
 def fixture(tmp_path, monkeypatch):
     root=tmp_path/'repo'; root.mkdir(); state=tmp_path/'state'
     git(root,'init','-b','main'); git(root,'config','user.name','Fixture'); git(root,'config','user.email','fixture@example.invalid')
-    (root/'source').write_text('one'); git(root,'add','.'); git(root,'commit','-m','base')
+    (root/'source').write_text('one')
+    (root/'config').mkdir()
+    (root/'config/delivery-required-ci.json').write_text(json.dumps({
+        'schema_version':1,'repository':REPO,'base_branch':'main','event':'pull_request',
+        'release_qualification':'separate','required_workflows':[{'name':'CI','workflow_id':42}]}))
+    git(root,'add','.'); git(root,'commit','-m','base')
     base=git(root,'rev-parse','HEAD'); git(root,'switch','-c','feature/merge'); git(root,'remote','add','origin','https://github.com/'+REPO+'.git')
     (root/'source').write_text('two'); git(root,'commit','-am','feature')
     row=journal.start(root,base_sha=base,state_root=state); sid=row['id']; head=row['head_sha']
@@ -483,7 +490,7 @@ def test_postmerge_continuation_qualified_read_only(fixture, monkeypatch):
     wf = root/'.github/workflows'; wf.mkdir(parents=True)
     (wf/'ci.yml').write_text('name: CI\non:\n  push:\n    branches: [main]\n  pull_request:\n    branches: [main]\njobs: {}\n')
     (wf/'other.yml').write_text('name: Other\non:\n  pull_request:\n    branches: [main]\njobs: {}\n')
-    (root/'config').mkdir()
+    (root/'config').mkdir(exist_ok=True)
     (root/'config/delivery-postmerge-ci.json').write_text(json.dumps({
         'schema_version':1,'repository':REPO,'base_branch':'main','event':'push','release_qualification':'separate',
         'required_workflows':[{'name':'CI','workflow_id':42}],
@@ -560,3 +567,107 @@ print('NLS03-RESTORED',flush=True)
         assert 'M6_PRESENTATION_WARNING' not in output and 'Traceback' not in output
     finally:
         if child.isalive(): child.close(force=True)
+
+
+@pytest.mark.parametrize('fault',['changed','deleted','symlink'])
+def test_nls07_candidate_cannot_replace_target_policy(fixture, fault):
+    f = fixture
+    path = f.root/'config/delivery-required-ci.json'
+    if fault == 'changed':
+        path.write_text(path.read_text().replace('42','43'))
+    elif fault == 'deleted':
+        path.unlink()
+    else:
+        path.unlink(); path.symlink_to('../source')
+    git(f.root,'add','-A'); git(f.root,'commit','-m','candidate policy drift')
+    binding = {**f.client.b,'head_sha':git(f.root,'rev-parse','HEAD')}
+    with pytest.raises(journal.DeliverySessionError,match='policy'):
+        lane._reviewed_merge_policy(f.root,binding)
+    assert f.client.writes == 0
+
+
+@pytest.mark.parametrize('target,source,fault',[
+    ('required','inventory','wrong-pr'),('required','inventory','wrong-name'),
+    ('required','get','wrong-pr'),('ci24','inventory','wrong-pr'),
+    ('ci24','get','wrong-pr'),('ci24','get','empty'),('ci24','inventory','wrong-base'),
+    ('ci24','get','foreign-repo'),('ci24','inventory','ambiguous'),
+    ('ci24','get','wrong-id'),
+])
+def test_nls07_final_pr_association_drift(fixture,monkeypatch,target,source,fault):
+    f=fixture; digest=plan(f); wid=42 if target=='required' else 43
+    def alter(row):
+        if row['workflow_id'] != wid: return row
+        if fault=='wrong-name': row['name']='Other'
+        elif fault=='empty': row['pull_requests']=[]
+        elif fault=='wrong-pr': row['pull_requests'][0]['number']=75
+        elif fault=='wrong-id': row['pull_requests'][0]['id']=741
+        elif fault=='wrong-base': row['pull_requests'][0]['base']['ref']='other'
+        elif fault=='foreign-repo': row['pull_requests'][0]['head']['repo']={'id':100}
+        elif fault=='ambiguous': row['pull_requests'].append(deepcopy(row['pull_requests'][0]))
+        return row
+    if source=='get':
+        original=f.client.get_run
+        monkeypatch.setattr(f.client,'get_run',lambda *a:alter(original(*a)))
+    else:
+        original=f.client.exact_workflow_runs
+        monkeypatch.setattr(f.client,'exact_workflow_runs',lambda *a,**k:[alter(row) for row in original(*a,**k)])
+    with pytest.raises(journal.DeliverySessionError,match='changed before merge'):
+        approved(f,digest)
+    assert f.client.writes==0 and 'pr_merge_intent' not in journal.status(f.sid,state_root=f.state)
+
+
+@pytest.mark.parametrize('op',['merge-status','postmerge','merge'])
+def test_nls07_confirmed_merge_proof_cannot_be_replaced(fixture,op):
+    f=fixture; digest=plan(f); approved(f,digest)
+    before=(f.state/(f.sid+'.json')).read_bytes()
+    other='d'*40
+    f.client.commits[other]={**deepcopy(f.client.commits[MERGED]),'sha':other}
+    f.client.pr['merge_commit_sha']=other; f.client.branch['commit']['sha']=other
+    with pytest.raises(journal.DeliverySessionError,match='conflicts with confirmed native receipt'):
+        f.run(op,approved=op=='merge',expected_plan=digest if op=='merge' else None,acknowledge_base_race=op=='merge')
+    assert f.client.writes==1 and (f.state/(f.sid+'.json')).read_bytes()==before
+
+
+def test_nls07_provider_identity_changed_during_merge_readback(fixture,monkeypatch):
+    f=fixture; f.client.finish(); before=(f.state/(f.sid+'.json')).read_bytes()
+    original=f.client._get; reads=0
+    def get(path):
+        nonlocal reads
+        row=original(path)
+        if path=='/repos/'+REPO:
+            reads+=1
+            if reads>1: row['id']=100
+        return row
+    monkeypatch.setattr(f.client,'_get',get)
+    with pytest.raises(journal.DeliverySessionError,match='repository identity changed'):
+        f.run('merge-status')
+    assert f.client.writes==0 and (f.state/(f.sid+'.json')).read_bytes()==before
+
+
+def test_nls07_drift_after_intent_is_never_replayed(fixture,monkeypatch):
+    f=fixture; digest=plan(f)
+    original=journal.record_intent
+    def record(*a,**k):
+        receipt=original(*a,**k)
+        if a[1]=='pr_merge': f.client.ci24_run['pull_requests'][0]['number']=75
+        return receipt
+    monkeypatch.setattr(journal,'record_intent',record)
+    with pytest.raises(journal.DeliverySessionError,match='inventory changed'):
+        approved(f,digest)
+    before=(f.state/(f.sid+'.json')).read_bytes()
+    assert journal.status(f.sid,state_root=f.state)['pr_merge_intent']['state']=='unresolved'
+    f.client.ci24_run['pull_requests'][0]['number']=74
+    assert approved(f,digest)['state']=='MERGE_RECONCILIATION_REQUIRED'
+    assert f.client.writes==0 and (f.state/(f.sid+'.json')).read_bytes()==before
+
+
+def test_nls07_exact_policy_bytes_and_association_fallback(fixture,monkeypatch):
+    from devtool.delivery_ci_policy import load_policy
+    f=fixture
+    monkeypatch.setattr(lane,'load_policy',load_policy)
+    policy=lane._reviewed_merge_policy(f.root,f.client.b)
+    assert policy.workflow_ids=={'CI':42}
+    assert lane._pr_association({'pull_requests':[]},f.client.b,99,pr_id=740,strict=False)
+    assert not lane._pr_association({'pull_requests':[]},f.client.b,99,pr_id=740,strict=True)
+    assert not lane._pr_association({},f.client.b,99,pr_id=740,strict=False)
+    assert lane._pr_association(f.client.ci24_run,f.client.b,99,pr_id=740,strict=True)
