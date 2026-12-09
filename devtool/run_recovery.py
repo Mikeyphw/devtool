@@ -291,6 +291,8 @@ def _plan(repo: Path, catalog: RunCatalog, run_id: str, *, preallocation: dict |
     issues = recovery.get("marker_issues", [])
     effect = None
     preallocation_effect = None
+    observer_effect = None
+    observer_refusal = None
     refusal = None
     if not terminal:
         if row.get("repo_root") != str(repo) or owner == "unknown":
@@ -311,6 +313,17 @@ def _plan(repo: Path, catalog: RunCatalog, run_id: str, *, preallocation: dict |
                 classification = "verified_terminal_effect_owner_gone"
             elif row.get("transaction_intents"):
                 classification = "native_transaction_or_session_review"
+            elif (row.get('command_id') == 'delivery' and row.get('dispatch_state') == 'dispatched'
+                  and recovery.get('read_only') is True and recovery.get('life', {}).get('catalog') == 'read_only'):
+                from .observer_recovery import observe, ObserverRefusal
+                try:
+                    observer_effect = observe(repo, catalog, row)
+                except ObserverRefusal as exc:
+                    observer_refusal = str(exc)
+                except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, OverflowError, subprocess.SubprocessError):
+                    observer_refusal = 'OBSERVER_NATIVE_EVIDENCE_UNAVAILABLE'
+                else:
+                    classification = 'verified_interrupted_ci_observer'
             elif preallocation is not None and row.get('dispatch_state') == 'dispatched':
                 from .preallocation_recovery import observe, PreallocationRefusal
                 try:
@@ -327,8 +340,10 @@ def _plan(repo: Path, catalog: RunCatalog, run_id: str, *, preallocation: dict |
               "active_transaction_ids": sorted(str(r.get("transaction_id")) for r in active),
               "marker_issues": issues, "attachments": attachments, "relations": relations,
               "native_effect": effect,
-              "retirement_eligible": classification in {"undispatched_owner_gone", "verified_terminal_effect_owner_gone", "verified_preallocation_interruption"},
+              "retirement_eligible": classification in {"undispatched_owner_gone", "verified_terminal_effect_owner_gone", "verified_preallocation_interruption", "verified_interrupted_ci_observer"},
               "replay_authorized": False}
+    if observer_effect is not None or observer_refusal is not None:
+        result.update(observer_proof=observer_effect, observer_refusal_code=observer_refusal)
     if preallocation is not None:
         result.update(preallocation_proof=preallocation_effect, refusal_code=refusal)
     result["plan_sha256"] = _digest(result)
@@ -351,22 +366,43 @@ def reconcile(repo: Path, run_id: str, *, expected_plan_sha256: str, preallocati
     with reservation_coordinator(repo):
         if active_reservations(repo):
             raise RuntimeError("Native reservation active or uncertain; reconciliation refused")
+        row = RunCatalog.open(private_run_root(repo), create=False).runs.get(run_id, {})
+        reviewed = (plan(repo, run_id, preallocation=preallocation)
+                    if row.get('command_id') == 'delivery' and row.get('status') == 'running' else {})
+        if reviewed.get('observer_proof'):
+            if reviewed['plan_sha256'] != expected_plan_sha256:
+                raise RuntimeError("RUN recovery plan changed or terminalization unproven")
+            from .delivery_session import _state_root, _locked
+            folder = _state_root(identity=reviewed['observer_proof']['session_id'])
+            # Serialize against canonical delivery journal writers while the
+            # native reservation and catalog CAS protect the RUN retirement.
+            from .observer_recovery import directory_pin
+            if directory_pin(folder) != reviewed['observer_proof']['session_location_sha256']:
+                raise RuntimeError("RUN recovery plan changed or terminalization unproven")
+            with _locked(folder, create=False, blocking=False):
+                if directory_pin(folder) != reviewed['observer_proof']['session_location_sha256']:
+                    raise RuntimeError("RUN recovery plan changed or terminalization unproven")
+                return _reconcile_locked(repo, run_id, expected_plan_sha256, preallocation=preallocation,
+                                         observer_location=reviewed['observer_proof']['session_location_sha256'])
         return _reconcile_locked(repo, run_id, expected_plan_sha256, preallocation=preallocation)
 
 
-def _reconcile_locked(repo: Path, run_id: str, expected_plan_sha256: str, *, preallocation: dict | None = None) -> dict[str, Any]:
+def _reconcile_locked(repo: Path, run_id: str, expected_plan_sha256: str, *,
+                      preallocation: dict | None = None, observer_location: str | None = None) -> dict[str, Any]:
     catalog = RunCatalog.open(private_run_root(repo), create=False)
     result = _plan(repo, catalog, run_id, preallocation=preallocation)
     row = dict(catalog.runs[run_id])
-    if row.get("dispatch_state") in {"reconciled-undispatched", "reconciled-terminal-effect", "reconciled-preallocation"}:
+    if row.get("dispatch_state") in {"reconciled-undispatched", "reconciled-terminal-effect", "reconciled-preallocation", "reconciled-ci-observer"}:
         previous = row.get("native_recovery", {})
         if previous.get("plan_sha256") != expected_plan_sha256:
             raise RuntimeError("Prior reconciliation differs from reviewed plan")
         return {**result, "reconciled": True, "already_reconciled": True}
     if result["plan_sha256"] != expected_plan_sha256 or not result["retirement_eligible"]:
         raise RuntimeError("RUN recovery plan changed or terminalization unproven")
+    if result.get("observer_proof") and result["observer_proof"]["session_location_sha256"] != observer_location:
+        raise RuntimeError("RUN recovery plan changed or terminalization unproven")
     original = dict(row)
-    row.update(status="interrupted", dispatch_state=("reconciled-preallocation" if result.get("preallocation_proof") else "reconciled-terminal-effect" if result["native_effect"] else "reconciled-undispatched"),
+    row.update(status="interrupted", dispatch_state=("reconciled-ci-observer" if result.get("observer_proof") else "reconciled-preallocation" if result.get("preallocation_proof") else "reconciled-terminal-effect" if result["native_effect"] else "reconciled-undispatched"),
                reconciled_at=datetime.now(timezone.utc).isoformat(),
                native_recovery={"classification": result["classification"],
                                 "plan_sha256": expected_plan_sha256,
@@ -374,6 +410,8 @@ def _reconcile_locked(repo: Path, run_id: str, expected_plan_sha256: str, *, pre
                                 "native_effect": result["native_effect"]})
     if result.get("preallocation_proof"):
         row["native_recovery"]["preallocation_proof"] = result["preallocation_proof"]
+    if result.get("observer_proof"):
+        row["native_recovery"]["observer_proof"] = result["observer_proof"]
     catalog.add_run(row)
     catalog.save(require_unchanged=True)
     return {**result, "reconciled": True, "already_reconciled": False}

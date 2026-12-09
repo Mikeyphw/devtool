@@ -6,6 +6,8 @@ native overlay contract; no package-defined launcher commands are interpreted.
 """
 from __future__ import annotations
 
+from .native_refusal import ClassifiedRefusal, typed_projection, fields, describe, verified_projection
+
 from dataclasses import dataclass
 import hashlib
 from fnmatch import fnmatchcase
@@ -66,13 +68,13 @@ REPO = re.compile(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z')
 BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.\-/]{0,119}\Z')
 
 
-class PackageError(ValueError):
+class PackageError(ClassifiedRefusal, ValueError):
     pass
 
 
-def require(condition: bool, reason: str) -> None:
+def require(condition: bool, reason: str, *, code: str | None = None) -> None:
     if not condition:
-        raise PackageError(reason)
+        raise PackageError(reason, code=code)
 
 
 
@@ -81,9 +83,9 @@ class MissingValidationDependencies(PackageError):
     def __init__(self, names):
         names = tuple(sorted(set(names)))
         require(names and all(name in DEPENDENCIES for name in names),
-                'invalid dependency refusal roster')
+                'invalid dependency refusal roster', code='PACKAGE_INVALID_DEPENDENCY_REFUSAL_ROSTER')
         self.names = names
-        super().__init__('required local validation dependency missing: ' + ','.join(names))
+        super().__init__('required local validation dependency missing: ' + ','.join(names), code='VALIDATION_DEPENDENCIES_MISSING')
 
 
 # Reviewed, fixed messages and remedies. Never expose raw exception text, a
@@ -188,6 +190,27 @@ _REFUSAL_STAGES = {
 
 def refusal_details(exc: Exception, default_stage: str) -> dict:
     """Bounded classification; unknown exceptions never become public text."""
+    # The legacy subprocess adapter verifies its invocation-bound receipt
+    # before attaching the projection; never parse child output or exception text.
+    # The shared zipapp need not contain the legacy runtime module.
+    import sys
+    legacy = sys.modules.get(__package__ + '.launcher_contract_v3')
+    native_child_type = getattr(legacy, 'NativeCommandRefused', ())
+    if isinstance(exc, native_child_type):
+        child = verified_projection(exc.child_diagnostic)
+        if child is not None:
+            causes = list(child['causes'])
+            if child['code'] != 'NATIVE_CHILD_FAILED' and 'NATIVE_CHILD_FAILED' not in causes and len(causes) < 4:
+                causes.append('NATIVE_CHILD_FAILED')
+            return fields(child['code'], causes=causes)
+    diagnostic = typed_projection(exc)
+    if diagnostic is not None:
+        extra = {'missing_dependencies': list(exc.names)} if isinstance(exc, MissingValidationDependencies) else {}
+        return {**fields(diagnostic['code'], causes=diagnostic['causes']), **extra}
+    if isinstance(exc, KeyboardInterrupt):
+        return fields('NATIVE_EXECUTION_INTERRUPTED')
+    # Historical exception producers retain the existing bounded aliases.
+    # New source must use a typed origin, not this compatibility fallback.
     stage = default_stage
     tb = exc.__traceback__
     while tb is not None:
@@ -223,7 +246,15 @@ def refusal_details(exc: Exception, default_stage: str) -> dict:
             code, remedy = 'GIT_IDENTITY_REFUSED', 'Verify Git availability, worktree registration and required source objects.'
         elif msg == 'NATIVE_M2_REFUSED trusted Git executable unavailable in Python prefix or system directories':
             code, remedy = 'GIT_UNAVAILABLE', 'Install Git in the reviewed Python prefix or system environment.'
-    return {'refusal_code': code, 'refusal_stage': stage, 'remediation': remedy, **extra}
+    result = {'refusal_code': code, 'refusal_stage': stage, 'remediation': remedy, **extra}
+    if code == 'UNCLASSIFIED_REFUSAL':
+        if isinstance(exc, TimeoutError):
+            result['diagnostic'] = describe('NATIVE_EXECUTION_TIMED_OUT')
+        elif isinstance(exc, OSError):
+            result['diagnostic'] = describe('NATIVE_OS_OPERATION_FAILED')
+        else:
+            result['diagnostic'] = describe(code)
+    return result
 
 
 def refusal_line(details: dict) -> str:
@@ -239,20 +270,20 @@ def sha(data: bytes) -> str:
 
 
 def token(value: Any, pattern: re.Pattern, label: str) -> str:
-    require(isinstance(value, str) and pattern.fullmatch(value) is not None, 'invalid '+label)
+    require(isinstance(value, str) and pattern.fullmatch(value) is not None, 'invalid '+label, code='PACKAGE_INVALID_TYPED_PACKAGE_TOKEN')
     return value
 
 
 def require_forward_runtime(source: str) -> None:
     """Check the independently attested runtime protocol, without importing it."""
     markers=re.findall(r"^VERSION = '([0-9]+\.[0-9]+\.[0-9]+)'$",source,re.M)
-    require(len(markers)==1,'native Launcher protocol version unavailable')
+    require(len(markers)==1,'native Launcher protocol version unavailable', code='PACKAGE_NATIVE_LAUNCHER_PROTOCOL_VERSION_UNAVAILABLE')
     require_version(markers[0],{'major':4,'minimum':'4.4.0'})
 
 
 def require_deletion_runtime(source: str) -> None:
     require(re.findall(r"^NATIVE_DELETE_CAPABILITY = '([^']+)'$", source, re.M) == [DELETE_CONTRACT],
-            'native deletion capability unavailable; no fallback')
+            'native deletion capability unavailable; no fallback', code='PACKAGE_NATIVE_DELETION_CAPABILITY_UNAVAILABLE_NO_FALLBACK')
 
 
 def require_inventory_runtime(source: str, count: int, payload_bytes: int = 0) -> None:
@@ -260,18 +291,18 @@ def require_inventory_runtime(source: str, count: int, payload_bytes: int = 0) -
     if count <= 48 and payload_bytes <= 6 * 1024 * 1024:
         return
     markers = re.findall(r"^VERSION = '([0-9]+\.[0-9]+\.[0-9]+)'$", source, re.M)
-    require(len(markers) == 1, 'native inventory capability unavailable')
+    require(len(markers) == 1, 'native inventory capability unavailable', code='PACKAGE_NATIVE_INVENTORY_CAPABILITY_UNAVAILABLE')
     require_version(markers[0], {'major': 4, 'minimum': '4.4.3' if payload_bytes > 6 * 1024 * 1024 else '4.4.2'})
 
 
 def label(value: Any, maximum: int) -> str:
     require(isinstance(value, str) and 0 < len(value) <= maximum and value.strip() == value
-            and all(c.isprintable() for c in value), 'invalid display text')
+            and all(c.isprintable() for c in value), 'invalid display text', code='PACKAGE_INVALID_DISPLAY_TEXT')
     return value
 
 
 def obj(value: Any, keys: set[str], context: str) -> dict:
-    require(isinstance(value, dict) and set(value) == keys, 'invalid '+context+' fields')
+    require(isinstance(value, dict) and set(value) == keys, 'invalid '+context+' fields', code='PACKAGE_INVALID_PACKAGE_OBJECT_FIELDS')
     return value
 
 
@@ -280,25 +311,25 @@ def safe_name(value: Any) -> str:
             and '\\' not in value and all(32 < ord(c) < 127 for c in value)
             and not value.startswith('/') and PurePosixPath(value).as_posix() == value
             and not any(c.casefold() in ('', '.', '..', '.git') for c in value.split('/')),
-            'unsafe archive path')
+            'unsafe archive path', code='PACKAGE_UNSAFE_ARCHIVE_PATH')
     return value
 
 
 def strict_json(raw: bytes) -> dict:
-    require(len(raw) <= MAX_JSON, 'JSON size limit')
+    require(len(raw) <= MAX_JSON, 'JSON size limit', code='PACKAGE_JSON_SIZE_LIMIT')
     def pairs(items):
         out = {}
         for k, v in items:
-            require(k not in out, 'duplicate JSON key')
+            require(k not in out, 'duplicate JSON key', code='PACKAGE_DUPLICATE_JSON_KEY')
             out[k] = v
         return out
     def nonfinite(_):
-        raise PackageError('nonfinite JSON')
+        raise PackageError('nonfinite JSON', code='PACKAGE_NONFINITE_JSON')
     try:
         value = json.loads(raw.decode('utf-8'), object_pairs_hook=pairs, parse_constant=nonfinite)
     except (UnicodeError, ValueError, RecursionError) as exc:
-        raise PackageError('malformed JSON') from exc
-    require(isinstance(value, dict), 'JSON object required')
+        raise PackageError('malformed JSON', code='PACKAGE_MALFORMED_JSON') from exc
+    require(isinstance(value, dict), 'JSON object required', code='PACKAGE_JSON_OBJECT_REQUIRED')
     return value
 
 
@@ -311,57 +342,57 @@ def pinned_read(path: Path, expected: str, *, limit: int = MAX_ARCHIVE) -> bytes
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
     with os.fdopen(fd, 'rb') as stream:
         first = os.fstat(stream.fileno())
-        require(stat.S_ISREG(first.st_mode) and 0 < first.st_size <= limit, 'unsafe input or archive size')
+        require(stat.S_ISREG(first.st_mode) and 0 < first.st_size <= limit, 'unsafe input or archive size', code='PACKAGE_INPUT_UNSAFE')
         raw = stream.read(first.st_size+1)
         last = os.fstat(stream.fileno())
     require(len(raw) == first.st_size and (first.st_dev, first.st_ino, first.st_size, first.st_mtime_ns, first.st_ctime_ns)
             == (last.st_dev, last.st_ino, last.st_size, last.st_mtime_ns, last.st_ctime_ns)
-            and sha(raw) == expected, 'input SHA-256 or identity mismatch')
+            and sha(raw) == expected, 'input SHA-256 or identity mismatch', code='PACKAGE_IDENTITY_MISMATCH')
     return raw
 
 
 def zip_members(raw: bytes) -> dict[str, bytes]:
-    require(22 < len(raw) <= MAX_ARCHIVE and raw.startswith(b'PK\x03\x04') and raw[-22:-18]==b'PK\x05\x06', 'invalid ZIP framing')
+    require(22 < len(raw) <= MAX_ARCHIVE and raw.startswith(b'PK\x03\x04') and raw[-22:-18]==b'PK\x05\x06', 'invalid ZIP framing', code='PACKAGE_INVALID_ZIP_FRAMING')
     disk,central_disk,local_count,count,central_size,central_offset,comment=struct.unpack('<4H2IH',raw[-18:])
     require(disk==central_disk==comment==0 and local_count==count and 0<count<=MAX_MEMBERS
-            and central_offset+central_size==len(raw)-22, 'noncanonical ZIP directory')
+            and central_offset+central_size==len(raw)-22, 'noncanonical ZIP directory', code='PACKAGE_NONCANONICAL_ZIP_DIRECTORY')
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            require(not archive.comment, 'archive comment refused')
+            require(not archive.comment, 'archive comment refused', code='PACKAGE_ARCHIVE_COMMENT_REFUSED')
             infos = archive.infolist()
-            require(len(infos)==count and archive.start_dir==central_offset, 'archive member or directory limit')
+            require(len(infos)==count and archive.start_dir==central_offset, 'archive member or directory limit', code='PACKAGE_ARCHIVE_MEMBER_OR_DIRECTORY_LIMIT')
             total = 0
             names = set()
             for info in infos:
                 name = safe_name(info.orig_filename)
-                require(name == info.filename and name.casefold() not in names, 'duplicate archive member')
+                require(name == info.filename and name.casefold() not in names, 'duplicate archive member', code='PACKAGE_DUPLICATE_ARCHIVE_MEMBER')
                 names.add(name.casefold())
                 mode = info.external_attr >> 16
                 require(not info.is_dir() and stat.S_IFMT(mode) == stat.S_IFREG
                         and not (mode & 0o7111) and info.flag_bits in (0,0x800)
-                        and info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED), 'unsafe archive entry')
-                require(0 <= info.file_size <= MAX_MEMBER, 'archive member size limit')
+                        and info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED), 'unsafe archive entry', code='PACKAGE_UNSAFE_ARCHIVE_ENTRY')
+                require(0 <= info.file_size <= MAX_MEMBER, 'archive member size limit', code='PACKAGE_ARCHIVE_MEMBER_SIZE_LIMIT')
                 total += info.file_size
-                require(total <= MAX_ARCHIVE, 'archive expansion limit')
+                require(total <= MAX_ARCHIVE, 'archive expansion limit', code='PACKAGE_ARCHIVE_EXPANSION_LIMIT')
             offset=0
             for info in sorted(infos,key=lambda i:i.header_offset):
-                require(info.header_offset==offset and raw[offset:offset+4]==b'PK\x03\x04' and offset+30<=central_offset,'overlapping or undeclared local ZIP entries')
+                require(info.header_offset==offset and raw[offset:offset+4]==b'PK\x03\x04' and offset+30<=central_offset,'overlapping or undeclared local ZIP entries', code='PACKAGE_OVERLAPPING_OR_UNDECLARED_LOCAL_ZIP_ENTRIES')
                 header=struct.unpack('<4s5H3I2H',raw[offset:offset+30])
                 require(header[2]==info.flag_bits and header[3]==info.compress_type
-                        and header[6]==info.CRC and header[7]==info.compress_size and header[8]==info.file_size,'local ZIP header differs')
+                        and header[6]==info.CRC and header[7]==info.compress_size and header[8]==info.file_size,'local ZIP header differs', code='PACKAGE_LOCAL_ZIP_HEADER_DIFFERS')
                 offset+=30+header[9]+header[10]+info.compress_size
-                require(offset<=central_offset,'local ZIP entry exceeds directory')
-            require(offset==central_offset,'undeclared ZIP bytes')
-            require(not any('/'.join(n.split('/')[:i]) in names for n in names for i in range(1,len(n.split('/')))), 'archive file/directory collision')
+                require(offset<=central_offset,'local ZIP entry exceeds directory', code='PACKAGE_LOCAL_ZIP_ENTRY_EXCEEDS_DIRECTORY')
+            require(offset==central_offset,'undeclared ZIP bytes', code='PACKAGE_UNDECLARED_ZIP_BYTES')
+            require(not any('/'.join(n.split('/')[:i]) in names for n in names for i in range(1,len(n.split('/')))), 'archive file/directory collision', code='PACKAGE_ARCHIVE_FILE_DIRECTORY_COLLISION')
             out = {}
             for info in infos:
                 with archive.open(info) as source:
                     data = source.read(info.file_size+1)
-                require(len(data) == info.file_size, 'archive member size mismatch')
+                require(len(data) == info.file_size, 'archive member size mismatch', code='PACKAGE_ARCHIVE_MEMBER_SIZE_MISMATCH')
                 out[info.filename] = data
             return out
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError) as exc:
-        raise PackageError('invalid or corrupt ZIP') from exc
+        raise PackageError('invalid or corrupt ZIP', code='PACKAGE_CORRUPT') from exc
 
 
 def archive_bytes(members: dict[str, bytes]) -> bytes:
@@ -377,7 +408,7 @@ def archive_bytes(members: dict[str, bytes]) -> bytes:
 
 def _branch(value):
     token(value, BRANCH, 'branch')
-    require(not any(x in value for x in ('..', '//', '@{')) and all(x and not x.startswith('.') and not x.endswith(('.', '.lock')) for x in value.split('/')), 'unsafe branch')
+    require(not any(x in value for x in ('..', '//', '@{')) and all(x and not x.startswith('.') and not x.endswith(('.', '.lock')) for x in value.split('/')), 'unsafe branch', code='PACKAGE_UNSAFE_BRANCH')
     return value
 
 
@@ -386,33 +417,33 @@ def native_manifest(m: dict, payload: dict[str, bytes], repository: str) -> None
     if isinstance(m, dict) and 'deletion_contract' in m:
         fields.add('deletion_contract')
     obj(m, fields, 'native manifest')
-    require(m['schema'] == 'devtool.launcher-contract.v3', 'unsupported native manifest')
+    require(m['schema'] == 'devtool.launcher-contract.v3', 'unsupported native manifest', code='PACKAGE_UNSUPPORTED_NATIVE_MANIFEST')
     token(m['name'], ID, 'native name')
     source = obj(m['source'], {'repository','branch','source_sha','source_tree'}, 'source')
-    require(source['repository'] == repository, 'native repository mismatch')
+    require(source['repository'] == repository, 'native repository mismatch', code='PACKAGE_NATIVE_REPOSITORY_MISMATCH')
     _branch(source['branch'])
     for k in ('source_sha','source_tree'):
         token(source[k], GIT, k)
     dev = obj(m['devtool'], {'repository','source_sha','source_tree','schema_blob','module_blob','runtime_compatibility','bootstrap_profile'}, 'native runtime provenance')
-    require(dev['repository'] == 'Mikeyphw/devtool' and dev['bootstrap_profile'] == 'native-terminal-v1', 'native runtime profile mismatch')
+    require(dev['repository'] == 'Mikeyphw/devtool' and dev['bootstrap_profile'] == 'native-terminal-v1', 'native runtime profile mismatch', code='PACKAGE_NATIVE_RUNTIME_PROFILE_MISMATCH')
     for k in ('source_sha','source_tree','schema_blob','module_blob'):
         token(dev[k], GIT, k)
     requirement = obj(dev['runtime_compatibility'], {'major','minimum'}, 'native ABI')
-    require(requirement['major'] == 3, 'unsupported native ABI')
+    require(requirement['major'] == 3, 'unsupported native ABI', code='PACKAGE_UNSUPPORTED_NATIVE_ABI')
     require_version(requirement['minimum'], requirement)
     delivery = obj(m['delivery'], {'base','commit_message','pr_title','pr_body'}, 'delivery')
-    require(_branch(delivery['base']) != source['branch'], 'base branch apply refused')
+    require(_branch(delivery['base']) != source['branch'], 'base branch apply refused', code='PACKAGE_BASE_BRANCH_APPLY_REFUSED')
     label(delivery['commit_message'], 240); label(delivery['pr_title'], 160)
     require(isinstance(delivery['pr_body'], str) and len(delivery['pr_body']) <= 8000
-            and all(c in '\n\t' or c.isprintable() for c in delivery['pr_body']), 'invalid PR body')
+            and all(c in '\n\t' or c.isprintable() for c in delivery['pr_body']), 'invalid PR body', code='PACKAGE_INVALID_PR_BODY')
     limitations = obj(m['limitations'], {'release_qualified','device_qualified','auto_merge_permitted','local_gradle_permitted'}, 'limitations')
-    require(all(v is False for v in limitations.values()), 'package cannot confer authority')
+    require(all(v is False for v in limitations.values()), 'package cannot confer authority', code='PACKAGE_CANNOT_CONFER_AUTHORITY')
     plan = m['plan']
     require(isinstance(plan, dict) and type(plan.get('schema_version')) is int and validation_execution_mode(plan) == 'full'
             and plan.get('validation', {}).get('required') is True
-            and plan['validation'].get('rollback_on_failure') is True, 'new data packages require full rollback-safe native validation')
+            and plan['validation'].get('rollback_on_failure') is True, 'new data packages require full rollback-safe native validation', code='PACKAGE_NEW_DATA_PACKAGES_REQUIRE_FULL_ROLLBACK_SAFE_NATIVE_VALIDATION')
     verify_metadata_manifest(plan, m['artifact_metadata'])
-    require(isinstance(m['inventory'], list) and 0 < len(m['inventory']) <= MAX_NATIVE_FILES, 'native file count limit')
+    require(isinstance(m['inventory'], list) and 0 < len(m['inventory']) <= MAX_NATIVE_FILES, 'native file count limit', code='PACKAGE_NATIVE_FILE_COUNT_LIMIT')
     expected, changes, seen = {}, [], set()
     for item in m['inventory']:
         fields = {'path','action','source_blob_sha','payload_sha256'}
@@ -421,30 +452,30 @@ def native_manifest(m: dict, payload: dict[str, bytes], repository: str) -> None
             fields.update(('source_mode', 'source_sha256'))
         obj(item, fields, 'native inventory item')
         name = safe_name(item['path'])
-        require(name not in ('manifest.json','__main__.py') and len(name) <= 220 and name not in seen, 'invalid native path')
+        require(name not in ('manifest.json','__main__.py') and len(name) <= 220 and name not in seen, 'invalid native path', code='PACKAGE_INVALID_NATIVE_PATH')
         seen.add(name)
-        require(item['action'] in ('add','modify','delete'), 'unsupported native action')
+        require(item['action'] in ('add','modify','delete'), 'unsupported native action', code='PACKAGE_UNSUPPORTED_NATIVE_ACTION')
         if item['action'] in ('modify','delete'): token(item['source_blob_sha'], GIT, 'preimage')
-        else: require(item['source_blob_sha'] == '', 'add preimage refused')
+        else: require(item['source_blob_sha'] == '', 'add preimage refused', code='PACKAGE_ADD_PREIMAGE_REFUSED')
         if deleting:
-            require(item['source_mode'] in ('100644','100755') and item['payload_sha256'] == '', 'invalid deletion preimage or payload')
+            require(item['source_mode'] in ('100644','100755') and item['payload_sha256'] == '', 'invalid deletion preimage or payload', code='PACKAGE_INVALID_DELETION_PREIMAGE_OR_PAYLOAD')
             token(item['source_sha256'], SHA, 'deletion source digest')
         else:
             expected[name] = token(item['payload_sha256'], SHA, 'payload hash')
         changes.append({'path':name,'action':item['action']})
     deletes = any(x['action']=='delete' for x in changes)
-    require((m.get('deletion_contract') == DELETE_CONTRACT if deletes else 'deletion_contract' not in m), 'invalid deletion capability contract')
+    require((m.get('deletion_contract') == DELETE_CONTRACT if deletes else 'deletion_contract' not in m), 'invalid deletion capability contract', code='PACKAGE_INVALID_DELETION_CAPABILITY_CONTRACT')
     validate_deletion_roster(changes)
-    require(plan['changes'] == changes, 'native plan/inventory mismatch')
-    require(all(name in payload for name in expected), 'native payload inventory/size mismatch')
-    require(sum(len(payload[name]) for name in expected) <= MAX_NATIVE_PAYLOAD_BYTES, 'native payload inventory/size mismatch')
+    require(plan['changes'] == changes, 'native plan/inventory mismatch', code='PACKAGE_NATIVE_PLAN_INVENTORY_MISMATCH')
+    require(all(name in payload for name in expected), 'native payload inventory/size mismatch', code='PACKAGE_NATIVE_PAYLOAD_INVENTORY_SIZE_MISMATCH')
+    require(sum(len(payload[name]) for name in expected) <= MAX_NATIVE_PAYLOAD_BYTES, 'native payload inventory/size mismatch', code='PACKAGE_NATIVE_PAYLOAD_INVENTORY_SIZE_MISMATCH')
     for item in m['artifact_metadata']:
         name = safe_name(item['path'])
-        require(name not in seen and name not in expected and name in payload and len(payload[name]) == item['size'], 'native hook inventory mismatch')
+        require(name not in seen and name not in expected and name in payload and len(payload[name]) == item['size'], 'native hook inventory mismatch', code='PACKAGE_NATIVE_HOOK_INVENTORY_MISMATCH')
         expected[name] = item['sha256']
-    require(set(payload) == set(expected) and sum(map(len,payload.values())) <= MAX_NATIVE_PAYLOAD_BYTES + MAX_TOTAL_HOOK_BYTES, 'native payload inventory/size mismatch')
+    require(set(payload) == set(expected) and sum(map(len,payload.values())) <= MAX_NATIVE_PAYLOAD_BYTES + MAX_TOTAL_HOOK_BYTES, 'native payload inventory/size mismatch', code='PACKAGE_NATIVE_PAYLOAD_INVENTORY_SIZE_MISMATCH')
     for name, digest in expected.items():
-        require(len(payload[name]) <= MAX_NATIVE_FILE_BYTES and sha(payload[name]) == digest, 'native payload digest mismatch')
+        require(len(payload[name]) <= MAX_NATIVE_FILE_BYTES and sha(payload[name]) == digest, 'native payload digest mismatch', code='PACKAGE_NATIVE_PAYLOAD_DIGEST_MISMATCH')
 
 # Reviewed native validation rosters, reconstructed from the retained original
 # project packages. These are fixed runtime authority, not package code.
@@ -576,12 +607,12 @@ _RECIPES = {'iceravenx-b05-v1': ('mikeyphw/iceravenx',
 def recipe_tests(value: dict, repository: str) -> list[dict]:
     obj(value, {'schema','recipe','dependencies','local_pytest','hosted_pytest','hosted_provider'}, 'validation recipe')
     require(value['schema']==RECIPE_SCHEMA and isinstance(value['recipe'],str)
-            and value['recipe'] in _RECIPES, 'unsupported validation recipe')
+            and value['recipe'] in _RECIPES, 'unsupported validation recipe', code='PACKAGE_UNSUPPORTED_VALIDATION_RECIPE')
     owner, tests = _RECIPES[value['recipe']]
-    require(repository.casefold()==owner, 'recipe repository differs')
+    require(repository.casefold()==owner, 'recipe repository differs', code='PACKAGE_RECIPE_REPOSITORY_DIFFERS')
     require(value['dependencies']==[] and value['local_pytest']==[]
             and value['hosted_pytest']==[] and value['hosted_provider']=='none',
-            'recipe cannot change validation roster or defer checks')
+            'recipe cannot change validation roster or defer checks', code='PACKAGE_RECIPE_CANNOT_CHANGE_VALIDATION_ROSTER_OR_DEFER_CHECKS')
     # Return independent containers to prevent callers mutating trusted rosters.
     return json.loads(canonical(tests))
 
@@ -616,26 +647,26 @@ def forward_tests(value: dict, repository: str, changes: list[dict]) -> list[dic
                 'hosted_pytest','hosted_provider'}, 'forward validation profile')
     require(value['schema']==FORWARD_SCHEMA and value['local_pytest']==[]
             and value['hosted_pytest']==[] and value['hosted_provider']=='none',
-            'forward unittest profile cannot defer or substitute checks')
+            'forward unittest profile cannot defer or substitute checks', code='PACKAGE_FORWARD_UNITTEST_PROFILE_CANNOT_DEFER_OR_SUBSTITUTE_CHECKS')
     deps=value['dependencies']; modules=value['local_unittest']; recipe=value['recipe']
     require(isinstance(deps,list) and len(deps)<=len(DEPENDENCIES)
             and all(isinstance(x,str) and x in DEPENDENCIES for x in deps)
-            and len(set(deps))==len(deps), 'invalid forward dependencies')
+            and len(set(deps))==len(deps), 'invalid forward dependencies', code='PACKAGE_INVALID_FORWARD_DEPENDENCIES')
     require(isinstance(modules,list) and len(modules)<=128
             and all(isinstance(x,str) and len(x)<=220 and UNIT_MODULE.fullmatch(x) for x in modules)
-            and len(set(modules))==len(modules), 'invalid forward unittest modules')
-    require(recipe is None or isinstance(recipe,str), 'invalid baseline recipe')
+            and len(set(modules))==len(modules), 'invalid forward unittest modules', code='PACKAGE_INVALID_FORWARD_UNITTEST_MODULES')
+    require(recipe is None or isinstance(recipe,str), 'invalid baseline recipe', code='PACKAGE_INVALID_BASELINE_RECIPE')
     tests=[]; discovery=[]
     if recipe is not None:
         baseline={'schema':RECIPE_SCHEMA,'recipe':recipe,'dependencies':[],
                   'local_pytest':[],'hosted_pytest':[],'hosted_provider':'none'}
         tests=recipe_tests(baseline,repository)
         _,discovery=recipe_requirements(baseline,repository)
-    require(bool(tests or modules),'forward profile has no executable checks')
+    require(bool(tests or modules),'forward profile has no executable checks', code='PACKAGE_FORWARD_PROFILE_HAS_NO_EXECUTABLE_CHECKS')
     changed_tests={x['path'] for x in changes if x['action']!='delete' and PurePosixPath(x['path']).name.startswith('test')
                    and x['path'].endswith('.py')}
     require(all(path in modules or recipe_covered(path,discovery) for path in changed_tests),
-            'changed test module missing forward coverage')
+            'changed test module missing forward coverage', code='PACKAGE_CHANGED_TEST_MODULE_MISSING_FORWARD_COVERAGE')
     for i,path in enumerate(modules,1):
         tests.append({'id':f'forward-unittest-{i}','runner':'python','required':True,
                       'command':['python3','-B','-c',UNIT_BOOT,path]})
@@ -660,30 +691,30 @@ def validation_profile(value: dict, repository: str, changes: list[dict]) -> dic
         changed_tests={x['path'] for x in changes
                        if x['action']!='delete' and PurePosixPath(x['path']).name.startswith('test_') and x['path'].endswith('.py')}
         require(all(recipe_covered(path,discovery) for path in changed_tests),
-                'changed test module missing recipe coverage')
+                'changed test module missing recipe coverage', code='PACKAGE_CHANGED_TEST_MODULE_MISSING_RECIPE_COVERAGE')
         return {'schema_version':1,'changes':changes,'delivery_validation_mode':'full',
                 'validation':{'required':True,'mode':'required','rollback_on_failure':True,
                               'restore':False,'build':False,'test':False,'tests':tests}}
     obj(value, {'schema','dependencies','local_pytest','hosted_pytest','hosted_provider'}, 'validation profile')
-    require(value['schema']==PROFILE_SCHEMA, 'unsupported validation profile')
+    require(value['schema']==PROFILE_SCHEMA, 'unsupported validation profile', code='PACKAGE_UNSUPPORTED_VALIDATION_PROFILE')
     deps=value['dependencies']; local=value['local_pytest']; hosted=value['hosted_pytest']; provider=value['hosted_provider']
     require(isinstance(deps,list) and 0<len(deps)<=len(DEPENDENCIES)
             and all(isinstance(x,str) and x in DEPENDENCIES for x in deps)
-            and len(set(deps))==len(deps) and 'pytest' in deps,'invalid local dependency roster')
+            and len(set(deps))==len(deps) and 'pytest' in deps,'invalid local dependency roster', code='PACKAGE_INVALID_LOCAL_DEPENDENCY_ROSTER')
     require(isinstance(local,list) and 0<len(local)<=128 and all(isinstance(x,str) and len(x)<=220 and TEST_NODE.fullmatch(x) for x in local)
-            and len(set(local))==len(local),'invalid mandatory local test selectors')
+            and len(set(local))==len(local),'invalid mandatory local test selectors', code='PACKAGE_INVALID_MANDATORY_LOCAL_TEST_SELECTORS')
     require(isinstance(hosted,list) and len(hosted)<=1024 and all(isinstance(x,str) and TEST_MODULE.fullmatch(x) for x in hosted)
-            and len(set(hosted))==len(hosted),'invalid hosted module roster')
-    require(provider in ('none', CI24_PROVIDER), 'unknown hosted validation provider')
+            and len(set(hosted))==len(hosted),'invalid hosted module roster', code='PACKAGE_INVALID_HOSTED_MODULE_ROSTER')
+    require(provider in ('none', CI24_PROVIDER), 'unknown hosted validation provider', code='PACKAGE_UNKNOWN_HOSTED_VALIDATION_PROVIDER')
     require((provider=='none' and not hosted) or (provider==CI24_PROVIDER and repository.casefold()=='mikeyphw/devtool' and bool(hosted)),
-            'hosted deferral lacks reviewed provider')
+            'hosted deferral lacks reviewed provider', code='PACKAGE_HOSTED_DEFERRAL_LACKS_REVIEWED_PROVIDER')
     local_modules={x for x in local if '::' not in x}
-    require(not any(x.split('::')[0] in local_modules and '::' in x for x in local),'duplicate local module coverage')
-    require(not local_modules.intersection(hosted),'duplicate whole-module placement')
+    require(not any(x.split('::')[0] in local_modules and '::' in x for x in local),'duplicate local module coverage', code='PACKAGE_DUPLICATE_LOCAL_MODULE_COVERAGE')
+    require(not local_modules.intersection(hosted),'duplicate whole-module placement', code='PACKAGE_DUPLICATE_WHOLE_MODULE_PLACEMENT')
     changed_tests={x['path'] for x in changes if x['action']!='delete' and TEST_MODULE.fullmatch(x['path'])}
-    require(changed_tests <= local_modules|set(hosted),'changed test module missing full coverage')
+    require(changed_tests <= local_modules|set(hosted),'changed test module missing full coverage', code='PACKAGE_CHANGED_TEST_MODULE_MISSING_FULL_COVERAGE')
     if provider==CI24_PROVIDER:
-        require(not any(x['path'] in CI24_BLOBS for x in changes),'reviewed hosted provider changes require separate qualification')
+        require(not any(x['path'] in CI24_BLOBS for x in changes),'reviewed hosted provider changes require separate qualification', code='PACKAGE_REVIEWED_HOSTED_PROVIDER_CHANGES_REQUIRE_SEPARATE_QUALIFICATION')
     return {'schema_version':1,'changes':changes,'delivery_validation_mode':'full',
             'validation':{'required':True,'mode':'required','rollback_on_failure':True,
                           'restore':False,'build':False,'test':False,
@@ -691,38 +722,62 @@ def validation_profile(value: dict, repository: str, changes: list[dict]) -> dic
                                     'command':['python3','-B','-m','pytest','-x','-q',*local]}]}}
 
 
+def merge_after_ci_options(parser):
+    """Shared CLI spelling; neither the parser nor package data grants approval."""
+    parser.add_argument('--merge-after-ci', action='store_true',
+                        help='Opt in to native guarded merge planning after required CI and CI24')
+    parser.add_argument('--approve-merge', action='store_true',
+                        help='Separately approve the exact reviewed merge plan')
+    parser.add_argument('--expected-plan', help='Exact independently reviewed merge plan SHA-256')
+    parser.add_argument('--acknowledge-base-race', action='store_true',
+                        help='Acknowledge that GitHub guards head, not base, atomically')
+
+
+def validate_merge_after_ci(args):
+    selected = getattr(args, 'merge_after_ci', False)
+    approved = getattr(args, 'approve_merge', False)
+    digest = getattr(args, 'expected_plan', None)
+    acknowledged = getattr(args, 'acknowledge_base_race', False)
+    require(not selected or (args.action in ('apply', 'deliver', 'lifecycle')
+            and args.approve_remote and args.ci24),
+            'Guarded merge continuation requires approved delivery and CI24 observation', code='AUTH_GUARDED_MERGE_CONTINUATION_REQUIRES_APPROVED_DELIVERY_AND_CI24_OBSERVATION')
+    require(not (approved or digest is not None or acknowledged) or
+            (selected and approved and acknowledged and isinstance(digest, str) and SHA.fullmatch(digest)),
+            'Separate merge approval, exact plan SHA256 and base-race acknowledgement required', code='AUTH_SEPARATE_MERGE_APPROVAL_EXACT_PLAN_SHA256_AND_BASE_RACE_ACKNOWLEDGEMENT_REQUIRED')
+
+
 def merge_binding(value: Any) -> dict:
     obj(value, MERGE_FIELDS, 'reviewed merge')
-    require(value['schema'] == MERGE_BINDING_SCHEMA, 'unsupported reviewed merge schema')
+    require(value['schema'] == MERGE_BINDING_SCHEMA, 'unsupported reviewed merge schema', code='PACKAGE_UNSUPPORTED_REVIEWED_MERGE_SCHEMA')
     token(value['repository'], REPO, 'repository')
     for key in ('branch', 'base_branch'):
         _branch(value[key])
     require(value['branch'] != value['base_branch'] and value['branch'] not in ('main', 'master'),
-            'reviewed merge requires a feature branch')
+            'reviewed merge requires a feature branch', code='PACKAGE_REVIEWED_MERGE_REQUIRES_A_FEATURE_BRANCH')
     for key in ('base_commit', 'base_tree', 'upstream_commit', 'upstream_tree', 'merge_commit', 'merge_tree'):
         token(value[key], GIT, key)
     require(len({value['base_commit'], value['upstream_commit'], value['merge_commit']}) == 3,
-            'reviewed merge requires distinct parents and commit')
+            'reviewed merge requires distinct parents and commit', code='PACKAGE_REVIEWED_MERGE_REQUIRES_DISTINCT_PARENTS_AND_COMMIT')
     return dict(value)
 
 
 def merge_descriptor(value: Any, bundle: bytes, repository: str) -> dict:
     obj(value, {'binding', 'bundle_sha256', 'devtool', 'delivery'}, 'reviewed merge carrier')
     binding = merge_binding(value['binding'])
-    require(binding['repository'] == repository, 'reviewed merge repository differs')
+    require(binding['repository'] == repository, 'reviewed merge repository differs', code='PACKAGE_REVIEWED_MERGE_REPOSITORY_DIFFERS')
     require(0 < len(bundle) <= MAX_MEMBER and bundle.startswith((b'# v2 git bundle\n', b'# v3 git bundle\n')),
-            'reviewed merge bundle framing or size refused')
-    require(sha(bundle) == token(value['bundle_sha256'], SHA, 'bundle digest'), 'reviewed merge bundle digest differs')
+            'reviewed merge bundle framing or size refused', code='PACKAGE_REVIEWED_MERGE_BUNDLE_FRAMING_OR_SIZE_REFUSED')
+    require(sha(bundle) == token(value['bundle_sha256'], SHA, 'bundle digest'), 'reviewed merge bundle digest differs', code='PACKAGE_REVIEWED_MERGE_BUNDLE_DIGEST_DIFFERS')
     runtime = obj(value['devtool'], {'repository','source_sha','source_tree','module_blob','schema_blob','runtime_compatibility'}, 'merge runtime')
-    require(runtime['repository'] == 'Mikeyphw/devtool', 'reviewed merge runtime repository differs')
+    require(runtime['repository'] == 'Mikeyphw/devtool', 'reviewed merge runtime repository differs', code='PACKAGE_REVIEWED_MERGE_RUNTIME_REPOSITORY_DIFFERS')
     for key in ('source_sha','source_tree','module_blob','schema_blob'):
         token(runtime[key], GIT, 'runtime '+key)
-    require(runtime['runtime_compatibility'] == {'major':3,'minimum':'3.2.1'}, 'reviewed merge runtime compatibility differs')
+    require(runtime['runtime_compatibility'] == {'major':3,'minimum':'3.2.1'}, 'reviewed merge runtime compatibility differs', code='PACKAGE_REVIEWED_MERGE_RUNTIME_COMPATIBILITY_DIFFERS')
     delivery = obj(value['delivery'], {'base','pr_title','pr_body'}, 'merge delivery')
-    require(delivery['base'] == binding['base_branch'], 'reviewed merge delivery base differs')
+    require(delivery['base'] == binding['base_branch'], 'reviewed merge delivery base differs', code='PACKAGE_REVIEWED_MERGE_DELIVERY_BASE_DIFFERS')
     label(delivery['pr_title'], 160)
     require(isinstance(delivery['pr_body'], str) and 0 < len(delivery['pr_body']) <= 16000 and
-            not any(ord(c)<32 and c not in '\n\t' for c in delivery['pr_body']), 'invalid merge PR body')
+            not any(ord(c)<32 and c not in '\n\t' for c in delivery['pr_body']), 'invalid merge PR body', code='PACKAGE_INVALID_MERGE_PR_BODY')
     return value
 
 
@@ -746,11 +801,11 @@ class Package:
 
     def entry(self, entry_id: str | None = None) -> dict:
         found = [x for x in self.entries if x['id'] == (entry_id or self.current)]
-        require(len(found) == 1, 'unknown registry entry')
+        require(len(found) == 1, 'unknown registry entry', code='PACKAGE_UNKNOWN_REGISTRY_ENTRY')
         return found[0]
 
     def native(self, entry_id: str | None = None) -> tuple[dict, dict[str, bytes]]:
-        require(self.protocol != MERGE_SCHEMA, 'reviewed merge cannot be interpreted as overlay')
+        require(self.protocol != MERGE_SCHEMA, 'reviewed merge cannot be interpreted as overlay', code='PACKAGE_REVIEWED_MERGE_CANNOT_BE_INTERPRETED_AS_OVERLAY')
         e = self.entry(entry_id); prefix = 'payloads/'+e['id']+'/'
         m = strict_json(self.members[prefix+'manifest.json'])
         payload = {k[len(prefix+'files/'):]:v for k,v in self.members.items() if k.startswith(prefix+'files/')}
@@ -758,7 +813,7 @@ class Package:
         return m, payload
 
     def merge(self, entry_id: str | None = None) -> tuple[dict, bytes]:
-        require(self.protocol == MERGE_SCHEMA, 'not a reviewed merge carrier')
+        require(self.protocol == MERGE_SCHEMA, 'not a reviewed merge carrier', code='PACKAGE_NOT_A_REVIEWED_MERGE_CARRIER')
         prefix = 'payloads/'+self.entry(entry_id)['id']+'/'
         bundle = self.members[prefix+'source.bundle']
         return merge_descriptor(strict_json(self.members[prefix+'reviewed-merge.json']),bundle,self.repository),bundle
@@ -786,75 +841,75 @@ class Package:
 
 
 def load_bytes(raw: bytes, expected: str) -> Package:
-    require(sha(raw) == token(expected, SHA, 'independent archive digest'), 'archive SHA-256 mismatch')
+    require(sha(raw) == token(expected, SHA, 'independent archive digest'), 'archive SHA-256 mismatch', code='PACKAGE_ARCHIVE_SHA_256_MISMATCH')
     files = zip_members(raw)
-    require({'manifest.json','launcher.json','registry.json','roadmap.json'} <= files.keys(), 'missing package metadata')
+    require({'manifest.json','launcher.json','registry.json','roadmap.json'} <= files.keys(), 'missing package metadata', code='PACKAGE_MISSING_PACKAGE_METADATA')
     manifest = obj(strict_json(files['manifest.json']), {'schema','kind','previous_package_sha256','launcher_compatibility','native_interface','members'}, 'package manifest')
     protocol=manifest['schema']
-    require(protocol in (SCHEMA,PROJECT_SCHEMA,MERGE_SCHEMA) and manifest['native_interface'] == INTERFACE, 'unsupported package protocol')
+    require(protocol in (SCHEMA,PROJECT_SCHEMA,MERGE_SCHEMA) and manifest['native_interface'] == INTERFACE, 'unsupported package protocol', code='PACKAGE_UNSUPPORTED_PACKAGE_PROTOCOL')
     require_version(VERSION, manifest['launcher_compatibility'])
     if protocol==PROJECT_SCHEMA:
         require_version(manifest['launcher_compatibility']['minimum'],{'major':4,'minimum':'4.1.0'})
     kind = manifest['kind']; previous = manifest['previous_package_sha256']
     if protocol == MERGE_SCHEMA:
-        require(kind == 'standalone' and previous is None, 'reviewed merge requires standalone carrier')
+        require(kind == 'standalone' and previous is None, 'reviewed merge requires standalone carrier', code='PACKAGE_REVIEWED_MERGE_REQUIRES_STANDALONE_CARRIER')
         require_version(manifest['launcher_compatibility']['minimum'],{'major':4,'minimum':'4.5.0'})
-    require(kind in ('standalone','cumulative'), 'unknown package kind')
-    if kind == 'standalone': require(previous is None, 'standalone predecessor refused')
+    require(kind in ('standalone','cumulative'), 'unknown package kind', code='PACKAGE_UNKNOWN_PACKAGE_KIND')
+    if kind == 'standalone': require(previous is None, 'standalone predecessor refused', code='PACKAGE_STANDALONE_PREDECESSOR_REFUSED')
     else: token(previous, SHA, 'predecessor archive')
-    require(isinstance(manifest['members'], dict) and set(manifest['members']) == set(files)-{'manifest.json'}, 'package inventory mismatch')
+    require(isinstance(manifest['members'], dict) and set(manifest['members']) == set(files)-{'manifest.json'}, 'package inventory mismatch', code='PACKAGE_INVENTORY_MISMATCH')
     for name, record in manifest['members'].items():
         obj(record, {'size','sha256'}, 'member pin')
-        require(type(record['size']) is int and record['size'] == len(files[name]) and sha(files[name]) == token(record['sha256'], SHA, 'member digest'), 'member hash/size mismatch')
+        require(type(record['size']) is int and record['size'] == len(files[name]) and sha(files[name]) == token(record['sha256'], SHA, 'member digest'), 'member hash/size mismatch', code='PACKAGE_MEMBER_HASH_SIZE_MISMATCH')
     config = obj(strict_json(files['launcher.json']), {'project','repository'}, 'launcher config')
     project = label(config['project'], 80); repository = token(config['repository'], REPO, 'repository')
     registry = obj(strict_json(files['registry.json']), {'current','entries'}, 'registry')
-    require(isinstance(registry['entries'], list) and 0 < len(registry['entries']) <= MAX_ENTRIES, 'registry entry count')
+    require(isinstance(registry['entries'], list) and 0 < len(registry['entries']) <= MAX_ENTRIES, 'registry entry count', code='PACKAGE_REGISTRY_ENTRY_COUNT')
     entries = []; prior = None
     expected_names = {'manifest.json','launcher.json','registry.json','roadmap.json'}
     roadmap = obj(strict_json(files['roadmap.json']), {'id','revision','milestones'}, 'roadmap')
     token(roadmap['id'], ID, 'roadmap id'); label(roadmap['revision'], 40)
-    require(isinstance(roadmap['milestones'], list) and 0 < len(roadmap['milestones']) <= 512, 'roadmap count')
+    require(isinstance(roadmap['milestones'], list) and 0 < len(roadmap['milestones']) <= 512, 'roadmap count', code='PACKAGE_ROADMAP_COUNT')
     milestones = set()
     for row in roadmap['milestones']:
         obj(row, {'id','title'}, 'milestone'); key = token(row['id'], ID, 'milestone id')
-        require(key not in milestones, 'duplicate milestone'); milestones.add(key); label(row['title'], 160)
+        require(key not in milestones, 'duplicate milestone', code='PACKAGE_DUPLICATE_MILESTONE'); milestones.add(key); label(row['title'], 160)
     for e in registry['entries']:
         obj(e, {'id','predecessor','milestone','post_tree'}, 'registry entry')
         key = token(e['id'], ID, 'entry id'); token(e['post_tree'], GIT, 'postimage tree')
-        require(e['predecessor'] == prior and e['milestone'] in milestones and key not in [x['id'] for x in entries], 'registry history mismatch')
+        require(e['predecessor'] == prior and e['milestone'] in milestones and key not in [x['id'] for x in entries], 'registry history mismatch', code='PACKAGE_REGISTRY_HISTORY_MISMATCH')
         prefix = 'payloads/'+key+'/'
         if protocol == MERGE_SCHEMA:
             name=prefix+'reviewed-merge.json'; bundle_name=prefix+'source.bundle'
-            require(name in files and bundle_name in files,'missing reviewed merge members')
+            require(name in files and bundle_name in files,'missing reviewed merge members', code='PACKAGE_MISSING_REVIEWED_MERGE_MEMBERS')
             reviewed=merge_descriptor(strict_json(files[name]),files[bundle_name],repository)
-            require(e['post_tree']==reviewed['binding']['merge_tree'],'reviewed merge postimage differs')
+            require(e['post_tree']==reviewed['binding']['merge_tree'],'reviewed merge postimage differs', code='PACKAGE_REVIEWED_MERGE_POSTIMAGE_DIFFERS')
             expected_names.update((name,bundle_name)); entries.append(e); prior=key
             continue
-        name = prefix+'manifest.json'; require(name in files, 'missing native manifest')
+        name = prefix+'manifest.json'; require(name in files, 'missing native manifest', code='PACKAGE_MISSING_NATIVE_MANIFEST')
         payload = {k[len(prefix+'files/'):]:v for k,v in files.items() if k.startswith(prefix+'files/')}
         native = strict_json(files[name]); native_manifest(native,payload,repository)
         if 'deletion_contract' in native:
-            require(protocol==PROJECT_SCHEMA, 'deletion requires declarative data protocol')
+            require(protocol==PROJECT_SCHEMA, 'deletion requires declarative data protocol', code='PACKAGE_DELETION_REQUIRES_DECLARATIVE_DATA_PROTOCOL')
             require_version(manifest['launcher_compatibility']['minimum'],{'major':4,'minimum':'4.5.0'})
         if protocol==PROJECT_SCHEMA:
             profile_name=prefix+'profile.json'
-            require(profile_name in files,'missing declarative validation profile')
+            require(profile_name in files,'missing declarative validation profile', code='PACKAGE_MISSING_DECLARATIVE_VALIDATION_PROFILE')
             profile=strict_json(files[profile_name])
             if profile.get('schema')==FORWARD_SCHEMA:
                 require_version(manifest['launcher_compatibility']['minimum'],{'major':4,'minimum':'4.4.0'})
             elif profile.get('schema')==RECIPE_SCHEMA:
                 require_version(manifest['launcher_compatibility']['minimum'],{'major':4,'minimum':'4.3.0'})
             require(native['plan']==validation_profile(profile,repository,native['plan']['changes'])
-                    and native['artifact_metadata']==[],'native validation differs from declarative profile')
+                    and native['artifact_metadata']==[],'native validation differs from declarative profile', code='PACKAGE_NATIVE_VALIDATION_DIFFERS_FROM_DECLARATIVE_PROFILE')
             expected_names.add(profile_name)
-        require(native['source']['source_tree'] != e['post_tree'], 'no-op registry entry')
+        require(native['source']['source_tree'] != e['post_tree'], 'no-op registry entry', code='PACKAGE_NO_OP_REGISTRY_ENTRY')
         if entries:
-            require(native['source']['source_tree'] == entries[-1]['post_tree'], 'non-contiguous registry source tree')
+            require(native['source']['source_tree'] == entries[-1]['post_tree'], 'non-contiguous registry source tree', code='PACKAGE_NON_CONTIGUOUS_REGISTRY_SOURCE_TREE')
         expected_names.add(name); expected_names.update(prefix+'files/'+p for p in payload)
         entries.append(e); prior=key
-    require(set(files) == expected_names and registry['current'] == prior, 'extraneous member or invalid current entry')
-    require((kind == 'standalone' and len(entries) == 1) or (kind == 'cumulative' and len(entries) >= 2), 'invalid package history length')
+    require(set(files) == expected_names and registry['current'] == prior, 'extraneous member or invalid current entry', code='PACKAGE_EXTRANEOUS_MEMBER_OR_INVALID_CURRENT_ENTRY')
+    require((kind == 'standalone' and len(entries) == 1) or (kind == 'cumulative' and len(entries) >= 2), 'invalid package history length', code='PACKAGE_INVALID_PACKAGE_HISTORY_LENGTH')
     return Package(expected,kind,previous,project,repository,prior,tuple(entries),files,roadmap,protocol)
 
 
@@ -864,19 +919,19 @@ def load(path: Path, expected: str) -> Package:
 
 def verify_transition(old: Package, new: Package) -> None:
     require(new.protocol != MERGE_SCHEMA and new.protocol==old.protocol and new.kind == 'cumulative' and new.previous == old.digest and new.repository == old.repository
-            and new.project == old.project and new.roadmap['id'] == old.roadmap['id'], 'predecessor identity mismatch')
-    require(len(new.entries) == len(old.entries)+1 and new.entries[:-1] == old.entries, 'history replaced or skipped')
-    require(new.roadmap['milestones'][:len(old.roadmap['milestones'])] == old.roadmap['milestones'], 'historical roadmap changed')
+            and new.project == old.project and new.roadmap['id'] == old.roadmap['id'], 'predecessor identity mismatch', code='PACKAGE_PREDECESSOR_IDENTITY_MISMATCH')
+    require(len(new.entries) == len(old.entries)+1 and new.entries[:-1] == old.entries, 'history replaced or skipped', code='PACKAGE_HISTORY_REPLACED_OR_SKIPPED')
+    require(new.roadmap['milestones'][:len(old.roadmap['milestones'])] == old.roadmap['milestones'], 'historical roadmap changed', code='PACKAGE_HISTORICAL_ROADMAP_CHANGED')
     for name, data in old.members.items():
         if name.startswith('payloads/'):
-            require(new.members.get(name) == data, 'historic payload replaced')
+            require(new.members.get(name) == data, 'historic payload replaced', code='PACKAGE_HISTORIC_PAYLOAD_REPLACED')
 
 
 def build_data(members: dict[str, bytes], *, predecessor: str | None = None, protocol: str = SCHEMA) -> bytes:
     """Deterministic library primitive; qualification/publishing are separate."""
-    require('manifest.json' not in members, 'manifest generated, not caller supplied')
-    require(protocol in (SCHEMA,PROJECT_SCHEMA,MERGE_SCHEMA),'unsupported build protocol')
-    require(protocol != MERGE_SCHEMA or predecessor is None, 'reviewed merge requires standalone carrier')
+    require('manifest.json' not in members, 'manifest generated, not caller supplied', code='PACKAGE_MANIFEST_GENERATED_NOT_CALLER_SUPPLIED')
+    require(protocol in (SCHEMA,PROJECT_SCHEMA,MERGE_SCHEMA),'unsupported build protocol', code='PACKAGE_UNSUPPORTED_BUILD_PROTOCOL')
+    require(protocol != MERGE_SCHEMA or predecessor is None, 'reviewed merge requires standalone carrier', code='PACKAGE_REVIEWED_MERGE_REQUIRES_STANDALONE_CARRIER')
     schemas={strict_json(v).get('schema') for k,v in members.items() if k.startswith('payloads/') and k.count('/')==2 and k.endswith('/profile.json')} if protocol==PROJECT_SCHEMA else set()
     deletes=any('deletion_contract' in strict_json(v) for k,v in members.items() if k.startswith('payloads/') and k.count('/')==2 and k.endswith('/manifest.json'))
     minimum=('4.5.0' if protocol==MERGE_SCHEMA or deletes else '4.4.0' if FORWARD_SCHEMA in schemas else '4.3.0' if RECIPE_SCHEMA in schemas else

@@ -5,6 +5,8 @@ All executable validation is delegated to Devtool's existing artifact engine.
 """
 from __future__ import annotations
 
+from .native_refusal import ClassifiedRefusal
+
 import hashlib
 from pathlib import Path, PurePosixPath
 import re
@@ -64,7 +66,7 @@ _ALLOWED_TOP = frozenset({"schema_version", "changes", "delivery_validation_mode
 _HOOK_FIELDS = frozenset({"path", "sha256", "runner", "timeout_seconds", "protocol", "python"})
 
 
-class ValidationContractError(ValueError):
+class ValidationContractError(ClassifiedRefusal, ValueError):
     """A required, immutable artifact contract cannot be verified."""
 
 

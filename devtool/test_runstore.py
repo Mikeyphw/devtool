@@ -609,6 +609,13 @@ def failed_test_ids_from_receipt(payload: dict[str, Any] | None) -> list[str]:
             for case in suite.get("cases", []) or []:
                 if not isinstance(case, dict):
                     continue
+                # Unittest terminal evidence has anonymous aggregate cases,
+                # not callable unittest selectors. Keep counts and diagnostics
+                # but never offer these generated IDs as failed-test reruns.
+                case_metadata = case.get("metadata")
+                if (isinstance(case_metadata, dict) and case_metadata.get("aggregate") is True
+                        and case_metadata.get("framework") == "unittest"):
+                    continue
                 if str(case.get("status") or "").strip().lower() in failed_statuses:
                     cid = str(case.get("id") or "").strip()
                     if cid:

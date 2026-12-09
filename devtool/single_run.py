@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+from .native_refusal import ClassifiedRefusal
+
+
+class NativeLockRefusal(ClassifiedRefusal, BlockingIOError):
+    """A native reservation or lock refusal, still a BlockingIOError."""
+
+
 import contextlib
 from . import host_file_lock as fcntl
 import json
@@ -90,7 +97,7 @@ class SingleRunLock:
                 except Exception:
                     pass
             legacy.close()
-            raise BlockingIOError(f"Another devtool run is already active for this repository{detail}.")
+            raise NativeLockRefusal(f"Another devtool run is already active for this repository{detail}.", code="NATIVE_RUN_LOCK_OCCUPIED")
 
         run_path = _run_lock_path(repo_root, self.run_id)
         run_path.parent.mkdir(parents=True, exist_ok=True)
@@ -146,7 +153,7 @@ class SingleRunLock:
             for stream in reversed(common):
                 stream.close()
             if isinstance(exc, ReservationConflict):
-                raise BlockingIOError(str(exc)) from exc
+                raise NativeLockRefusal(str(exc), code="NATIVE_RUN_RESERVATION_CONFLICT") from exc
             raise
 
         self._common_handles = tuple(common)

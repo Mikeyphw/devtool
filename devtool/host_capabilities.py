@@ -5,6 +5,9 @@ it. Publication requires no hard links and verifies bytes before acceptance.
 """
 from __future__ import annotations
 
+from .native_refusal import ClassifiedRefusal
+
+import errno
 import hashlib
 import importlib.util
 import os
@@ -48,7 +51,7 @@ def canonical_host_path(value: str | Path) -> Path:
     return path
 
 
-class ValidationPythonUnavailable(RuntimeError):
+class ValidationPythonUnavailable(ClassifiedRefusal, RuntimeError):
     """Fixed diagnostic; never expose subprocess output or environment values."""
 
 
@@ -84,10 +87,10 @@ def probe_validation_python(dependencies: list[str]) -> dict[str, list[str]]:
     if (not isinstance(dependencies, list) or
             any(type(name) is not str or name not in DEPENDENCIES for name in dependencies)
             or len(set(dependencies)) != len(dependencies)):
-        raise ValidationPythonUnavailable('invalid validation Python dependency roster')
+        raise ValidationPythonUnavailable('invalid validation Python dependency roster', code='VALIDATION_INVALID_VALIDATION_PYTHON_DEPENDENCY_ROSTER')
     executable = shutil.which('python3')
     if not executable or not Path(executable).is_absolute():
-        raise ValidationPythonUnavailable('required local validation Python unavailable')
+        raise ValidationPythonUnavailable('required local validation Python unavailable', code='VALIDATION_PYTHON_UNAVAILABLE')
     try:
         result = subprocess.run([executable, '-I', '-B', '-c', _VALIDATION_PYTHON_PROBE, *dependencies],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -103,7 +106,7 @@ def probe_validation_python(dependencies: list[str]) -> dict[str, list[str]]:
                 or len(set(observed)) != len(observed)):
             raise ValueError('probe roster')
     except (OSError, subprocess.SubprocessError, ValueError, UnicodeError):
-        raise ValidationPythonUnavailable('required local validation Python probe failed') from None
+        raise ValidationPythonUnavailable('required local validation Python probe failed', code='VALIDATION_PYTHON_PROBE_FAILED') from None
     return data
 
 
@@ -177,6 +180,82 @@ def publish_exclusive(source: Path, destination: Path, expected: str, *,
             except FileNotFoundError:
                 pass
         raise
+
+
+
+def _rename_noreplace(directory_fd: int, source: str, destination: str) -> None:
+    """Use the native Linux/Android no-clobber rename operation when exposed.
+
+    Python may omit os.link on Android. Do not fall back to replacing rename
+    or guess a platform-specific syscall number. Missing libc/kernel/filesystem
+    support is an explicit capability failure, not publication permission.
+    """
+    try:
+        import ctypes
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+    except (ImportError, AttributeError, OSError):
+        raise OSError(errno.ENOSYS, 'atomic no-replace rename unavailable') from None
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                       ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(directory_fd, os.fsencode(source), directory_fd, os.fsencode(destination), 1) != 0:
+        error = ctypes.get_errno() or errno.EIO
+        raise OSError(error, os.strerror(error))
+
+
+def publish_atomic_noreplace(source: Path, destination: Path) -> None:
+    """Publish an already flushed private regular file without exposing partial bytes.
+
+    Both paths must share one private owned directory. Native no-replace rename
+    is preferred; an available exclusive link is a compatibility fallback on
+    platforms lacking renameat2. Never use ordinary replacing rename. No
+    unsupported capability may mask the caller's primary operation outcome.
+    """
+    if source.parent != destination.parent or source == destination:
+        raise PublicationError(errno.EINVAL, 'atomic publication requires distinct siblings')
+    directory = os.open(source.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    published = False
+    own = None
+    try:
+        parent = os.fstat(directory)
+        own = os.stat(source.name, dir_fd=directory, follow_symlinks=False)
+        if (parent.st_uid != os.geteuid() or parent.st_mode & 0o077
+                or not stat.S_ISREG(own.st_mode) or own.st_uid != os.geteuid()
+                or own.st_nlink != 1 or own.st_mode & 0o077):
+            raise PublicationError(errno.EPERM, 'unsafe atomic publication input')
+        try:
+            _rename_noreplace(directory, source.name, destination.name)
+            published = True
+        except OSError as exc:
+            if exc.errno not in (errno.ENOSYS, errno.EOPNOTSUPP, errno.EINVAL):
+                raise
+            link = getattr(os, 'link', None)
+            if not callable(link):
+                raise PublicationError(errno.ENOSYS, 'no atomic no-replace file publication capability') from exc
+            link(source.name, destination.name, src_dir_fd=directory, dst_dir_fd=directory,
+                 follow_symlinks=False)
+            published = True
+            os.unlink(source.name, dir_fd=directory)
+        actual = os.stat(destination.name, dir_fd=directory, follow_symlinks=False)
+        if ((actual.st_dev, actual.st_ino) != (own.st_dev, own.st_ino)
+                or not stat.S_ISREG(actual.st_mode) or actual.st_nlink != 1
+                or actual.st_uid != os.geteuid() or actual.st_mode & 0o077):
+            raise PublicationError(errno.EIO, 'atomic publication identity differs')
+        os.fsync(directory)
+    except BaseException:
+        if published and own is not None:
+            # Only remove the exact inode this invocation published. Never
+            # overwrite or unlink a competing previously retained receipt.
+            try:
+                actual = os.stat(destination.name, dir_fd=directory, follow_symlinks=False)
+                if (actual.st_dev, actual.st_ino) == (own.st_dev, own.st_ino):
+                    os.unlink(destination.name, dir_fd=directory)
+                    os.fsync(directory)
+            except OSError:
+                pass
+        raise
+    finally:
+        os.close(directory)
 
 
 def probe_publication(directory: Path) -> dict[str, Any]:

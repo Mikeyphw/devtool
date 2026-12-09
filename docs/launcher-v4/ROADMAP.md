@@ -126,3 +126,25 @@ Do not imply merge approval from general remote approval. PR #77 merged at
 retains the original failed owner attempt and the successful retry as
 separate evidence. Shared runner qualification and current source acceptance
 remain independent.
+
+## EOR cumulative continuation
+
+EOR01–EOR05 are retained predecessors. EOR06 adds opt-in
+[guarded merge continuation](MERGE_DELIVERY.md#eor06--opt-in-post-ci-guarded-merge)
+with exact-plan approval and separately observed push policy. Source stage
+only; cumulative carrier qualification and owner/provider acceptance remain
+pending. EOR07 is cross-layer execution identity; the separate interrupted
+historical RUN producer-proof obligation remains open.
+EOR08 adds centralized read-only log references to `logs list`, preserving
+native latest/tail behavior, private historical receipts and bounded root
+isolation. EOR09 retains bounded classified stage coverage independently of
+chunk digests, records pre-native refusals and reports degraded coverage
+explicitly. Full carrier and physical Android acceptance remain separate.
+EOR10 introduces the [versioned native refusal taxonomy](../DEVTOOL_IMPROVEMENTS.md#eor10--native-refusal-diagnostics)
+and bound diagnostic projection through the forward native adapter, Launcher
+and retained log index. Legacy child errors without typed evidence remain coarse;
+compatible Ordenator carrier admission and physical acceptance remain pending.
+EOR11 centralizes terminal alert policy, channel submission and private
+at-most-once claims in the native-owned notification broker. Submission is not
+display proof. EOR12 owns Android notification isolation and verified fallback;
+carrier admission and final operator/device qualification remain separate.

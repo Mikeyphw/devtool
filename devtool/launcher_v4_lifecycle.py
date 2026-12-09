@@ -8,7 +8,7 @@ from __future__ import annotations
 from copy import copy
 from pathlib import Path
 
-from .launcher_v4_package import PROJECT_SCHEMA, require
+from .launcher_v4_package import PROJECT_SCHEMA, require, validate_merge_after_ci
 from .native_repository import candidate_worktree, identity
 from .native_runtime_preflight import _git, _regular_root
 from .native_source_identity import separate
@@ -20,16 +20,17 @@ def _child(args, action, **overrides):
     child=copy(args)
     child.action=action
     for name in ('approve_apply','approve_remote','approve_recovery','approve_prepare',
-                 'ci24','approve_transition'):
+                 'ci24','approve_transition','merge_after_ci','approve_merge','acknowledge_base_race'):
         setattr(child,name,False)
     for name in ('session_id','predecessor','primary','recovery_artifact','recovery_sha256',
-                 'preallocation_proof','preallocation_sha256'):
+                 'preallocation_proof','preallocation_sha256','expected_plan'):
         setattr(child,name,None)
     for name,value in overrides.items(): setattr(child,name,value)
     return child
 
 
 def operate(args, package):
+    validate_merge_after_ci(args)
     from . import launcher_v4_native as native
     from .launcher_v4_recovery import recover_package
     from .delivery_session import inventory
@@ -37,22 +38,22 @@ def operate(args, package):
     manifest,payload=package.native(entry)
     source=manifest['source'];post=package.entry(entry)['post_tree']
     require(package.protocol==PROJECT_SCHEMA and entry==package.current,
-            'lifecycle requires current declarative package')
+            'lifecycle requires current declarative package', code='LIFECYCLE_REQUIRES_CURRENT_DECLARATIVE_PACKAGE')
     require(not args.approve_prepare or (args.primary is not None and args.action=='lifecycle'),
-            'preparation approval requires explicit primary repository')
+            'preparation approval requires explicit primary repository', code='AUTH_PREPARATION_APPROVAL_REQUIRES_EXPLICIT_PRIMARY_REPOSITORY')
     require(args.action=='lifecycle' or not any((args.approve_apply,args.approve_remote,args.approve_recovery,args.ci24)),
-            'diagnosis must be read-only')
+            'diagnosis must be read-only', code='AUTH_DIAGNOSIS_MUST_BE_READ_ONLY')
     require(not any((args.recovery_artifact,args.recovery_sha256,args.preallocation_proof,args.preallocation_sha256,args.session_id)),
-            'lifecycle discovers native evidence; use exact legacy recovery route for explicit proof')
+            'lifecycle discovers native evidence; use exact legacy recovery route for explicit proof', code='RECOVERY_LIFECYCLE_DISCOVERS_NATIVE_EVIDENCE_USE_EXACT_LEGACY_RECOVERY_ROUTE_FOR')
     runtime=_regular_root(args.runtime,'runtime')
     destination=canonical_host_path(args.repo)
     require(not any(p.is_symlink() for p in (destination,*destination.parents)) and separate(destination,runtime),
-            'unsafe target or runtime overlap')
+            'unsafe target or runtime overlap', code='LIFECYCLE_UNSAFE_TARGET_OR_RUNTIME_OVERLAP')
     primary=_regular_root(args.primary,'primary') if args.primary else None
     if primary is not None:
-        require(separate(primary,destination) and separate(primary,runtime),'primary/target/runtime overlap')
+        require(separate(primary,destination) and separate(primary,runtime),'primary/target/runtime overlap', code='LIFECYCLE_PRIMARY_TARGET_RUNTIME_OVERLAP')
         require(identity(primary,clean=False,branch_required=False)['repository'].casefold()==source['repository'].casefold(),
-                'primary repository differs')
+                'primary repository differs', code='PRIMARY_REPOSITORY_MISMATCH')
     exists=destination.exists()
     candidate_source=None
     if exists:
@@ -60,25 +61,28 @@ def operate(args, package):
         if primary is not None:
             require(_git(primary,'rev-parse','--path-format=absolute','--git-common-dir')==
                     _git(destination,'rev-parse','--path-format=absolute','--git-common-dir'),
-                    'target not registered in primary repository')
+                    'target not registered in primary repository', code='CANDIDATE_REGISTRATION_MISMATCH')
         actual=native.current_source(destination,manifest,clean=False)
         require((actual['source_sha']==source['source_sha'] and actual['source_tree']==source['source_tree']) or
                 (actual['source_tree']==post and _git(destination,'rev-list','--parents','-n','1','HEAD')==actual['source_sha']+' '+source['source_sha']),
-                'candidate outside exact preimage/postimage; never reset or reapply')
+                'candidate outside exact preimage/postimage; never reset or reapply', code='CANDIDATE_SOURCE_MISMATCH')
         candidate_source=actual['source_sha']
         plan={'disposition':'EXISTING_CANDIDATE','mutation_performed':False}
         read_root=destination
     else:
-        require(primary is not None,'missing target requires explicit primary repository')
+        require(primary is not None,'missing target requires explicit primary repository', code='PRIMARY_REQUIRED')
         plan=candidate_worktree(primary,destination,source,approved=False)
-        require(plan['disposition'].startswith('CREATE_'),'missing target preparation refused')
+        require(plan['disposition'].startswith('CREATE_'),'missing target preparation refused', code='LIFECYCLE_MISSING_TARGET_PREPARATION_REFUSED')
         read_root=primary
     # All package/source/dependency checks precede preparation and recovery.
-    require(_git(read_root,'rev-parse',source['source_sha']+'^{tree}')==source['source_tree'],'base tree differs')
+    require(_git(read_root,'rev-parse',source['source_sha']+'^{tree}')==source['source_tree'],'base tree differs', code='SOURCE_TREE_MISMATCH')
+    from .milestone_ledger import review_package
+    # Historical preimages without enrollment remain admissible; no writes.
+    milestone_review=review_package(read_root,manifest,payload)
     profile=package.profile(entry)
     placement=native.verify_profile_source(read_root,manifest,payload,profile,dependencies=False)
     require(not(args.approve_remote and placement['hosted_modules'] and not args.ci24),
-            'hosted deferral requires explicit CI24 observation')
+            'hosted deferral requires explicit CI24 observation', code='CI24_OBSERVATION_REQUIRED')
     # A definite fresh application can fail cheaply before expensive post-tree
     # proof. An existing postimage must first be reconciled to a native receipt.
     preflight_probed=not exists or candidate_source==source['source_sha']
@@ -109,26 +113,26 @@ def operate(args, package):
     provider_source=candidate_source if historical is not None else source['source_sha']
     ci24=discover(read_root,provider_source,source['repository'])
     if args.ci24:
-        require(ci24['status']=='REVIEWED_SOURCE','CI24 provider not verified; no delivery or deferral')
+        require(ci24['status']=='REVIEWED_SOURCE','CI24 provider not verified; no delivery or deferral', code='CI24_PROVIDER_UNVERIFIED')
         provider=select(read_root,provider_source,source['repository'])
         if historical is None:
             from .ci24_historical import Profile as HistoricalProfile
-            require(not isinstance(provider,HistoricalProfile),'historical review cannot authorize fresh apply')
+            require(not isinstance(provider,HistoricalProfile),'historical review cannot authorize fresh apply', code='LIFECYCLE_HISTORICAL_REVIEW_CANNOT_AUTHORIZE_FRESH_APPLY')
             deleted=deletion_paths(manifest)
             changed=set(payload)|deleted
-            require(not changed.intersection(dict(provider.pins)), 'CI24 provider changes require separate review')
+            require(not changed.intersection(dict(provider.pins)), 'CI24 provider changes require separate review', code='CI24_PROVIDER_DRIFT')
             if isinstance(provider,EvidenceProfile):
                 validate_transition(read_root,source['source_sha'],provider,payload,**({'deleted':deleted} if deleted else {}))
             if provider.id==ICERAVEN.id:
                 require(not any(path.startswith('tests/') and path.endswith('.py') for path in changed),
-                        'CI24 unittest roster changes require separate review')
+                        'CI24 unittest roster changes require separate review', code='CI24_UNITTEST_ROSTER_CHANGES_REQUIRE_SEPARATE_REVIEW')
     # Committed candidates have an exclusive continuation/adoption route.
     # Preview it only when native recovery has proved the checkout ready;
     # otherwise recovery owns the decision and the final route is rechecked.
     committed_route=None
     if exists and candidate_source!=source['source_sha'] and recovery and recovery.get('ready') is True:
         rows=[r for r in inventory(destination) if r.get('head_sha')==candidate_source]
-        require(len(rows)<=1,'ambiguous existing native sessions')
+        require(len(rows)<=1,'ambiguous existing native sessions', code='SESSION_AMBIGUOUS')
         if rows:
             record=native.session_for(destination,package,entry,rows[0]['id'])
             committed_route={'operation':'continue','session_id':record['id'],'head_sha':candidate_source}
@@ -147,11 +151,15 @@ def operate(args, package):
         placement['committed_evidence']=committed_route
     from .launcher_v4_lifecycle_graph import build_plan, reviewed_ci_policy
     policy=reviewed_ci_policy(read_root,manifest,payload,required=args.approve_remote)
+    require(not getattr(args,'merge_after_ci',False) or policy['status']=='REVIEWED_SOURCE',
+              'Guarded merge requires committed required CI policy', code='LIFECYCLE_GUARDED_MERGE_REQUIRES_COMMITTED_REQUIRED_CI_POLICY')
     graph=build_plan(args,package,manifest,post,destination,runtime,primary,plan,recovery,placement,ci24,policy,
                      candidate_source=candidate_source,committed_route=committed_route)
     diagnostic={'lifecycle_plan':graph.to_dict(),'ci24_provider':ci24,'preparation':plan,'recovery':recovery,'test_placement':placement,
                 'runtime':{'commit':args.runtime_commit,'tree':args.runtime_tree},
                 'package_protocol':package.protocol,'snapshot_only':args.action=='diagnose'}
+    if milestone_review is not None:
+        diagnostic['milestone_ledger']=milestone_review
     if args.action=='diagnose':
         if failure is not None: diagnostic['apply_failure']=failure
         return 0,diagnostic
@@ -216,14 +224,14 @@ def _execute_plan(args, package, manifest, payload, post, destination, primary, 
         with obs.boundary('apply') as complete:
             # Existing apply owns all preflight, writes and canonical receipts.
             rc,data=native.execute(_child(args,'apply',approve_apply=True),package)
-            require(rc==0,'native apply incomplete; inspect original receipts')
+            require(rc==0,'native apply incomplete; inspect original receipts', code='APPLY_NATIVE_APPLY_INCOMPLETE_INSPECT_ORIGINAL_RECEIPTS')
             session=data['session'];diagnostic['operation']='applied'
             complete()
     else:
         require(actual['source_tree']==post and _git(destination,'rev-list','--parents','-n','1','HEAD')==actual['source_sha']+' '+source['source_sha'],
-                'recovered commit outside exact postimage')
+                'recovered commit outside exact postimage', code='RECOVERY_RECOVERED_COMMIT_OUTSIDE_EXACT_POSTIMAGE')
         rows=[r for r in inventory(destination) if r.get('head_sha')==actual['source_sha']]
-        require(len(rows)<=1,'ambiguous existing native sessions')
+        require(len(rows)<=1,'ambiguous existing native sessions', code='SESSION_AMBIGUOUS')
         if rows:
             with obs.boundary('continue') as complete:
                 session=native.session_for(destination,package,args.entry or package.current,rows[0]['id'])
@@ -233,7 +241,7 @@ def _execute_plan(args, package, manifest, payload, post, destination, primary, 
             graph.authorize('adopt')
             with obs.boundary('adopt') as complete:
                 rc,data=native.execute(_child(args,'adopt',approve_recovery=True),package)
-                require(rc==0,'native adoption incomplete')
+                require(rc==0,'native adoption incomplete', code='RECOVERY_NATIVE_ADOPTION_INCOMPLETE')
                 session=data['session'];diagnostic['operation']='adopted'
                 complete()
     diagnostic['session']=session
@@ -241,6 +249,10 @@ def _execute_plan(args, package, manifest, payload, post, destination, primary, 
     obs.session(session, applied=diagnostic['operation']=='applied')
     if args.approve_remote:
         graph.authorize('deliver')
-        rc,data=native.execute(_child(args,'deliver',session_id=session['id'],approve_remote=True,ci24=args.ci24),package)
+        rc,data=native.execute(_child(args,'deliver',session_id=session['id'],approve_remote=True,ci24=args.ci24,
+                                     merge_after_ci=getattr(args,'merge_after_ci',False),
+                                     approve_merge=getattr(args,'approve_merge',False),
+                                     acknowledge_base_race=getattr(args,'acknowledge_base_race',False),
+                                     expected_plan=getattr(args,'expected_plan',None)),package)
         return rc,{**diagnostic,**data}
     return 0,diagnostic

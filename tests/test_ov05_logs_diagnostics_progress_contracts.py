@@ -87,7 +87,7 @@ def test_latest_log_searches_all_configured_roots_deterministically(monkeypatch,
     # Isolate this unit test from real Devtool state logs created by the
     # running apply/validate process on the host.  resolve_log_path("latest")
     # intentionally considers the primary logs_dir plus configured roots.
-    monkeypatch.setattr(log_commands, "logs_dir", lambda: first_root / "logs")
+    monkeypatch.setattr(log_commands, "configured_log_dir", lambda: first_root / "logs")
     monkeypatch.setattr(log_commands, "_candidate_state_roots", lambda: [first_root, second_root])
     assert log_commands.resolve_log_path("latest") == new
 

@@ -22,6 +22,7 @@ from .core.events import (GraphSealed, NodeDiscovered, NodeFinished, NodeStarted
 from .core.execution_contract import NodeId, RunId
 from .core.execution_subscribers import ExecutionProjectionSubscriber
 from .logstore import redact_sensitive_text
+from .execution_identity import current as execution_identity
 
 _ACTIVE: ContextVar[LifecycleObservation | None] = ContextVar('native_lifecycle_observation', default=None)
 _BOUNDARY: ContextVar[str] = ContextVar('native_lifecycle_boundary', default='')
@@ -131,6 +132,7 @@ class LifecycleObservation:
         self.bus = bus or get_event_bus()
         self.run_id = str(RunId.new(prefix='native-lifecycle'))
         self.binding = plan.binding
+        self.execution_identity = execution_identity()
         self.nodes = {n.ref.name: n for n in plan.graph.nodes}
         self.start_time = time.monotonic()
         self.degraded = False
@@ -158,7 +160,8 @@ class LifecycleObservation:
         return {'source_commit': self.binding['source_sha'], 'source_tree': self.binding['source_tree'],
                 'expected_post_tree': self.binding['expected_post_tree'],
                 'runtime_commit': self.binding['runtime_sha'], 'package_sha256': self.binding['package_sha256'],
-                'attempt_id': self.run_id, **extra}
+                'attempt_id': self.run_id,
+                **({'execution_identity':self.execution_identity} if self.execution_identity is not None else {}), **extra}
 
     def __enter__(self):
         self.token = _ACTIVE.set(self)
@@ -303,7 +306,8 @@ class LifecycleObservation:
         if snap is None:
             return {'run_id': self.run_id, 'status': 'UNAVAILABLE'}
         result = {'run_id': self.run_id, 'status': 'DEGRADED' if self.degraded else 'OBSERVED',
-                  'view': presentation_snapshot(snap)}
+                  'view': presentation_snapshot(snap),
+                  **({'execution_identity':self.execution_identity} if self.execution_identity is not None else {})}
         if self.directory is not None:
             # The subscriber contains its own failures; never advertise an
             # incomplete or absent projection as a durable replayable stream.

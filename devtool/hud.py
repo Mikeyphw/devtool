@@ -2464,10 +2464,10 @@ class DesktopNotificationHud:
         self.last_signature = signature
         if not self.available():
             return
-        try:
-            subprocess.run(self._build_argv(state), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        except OSError:
-            return
+        # This is an explicitly selected live HUD, not a terminal event.
+        # Reuse bounded transport; keep its existing transient signature.
+        from .notification_broker import run_helper
+        run_helper(self._build_argv(state), backend="notify-send")
 
     def run(self, *, directory: Path, interval_s: float, once: bool = False, follow_active: bool = False) -> int:
         while True:

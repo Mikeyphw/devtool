@@ -5,7 +5,7 @@ __test__ = False  # Prevent pytest from collecting production TSYS modules.
 from dataclasses import dataclass, field
 import json
 import re
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 _ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _CARGO_RE = re.compile(r"test result:\s+\w+\.\s+(\d+) passed;\s+(\d+) failed;\s+(\d+) ignored(?:;\s+(\d+) measured)?(?:;\s+(\d+) filtered out)?", re.I)
@@ -21,6 +21,151 @@ class TestCounts:
     failed: int = 0
     skipped: int = 0
     total: int = 0
+
+
+# A single stdlib TextTestRunner command emits one Ran/verdict pair. Bound the
+# decimal fields before converting them or expanding aggregate TestCaseResults.
+_UNITTEST_RUN = re.compile(r"Ran ([0-9]{1,6}) (?:test|tests) in [0-9]+(?:\.[0-9]+)?s")
+_UNITTEST_VERDICT = re.compile(r"(OK|FAILED|NO TESTS RAN)(?: \(([^()]*)\))?")
+_UNITTEST_METRIC = re.compile(r"(failures|errors|skipped|expected failures|unexpected successes)=([0-9]{1,6})")
+_UNITTEST_AMBIGUOUS = re.compile(
+    r"^(?:FAIL|ERROR): (?:setUpClass|tearDownClass|setUpModule|tearDownModule)\b"
+    r"|^(?:FAIL|ERROR): .*\) (?:\[.*\] )?\(.*\)$"
+    r"|^\s+.*\) (?:\[.*\] )?\(.*\) \.\.\. skipped\b"
+)
+_UNITTEST_MAX_CASES = 100_000
+
+
+def is_unittest_command(argv: Sequence[str], *, framework: str = "") -> bool:
+    """Recognize Python's module route and the immutable forward launcher boot.
+
+    Do not infer a framework from arbitrary source strings or script arguments.
+    A reviewed runner's explicit framework also covers its transport wrappers.
+    """
+    if str(framework).strip().lower() == "unittest":
+        return True
+    if not argv or not re.fullmatch(r"(?:python|pypy)(?:[0-9]+(?:\.[0-9]+)?)?(?:\.exe)?",
+                                   re.split(r"[/\\]", str(argv[0]))[-1], re.I):
+        return False
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "-m":
+            return i + 1 < len(argv) and argv[i + 1] == "unittest"
+        if arg == "-c":
+            from .launcher_v4_package import UNIT_BOOT
+            return i + 2 == len(argv) - 1 and argv[i + 1] == UNIT_BOOT
+        if arg in {"-W", "-X", "--check-hash-based-pycs"}:
+            i += 2
+        elif re.fullmatch(r"-[bBdEhiIOPqsSuv]+", arg) or arg.startswith(("-W", "-X")):
+            i += 1
+        else:
+            return False
+    return False
+
+
+@dataclass(frozen=True, slots=True)
+class UnittestFooter:
+    total: int
+    verdict: str
+    failures: int = 0
+    errors: int = 0
+    skipped: int = 0
+    expected_failures: int = 0
+    unexpected_successes: int = 0
+
+    @property
+    def counts(self) -> TestCounts:
+        failed = self.failures + self.errors + self.unexpected_successes
+        skipped = self.skipped + self.expected_failures
+        return TestCounts(self.total - failed - skipped, failed, skipped, self.total)
+
+
+def parse_unittest_verdict(total: int, text: str) -> UnittestFooter | None:
+    """Decode an arithmetic-consistent stdlib footer, not test identities."""
+    match = _UNITTEST_VERDICT.fullmatch(text)
+    if match is None or not 0 <= total <= _UNITTEST_MAX_CASES:
+        return None
+    values: dict[str, int] = {}
+    if match[2] is not None:
+        for field in match[2].split(", "):
+            metric = _UNITTEST_METRIC.fullmatch(field)
+            if metric is None or metric[1] in values or int(metric[2]) == 0:
+                return None
+            values[metric[1]] = int(metric[2])
+    footer = UnittestFooter(total, match[1], **{k.replace(" ", "_"): v for k, v in values.items()})
+    counts = footer.counts
+    if counts.passed < 0 or (footer.verdict == "FAILED") != (counts.failed > 0):
+        return None
+    if footer.verdict == "NO TESTS RAN" and (total or values):
+        return None
+    return footer
+
+
+@dataclass(slots=True)
+class UnittestOutput:
+    """One complete footer per invocation; repeated/partial pairs are unknown.
+
+    unittest reports outcome events, not case identities. Detect explicit
+    subtest/class-fixture or repeated failure headers that make a four-counter
+    projection ambiguous. Incomplete/ambiguous output is not a zero-test run.
+    """
+    footer: UnittestFooter | None = None
+    _pending: int | None = None
+    _invalid: bool = False
+    _failure_headers: set[str] = field(default_factory=set)
+
+    def feed(self, line: str) -> bool:
+        raw = _ANSI_RE.sub("", line).rstrip()
+        text = raw.strip()
+        if not text or self._invalid:
+            return False
+        header = re.match(r"^(?:FAIL|ERROR): (.+)$", text)
+        if _UNITTEST_AMBIGUOUS.search(raw) or (header and header[1] in self._failure_headers):
+            self._invalid = True
+        elif header:
+            self._failure_headers.add(header[1])
+        match = _UNITTEST_RUN.fullmatch(text)
+        if not match and re.match(r"^Ran [0-9]+ tests? in ", text):
+            self._invalid = True
+        if match and not self._invalid:
+            if self._pending is not None or self.footer is not None:
+                self._invalid = True
+            else:
+                self._pending = int(match[1])
+                return False
+        elif self._pending is not None and not self._invalid:
+            self.footer = parse_unittest_verdict(self._pending, text)
+            self._pending = None
+            if self.footer is None:
+                self._invalid = True
+            else:
+                return True
+        if self._invalid:
+            changed = self.footer is not None
+            self.footer = None
+            return changed
+        return False
+
+    def result(self, returncode: int | None = None) -> UnittestFooter | None:
+        if self._invalid or self._pending is not None or self.footer is None:
+            return None
+        # A stopped child or a success footer followed by process failure is
+        # not complete positive evidence. Keep real all-skipped/empty counts
+        # even when the forward bootstrap correctly refuses qualification.
+        if returncode is not None:
+            if returncode < 0 or returncode >= 124:
+                return None
+            if returncode and self.footer.verdict == "OK" and self.footer.counts.passed:
+                return None
+        return self.footer
+
+
+def unittest_terminal_footer(output: str, *, returncode: int | None = None) -> UnittestFooter | None:
+    parser = UnittestOutput()
+    for line in output.splitlines():
+        parser.feed(line)
+    return parser.result(returncode)
 
 
 def _count_int(value: object) -> int:
@@ -154,12 +299,15 @@ class TestCountAccumulator:
     _maven_results_pending: bool = False
     _maven_aggregate: TestCounts = field(default_factory=TestCounts)
     _maven_saw_aggregate: bool = False
+    _unittest: UnittestOutput = field(default_factory=UnittestOutput)
 
     @classmethod
     def for_argv(cls, argv: list[str]) -> "TestCountAccumulator":
         joined = " ".join(argv).lower()
         framework = ""
-        if "pytest" in joined:
+        if is_unittest_command(argv):
+            framework = "unittest"
+        elif "pytest" in joined:
             framework = "pytest"
         elif "cargo" in joined and "test" in joined:
             framework = "cargo"
@@ -172,6 +320,12 @@ class TestCountAccumulator:
         return cls(framework=framework)
 
     def feed(self, line: str) -> bool:
+        if self.framework == "unittest":
+            if not self._unittest.feed(line):
+                return False
+            footer = self._unittest.result()
+            self.counts = footer.counts if footer is not None else TestCounts()
+            return True
         text = _ANSI_RE.sub("", line).strip()
         if not text or self.framework == "pytest":
             return False
@@ -215,6 +369,14 @@ class TestCountAccumulator:
             if self._feed_node(text):
                 return True
         return False
+
+    def finish(self, returncode: int) -> bool:
+        """Discard provisional unittest counts if the process was interrupted."""
+        if self.framework != "unittest":
+            return False
+        footer = self._unittest.result(returncode)
+        self.counts = footer.counts if footer is not None else TestCounts()
+        return footer is not None
 
     def _feed_go(self, text: str) -> bool:
         if self.framework != "go" or not text.startswith("{"):

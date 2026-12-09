@@ -7,6 +7,7 @@ check, while retaining the old ZIP/launcher contracts unchanged.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from .native_refusal import NativeValueRefusal
 from typing import Any, Mapping
 
 PLAN_SCHEMA = 'devtool.native-validation-plan.v1'
@@ -54,7 +55,7 @@ def normalize(manifest: Mapping[str, Any]) -> NativeValidationPlan:
     static = bool(validation.get('static_only') is True) if isinstance(validation, dict) else False
     if executable:
         if not isinstance(validation, dict):
-            raise ValueError('Executable overlay requires validation declaration')
+            raise NativeValueRefusal('Executable overlay requires validation declaration', code='VALIDATION_PLAN_EXECUTABLE_OVERLAY_REQUIRES_VALIDATION_DECLARATION')
         # Native validation.tasks is an exclusive execution path. Do not
         # promise script, declared test/reference or builtin phase evidence
         # that the task runner would never execute.
@@ -62,24 +63,24 @@ def normalize(manifest: Mapping[str, Any]) -> NativeValidationPlan:
             any(kind in checks for kind in ('script', 'tests', 'refs'))
             or any(validation.get(phase) is True for phase in ('restore', 'build', 'test'))
         ):
-            raise ValueError('Exclusive validation.tasks cannot combine with other executable checks')
+            raise NativeValueRefusal('Exclusive validation.tasks cannot combine with other executable checks', code='VALIDATION_PLAN_EXCLUSIVE_VALIDATION_TASKS_CANNOT_COMBINE_WITH_OTHER_EXECUTABLE_CHECKS')
         if 'tests' in checks and not any(t.get('required', True) for t in artifact_validation_tests(dict(manifest))):
             checks.remove('tests')
         if static:
             if (any(validation.get(phase) is not False for phase in ('restore', 'build', 'test'))
                     or any(k in checks for k in ('script', 'tasks', 'tests', 'refs', 'pytest'))):
-                raise ValueError('Static-only executable validation must explicitly disable all executable phases')
+                raise NativeValueRefusal('Static-only executable validation must explicitly disable all executable phases', code='VALIDATION_PLAN_STATIC_ONLY_EXECUTABLE_VALIDATION_MUST_EXPLICITLY_DISABLE_ALL_EXECUTABLE_PHASES')
             if policy.get('required') is True:
-                raise ValueError('Static-only validation cannot also be required')
+                raise NativeValueRefusal('Static-only validation cannot also be required', code='VALIDATION_PLAN_STATIC_ONLY_VALIDATION_CANNOT_ALSO_BE_REQUIRED')
             reason = validation.get('static_justification')
             if (not isinstance(reason, str) or not 12 <= len(reason.strip()) <= 320):
-                raise ValueError('Static-only executable validation needs explicit bounded justification')
+                raise NativeValueRefusal('Static-only executable validation needs explicit bounded justification', code='VALIDATION_PLAN_STATIC_ONLY_EXECUTABLE_VALIDATION_NEEDS_EXPLICIT_BOUNDED_JUSTIFICATION')
             return NativeValidationPlan(PLAN_SCHEMA, 'static-only', False, (), 0,
                                         'static-only-not-runtime-qualified')
         if policy.get('required') is not True or not checks:
-            raise ValueError('Executable overlay requires a nonempty native validation plan')
+            raise NativeValueRefusal('Executable overlay requires a nonempty native validation plan', code='VALIDATION_PLAN_EXECUTABLE_OVERLAY_REQUIRES_A_NONEMPTY_NATIVE_VALIDATION_PLAN')
     if static:
-        raise ValueError('Static-only mode is reserved for explicit executable profile')
+        raise NativeValueRefusal('Static-only mode is reserved for explicit executable profile', code='VALIDATION_PLAN_STATIC_ONLY_MODE_IS_RESERVED_FOR_EXPLICIT_EXECUTABLE_PROFILE')
     required = bool(policy.get('required'))
     return NativeValidationPlan(PLAN_SCHEMA, 'required' if required else 'legacy',
                                 required, tuple(dict.fromkeys(checks)), len(checks),

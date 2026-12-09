@@ -1,7 +1,6 @@
 """Native alerts: user-global policy, app probe, independent channel boundaries."""
 from __future__ import annotations
 
-import os
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
@@ -44,7 +43,7 @@ def test_global_config_template_and_doctor(monkeypatch,tmp_path):
 
 
 def test_companion_probed_unprivileged_with_positive_package_evidence():
-    with patch('devtool.android_live_hud.AndroidLiveHudBridge._package_commands', side_effect=lambda package: [['pm','path',package]]), \
+    with patch('devtool.notification_controls.package_commands', side_effect=lambda package: [['pm','path',package]]), \
          patch('devtool.notification_controls.subprocess.run', side_effect=lambda argv,**kw: CompletedProcess(argv,0,'package:/data/app/base.apk' if argv[-1].endswith('.debug') else '')) as runner:
         assert companion_installed() is True
         assert runner.called
@@ -52,15 +51,15 @@ def test_companion_probed_unprivileged_with_positive_package_evidence():
 
 
 def test_companion_not_assumed_present_without_pm_confirmation():
-    with patch('devtool.android_live_hud.AndroidLiveHudBridge._package_commands', return_value=[['pm','path','x']]), \
+    with patch('devtool.notification_controls.package_commands', return_value=[['pm','path','x']]), \
          patch('devtool.notification_controls.subprocess.run',return_value=CompletedProcess([],0,'')):
         assert companion_installed() is False
 
 
 @pytest.mark.parametrize('notif,toast,detected,expected',[
-    ('auto','auto',True,(False,False)),
+    ('auto','auto',True,(True,True)),
     ('auto','auto',False,(True,True)),
-    ('on','auto',True,(True,False)),
+    ('on','auto',True,(True,True)),
     ('off','on',False,(False,True)),
     ('off','off',True,(False,False)),
 ])
@@ -68,9 +67,10 @@ def test_termux_independent_outputs(monkeypatch,tmp_path,notif,toast,detected,ex
     cfg=tmp_path/'empty.toml';monkeypatch.setenv('DEVTOOL_GLOBAL_CONFIG',str(cfg))
     monkeypatch.setenv('DEVTOOL_NOTIFICATIONS',notif)
     monkeypatch.setenv('DEVTOOL_TOASTS',toast)
+    monkeypatch.setenv('XDG_STATE_HOME',str(tmp_path))
     note=ApplyNotification('Title','Body','Toast')
     with patch('devtool.apply_notifications._prefer_android_side',return_value=True), \
-         patch('devtool.apply_notifications._android_app_run_notification_active',return_value=False), \
+         patch('devtool.android_live_hud.terminal_alert',return_value='unavailable'), \
          patch('devtool.notification_controls.companion_installed',return_value=detected), \
          patch('devtool.apply_notifications._post_termux_notification',return_value=True) as native, \
          patch('devtool.apply_notifications._post_termux_toast',return_value=True) as toast_call:

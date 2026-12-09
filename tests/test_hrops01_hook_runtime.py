@@ -254,6 +254,10 @@ def test_after_validation_runs_after_validator_and_receives_status(tmp_path: Pat
 
 
 def test_after_commit_failure_is_observational_and_preserves_commit_result(tmp_path: Path) -> None:
+    # Commit authorization now includes the read-only milestone ledger check.
+    # Use an actual unenrolled preimage; only the commit and hooks are mocked.
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "preimage"], check=True)
     artifact = tmp_path / "overlay.zip"
     artifact.write_bytes(b"zip")
     manifest = {"finalize": {"phases": ["after_commit"], "script": {}}}

@@ -118,7 +118,13 @@ def runtime(tmp_path_factory):
     # arbitrary untracked files or silently omit required native interfaces.
     added_modules=('launcher_v4_author','launcher_v4_recovery','launcher_v4_migrate',
                    'launcher_v4_lifecycle','launcher_v4_lifecycle_graph','launcher_v4_plan','ci24_profiles','ci24_hooklab','native_lifecycle_events',
-                   'launcher_v4_failure')
+                   'launcher_v4_failure',
+                   # EOR modules are present in an applied overlay before its
+                   # native commit, but not yet listed in the preimage index.
+                   'ci24_receipts','delivery_merge_after_ci','execution_identity',
+                   'global_config','log_index','milestone_ledger','native_refusal',
+                   'native_refusal_transport','notification_broker','notification_policy',
+                   'observer_recovery','source_reuse')
     names=set(git(ROOT,'ls-files','devtool').splitlines())|{'devtool/'+name+'.py' for name in added_modules}
     for name in sorted(names):
         path=rt/name;path.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(ROOT/name,path)

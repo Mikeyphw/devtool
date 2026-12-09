@@ -7,13 +7,18 @@ progress notifications, nor event persistence or application HUD updates.
 """
 
 import os
+from pathlib import Path
+import re
+import shutil
 import subprocess
 from typing import Mapping
 
-from .config import load_global_config
+from .global_config import global_config_path, load_global_config
 
 _TRUTHY = {"1", "true", "on", "yes", "enabled"}
 _FALSEY = {"0", "false", "off", "no", "disabled"}
+PACKAGE = "io.github.mikeceead.devtoolhud"
+DEBUG_PACKAGE = f"{PACKAGE}.debug"
 
 
 def _mode(value: object) -> str:
@@ -24,14 +29,11 @@ def _mode(value: object) -> str:
         return "on"
     if text in _FALSEY:
         return "off"
-    return text if text in {"auto", "on", "off"} else "off"  # Invalid env is fail-silent.
+    return text if text in {"auto", "on", "off"} else "off"
 
 
 def output_mode(kind: str, *, env: Mapping[str, str] | None = None) -> str:
-    """Resolve off/on/auto; explicit env overrides user-global TOML.
-
-    Repository .devtool.toml cannot reactivate globally silenced OS output.
-    """
+    """Resolve off/on/auto; explicit env overrides user-global TOML."""
     if kind not in {"notifications", "toasts"}:
         raise ValueError(f"Unknown OS output kind: {kind}")
     environment = os.environ if env is None else env
@@ -40,27 +42,38 @@ def output_mode(kind: str, *, env: Mapping[str, str] | None = None) -> str:
     if explicit:
         return _mode(explicit)
     try:
-        # Respect the exact global-config override without repository influence.
-        config, _ = load_global_config()
+        config, _ = load_global_config(global_config_path(environment))
         cli = config.get("cli", {})
         notifications = cli.get("notifications", {}) if isinstance(cli, dict) else {}
         value = notifications.get("native_" + kind, "auto") if isinstance(notifications, dict) else "auto"
         return _mode(value)
     except (OSError, ValueError, SystemExit):
-        # Notification failure must not turn a successful apply into failure.
         return "off"
 
 
-def companion_installed() -> bool:
-    """Positive, privilege-passive Android package-manager proof only.
+def clean_package(value: str) -> str:
+    clean = str(value or "").strip()
+    return clean if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+", clean) else ""
 
-    A token, marker or unqueryable package is not evidence of installation.
-    Avoid Android root prompts and do not use the bridge's optimistic fallback.
-    """
-    from .android_live_hud import AndroidLiveHudBridge, DEBUG_PACKAGE, PACKAGE, configured_package
-    candidates = list(dict.fromkeys(filter(None, (configured_package(), DEBUG_PACKAGE, PACKAGE))))
+
+def package_commands(package: str) -> list[list[str]]:
+    """Read-only Android discovery, never invoking su."""
+    commands = []
+    pm = os.environ.get("DEVTOOL_ANDROID_PM", "").strip() or shutil.which("pm") or ("/system/bin/pm" if Path("/system/bin/pm").exists() else "")
+    cmd = shutil.which("cmd") or ("/system/bin/cmd" if Path("/system/bin/cmd").exists() else "")
+    if pm:
+        commands.append([pm, "path", package])
+    if cmd:
+        commands.append([cmd, "package", "path", package])
+    return commands
+
+
+def companion_installed() -> bool:
+    """Positive, privilege-passive package proof, NOT delivery/readiness proof."""
+    configured = clean_package(os.environ.get("DEVTOOL_ANDROID_HUD_PACKAGE", ""))
+    candidates = list(dict.fromkeys(filter(None, (configured, DEBUG_PACKAGE, PACKAGE))))
     for package in candidates:
-        for command in AndroidLiveHudBridge._package_commands(package):
+        for command in package_commands(package):
             try:
                 result = subprocess.run(command, capture_output=True, text=True, timeout=1.0, check=False)
             except (OSError, subprocess.SubprocessError):
@@ -76,6 +89,5 @@ def os_output_enabled(kind: str, *, android: bool, app_detected: bool | None = N
         return False
     if mode == "on":
         return True
-    if android:
-        return not (companion_installed() if app_detected is None else app_detected)
+    # Discovery alone cannot establish ownership; event-aware broker handles it.
     return True

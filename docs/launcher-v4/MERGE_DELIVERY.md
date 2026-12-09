@@ -89,3 +89,32 @@ Shared executable, universal shim and builder admission require independently
 qualified exact bytes and canonical governing authority. Source or structure
 verification alone does not qualify a carrier, source tests, hosted CI, device
 behavior or a release. Historical standard overlay profiles are unchanged.
+
+## EOR06 — opt-in post-CI guarded merge
+
+On an EOR06-capable pinned Launcher/runtime, `--merge-after-ci` selects guarded
+merge planning on `apply`, `deliver` or `lifecycle`. Both explicit remote
+approval and CI24 observation must be selected, and the required CI policy
+must be committed and reviewed. Neither a successful CI result nor general
+remote approval grants merge permission.
+
+The first successful observation returns `MERGE_PLAN_REVIEW_REQUIRED`, with
+an exact native plan and its SHA-256. Independently review the plan, retain the
+original session, then select the same continuation with `--merge-after-ci`,
+`--approve-merge`, `--expected-plan <reviewed SHA-256>` and
+`--acknowledge-base-race`. The native merge lane rechecks required CI, CI24,
+repository/base/head identity, provider policy and the exact plan before its
+single guarded write. GitHub guards the head atomically, not the base; the
+acknowledgement is required. A changed plan needs fresh review, never implicit
+approval. An indeterminate write must be reconciled against the original
+intent and plan; it is not replayed. Confirmed merge readback resumes separate
+postmerge observation without recreating the PR or reapplying the overlay.
+
+Postmerge observation is bounded by the selected check count and interval;
+missing registration or still-pending exact runs may be re-observed. Run or
+attempt drift, terminal failure and policy drift stop qualification. Separate
+committed push policy is mandatory for push-policy acceptance; merge success
+alone never qualifies release or device. The existing direct native merge
+commands remain supported. Existing pinned carriers/Ordenator versions are
+not silently upgraded: EOR06 is private source until final cumulative carrier
+and runner admission, with hosted and owner acceptance separate.

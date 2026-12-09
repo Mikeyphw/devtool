@@ -24,19 +24,20 @@ READ_ROUTES = {'diagnose','check','inventory','policy','capabilities','qualifica
 
 
 def _authorization(args):
+    p.validate_merge_after_ci(args)
     action=args.action
-    p.require(action in SESSION_ROUTES|MUTATION_ROUTES|READ_ROUTES,'reviewed merge uses lifecycle, not overlay mutation routes')
-    p.require((action in SESSION_ROUTES)==bool(args.session_id),'exact native session id required only on session routes')
-    p.require(not args.approve_apply or action=='lifecycle','unexpected apply approval')
-    p.require(not args.approve_prepare or (action=='lifecycle' and args.approve_apply and args.primary is not None),'preparation requires apply and explicit primary')
-    p.require(not args.approve_recovery or action=='lifecycle','unexpected recovery approval')
-    p.require(not args.approve_remote or action in ('lifecycle','deliver'),'unexpected remote approval')
-    p.require(action!='deliver' or args.approve_remote,'explicit remote approval required')
-    p.require(not args.ci24 or (args.approve_remote and action in ('lifecycle','deliver')),'CI24 continuation requires remote delivery approval')
+    p.require(action in SESSION_ROUTES|MUTATION_ROUTES|READ_ROUTES,'reviewed merge uses lifecycle, not overlay mutation routes', code='AUTH_REVIEWED_MERGE_USES_LIFECYCLE_NOT_OVERLAY_MUTATION_ROUTES')
+    p.require((action in SESSION_ROUTES)==bool(args.session_id),'exact native session id required only on session routes', code='SESSION_ROUTE_ID_REQUIRED')
+    p.require(not args.approve_apply or action=='lifecycle','unexpected apply approval', code='AUTH_UNEXPECTED_APPLY_APPROVAL')
+    p.require(not args.approve_prepare or (action=='lifecycle' and args.approve_apply and args.primary is not None),'preparation requires apply and explicit primary', code='AUTH_PREPARATION_REQUIRES_APPLY_AND_EXPLICIT_PRIMARY')
+    p.require(not args.approve_recovery or action=='lifecycle','unexpected recovery approval', code='AUTH_UNEXPECTED_RECOVERY_APPROVAL')
+    p.require(not args.approve_remote or action in ('lifecycle','deliver'),'unexpected remote approval', code='AUTH_UNEXPECTED_REMOTE_APPROVAL')
+    p.require(action!='deliver' or args.approve_remote,'explicit remote approval required', code='REMOTE_APPROVAL_REQUIRED')
+    p.require(not args.ci24 or (args.approve_remote and action in ('lifecycle','deliver')),'CI24 continuation requires remote delivery approval', code='AUTH_CI24_CONTINUATION_REQUIRES_REMOTE_DELIVERY_APPROVAL')
     p.require(not any((args.recovery_artifact,args.recovery_sha256,args.preallocation_proof,args.preallocation_sha256,args.predecessor,args.approve_transition)),
-              'overlay recovery and transitions cannot operate on reviewed merges')
-    p.require(not args.primary or action in ('lifecycle','diagnose'),'unexpected primary repository')
-    p.require(1<=args.checks<=60 and 1<=args.interval<=120 and 1<=args.ci24_checks<=960,'invalid polling bounds')
+              'overlay recovery and transitions cannot operate on reviewed merges', code='AUTH_OVERLAY_RECOVERY_AND_TRANSITIONS_CANNOT_OPERATE_ON_REVIEWED_MERGES')
+    p.require(not args.primary or action in ('lifecycle','diagnose'),'unexpected primary repository', code='AUTH_UNEXPECTED_PRIMARY_REPOSITORY')
+    p.require(1<=args.checks<=60 and 1<=args.interval<=120 and 1<=args.ci24_checks<=960,'invalid polling bounds', code='AUTH_INVALID_POLLING_BOUNDS')
 
 
 def _manifest(descriptor):
@@ -53,13 +54,13 @@ def _pins(binding):
 
 def _base(root,binding):
     actual=identity(root,clean=False,branch_required=False)
-    p.require(actual['repository'].casefold()==binding['repository'].casefold(),'merge source origin differs')
-    p.require(_git(root,'rev-parse',binding['base_commit']+'^{tree}')==binding['base_tree'],'reviewed base tree differs')
+    p.require(actual['repository'].casefold()==binding['repository'].casefold(),'merge source origin differs', code='MERGE_SOURCE_ORIGIN_DIFFERS')
+    p.require(_git(root,'rev-parse',binding['base_commit']+'^{tree}')==binding['base_tree'],'reviewed base tree differs', code='MERGE_REVIEWED_BASE_TREE_DIFFERS')
     # Local main and any known remote tracking ref cannot contradict the reviewed base.
     for ref in ('refs/heads/'+binding['base_branch'],'refs/remotes/origin/'+binding['base_branch']):
         rows=_git(root,'for-each-ref','--format=%(refname) %(objectname)',ref).splitlines()
         exact=[x.split(' ',1)[1] for x in rows if x.startswith(ref+' ')]
-        p.require(not exact or exact==[binding['base_commit']],'reviewed merge base has advanced; no replay')
+        p.require(not exact or exact==[binding['base_commit']],'reviewed merge base has advanced; no replay', code='MERGE_REVIEWED_MERGE_BASE_HAS_ADVANCED_NO_REPLAY')
 
 
 def _session(repo,binding,sid,*,receipt=False):
@@ -70,13 +71,13 @@ def _session(repo,binding,sid,*,receipt=False):
               and str(record.get('repository','')).casefold()==binding['repository'].casefold()
               and str(record.get('head_repository','')).casefold()==binding['repository'].casefold()
               and str(record.get('base_repository','')).casefold()==binding['repository'].casefold(),
-              'session does not bind reviewed merge')
+              'session does not bind reviewed merge', code='SESSION_DOES_NOT_BIND_REVIEWED_MERGE')
     return record
 
 
 def _session_preview(repo,binding):
     rows=sessions.inventory(repo)
-    p.require(len(rows)<=1,'ambiguous existing native sessions')
+    p.require(len(rows)<=1,'ambiguous existing native sessions', code='SESSION_AMBIGUOUS')
     if rows:
         return _session(repo,binding,rows[0]['id'])
     sessions.plan(repo,base=binding['base_branch'],head=binding['branch'],base_sha=binding['base_commit'],reviewed_merge=binding)
@@ -88,9 +89,9 @@ def _provider(root,binding,requested):
     from .ci24_historical import Profile as HistoricalProfile
     result=discover(root,binding['merge_commit'],binding['repository'])
     if requested:
-        p.require(result['status']=='REVIEWED_SOURCE','CI24 provider not verified; no delivery or deferral')
+        p.require(result['status']=='REVIEWED_SOURCE','CI24 provider not verified; no delivery or deferral', code='CI24_PROVIDER_UNVERIFIED')
         profile=select(root,binding['merge_commit'],binding['repository'])
-        p.require(not isinstance(profile,HistoricalProfile),'historical observation cannot authorize fresh merge publication')
+        p.require(not isinstance(profile,HistoricalProfile),'historical observation cannot authorize fresh merge publication', code='CI24_HISTORICAL_OBSERVATION_CANNOT_AUTHORIZE_FRESH_MERGE_PUBLICATION')
         bind(root,binding['merge_commit'],profile)
     return result
 
@@ -114,12 +115,17 @@ def _graph(args,package,descriptor,*,missing,existing,policy,provider):
             ('required-ci',('deliver',),args.approve_remote and policy['status']=='REVIEWED_SOURCE','delivery_session.ci'),
             ('ci24',('required-ci',),args.ci24,'qualification_workflows.ci24_track'),
             ('reconcile',('session','required-ci','ci24'),True,'native reviewed merge readback')]
+    if getattr(args,'merge_after_ci',False):
+        stages.insert(-1,('guarded-merge',('session','required-ci','ci24'),True,'delivery_merge_after_ci / delivery_pr_merge'))
+        final=stages[-1];stages[-1]=(final[0],(*final[1],'guarded-merge'),*final[2:])
     ids={name:str(NodeId.dynamic(parent_id=root,kind='stage',key=name)) for name,*_ in stages}
     nodes=tuple(WorkflowNode(ids[name],root,'native-lifecycle',i,
                 WorkflowStepRef(raw=name,kind='native-boundary',name=name,step_id=name),tuple(ids[d] for d in deps),
                 {'authority':authority,'applicability':'selected' if selected else 'not-selected',
                  'scheduler_eligible':False,'parallel_eligible':False}) for i,(name,deps,selected,authority) in enumerate(stages))
     permissions={'preparation':args.approve_prepare,'application':args.approve_apply,'recovery':args.approve_recovery,'remote_delivery':args.approve_remote,'ci24_dispatch':False}
+    if getattr(args,'merge_after_ci',False):
+        permissions['guarded_merge_approval']=bool(getattr(args,'approve_merge',False))
     return LifecyclePlan(ExecutionGraph(root,'native-lifecycle',nodes),binding,permissions,
                          {'snapshot_only':args.action=='diagnose','recovery_required':not missing and not existing,'candidate_source':b['merge_commit'] if not missing else None,'preparation':'CREATE_REVIEWED_MERGE' if missing else 'MATCHING',
                           'operation':'continue' if existing else 'admit-reviewed-merge','remote_selected':args.approve_remote,
@@ -136,9 +142,18 @@ def _deliver(args,repo,runtime,manifest,binding,sid):
     v3.runtime_probe(repo,runtime,manifest)
     with boundary('remote-policy') as done:
         policy=v3.required_ci_preflight(repo,runtime,manifest)
+        p.require(not getattr(args,'merge_after_ci',False) or policy is not None,
+                  'Guarded merge requires committed required CI policy', code='MERGE_GUARDED_MERGE_REQUIRES_COMMITTED_REQUIRED_CI_POLICY')
         done(metadata={'policy_present':policy is not None})
+    from .delivery_merge_after_ci import existing, resumed_observation, skip_delivery
+    record=_session(repo,binding,sid)
+    resumed=existing(repo,sid,args)
+    if resumed is not None:
+        rc,observation=resumed_observation(resumed)
+        return rc,{'session':_session(repo,binding,sid),'observation':observation}
     with boundary('deliver') as done:
-        v3.push_pr(repo,runtime,manifest,sid)
+        if not skip_delivery(record,args):
+            v3.push_pr(repo,runtime,manifest,sid)
         native.verify_remote_session(repo,sid)
         done(metadata={'session_id':sid,'head_sha':binding['merge_commit']})
     rc,observation=native._watch(repo,runtime,manifest,sid,args)
@@ -149,13 +164,15 @@ def execute_merge(args,package):
     _authorization(args)
     descriptor,bundle=package.merge(args.entry); b=descriptor['binding'];manifest=_manifest(descriptor)
     action=args.action;runtime=_regular_root(args.runtime,'native runtime');repo=canonical_host_path(args.repo)
-    p.require(separate(repo,runtime),'native runtime overlaps target')
+    p.require(separate(repo,runtime),'native runtime overlaps target', code='MERGE_NATIVE_RUNTIME_OVERLAPS_TARGET')
     attested=attest_runtime(runtime,descriptor['devtool']['runtime_compatibility'],mutation=action in MUTATION_ROUTES)
-    p.require(attested.commit==args.runtime_commit and attested.tree==args.runtime_tree,'authorized native runtime changed')
+    p.require(attested.commit==args.runtime_commit and attested.tree==args.runtime_tree,'authorized native runtime changed', code='RUNTIME_PIN_MISMATCH')
     pin=descriptor['devtool']
     p.require(_git(runtime,'rev-parse',pin['source_sha']+'^{tree}')==pin['source_tree'] and
               _git(runtime,'rev-parse',pin['source_sha']+':devtool/launcher_contract_v3.py')==pin['module_blob'] and
-              _git(runtime,'rev-parse',pin['source_sha']+':devtool/core_cli_schema.json')==pin['schema_blob'],'original runtime provenance differs')
+              _git(runtime,'rev-parse',pin['source_sha']+':devtool/core_cli_schema.json')==pin['schema_blob'],'original runtime provenance differs', code='RUNTIME_PROVENANCE_MISMATCH')
+    from .execution_identity import bind_runtime
+    bind_runtime(attested)
     if action not in ('diagnose','lifecycle'):
         merge.verify_checkout(repo,b)
         if action=='inventory':return 0,execution_inventory(repo)
@@ -172,28 +189,30 @@ def execute_merge(args,package):
         row=_session(repo,b,args.session_id,receipt=action=='report')
         if action in ('status','report'):return 0,row
         if action=='resume':return 0,sessions.resume(args.session_id)
-        p.require(row.get('source_binding')=='matching','native merge session source drift')
+        p.require(row.get('source_binding')=='matching','native merge session source drift', code='MERGE_NATIVE_MERGE_SESSION_SOURCE_DRIFT')
         if action=='deliver':return _deliver(args,repo,runtime,manifest,b,args.session_id)
         if action=='ci24':return native._ci24(repo,args.session_id,args)
         policy=v3.required_ci_preflight(repo,runtime,manifest)
         rc=3 if policy is None else native._observe_required_ci(repo,runtime,args.session_id,policy,args)
         return rc,{'session':_session(repo,b,args.session_id),'required_ci_exit':rc}
     missing=not repo.exists();primary=_regular_root(args.primary,'primary') if args.primary else None
-    p.require(not missing or primary is not None,'missing target requires explicit primary repository')
+    p.require(not missing or primary is not None,'missing target requires explicit primary repository', code='PRIMARY_REQUIRED')
     if missing:
-        p.require(repo.parent.is_dir(), 'missing target parent directory')
+        p.require(repo.parent.is_dir(), 'missing target parent directory', code='MERGE_MISSING_TARGET_PARENT_DIRECTORY')
     if primary:
-        p.require(separate(primary,repo) and separate(primary,runtime),'primary, target and runtime must be separate')
-    p.require(not any(x.is_symlink() for x in (repo,*repo.parents)),'unsafe merge worktree destination')
+        p.require(separate(primary,repo) and separate(primary,runtime),'primary, target and runtime must be separate', code='MERGE_PRIMARY_TARGET_AND_RUNTIME_MUST_BE_SEPARATE')
+    p.require(not any(x.is_symlink() for x in (repo,*repo.parents)),'unsafe merge worktree destination', code='MERGE_UNSAFE_MERGE_WORKTREE_DESTINATION')
     read_root=primary if missing else repo
     _base(read_root,b)
     previous=None if missing else _session_preview(repo,b)
     if not missing and primary:
-        p.require(candidate_worktree(primary,repo,_pins(b),approved=False)['disposition']=='MATCHING','existing merge worktree is not registered')
+        p.require(candidate_worktree(primary,repo,_pins(b),approved=False)['disposition']=='MATCHING','existing merge worktree is not registered', code='MERGE_EXISTING_MERGE_WORKTREE_IS_NOT_REGISTERED')
     with tempfile.TemporaryDirectory(prefix='devtool-merge-carrier-') as temp:
         snapshot=Path(temp)/'source.bundle';snapshot.write_bytes(bundle)
         with merge.reviewed_bundle_objects(read_root,b,snapshot,descriptor['bundle_sha256']) as isolated:
             policy=reviewed_ci_policy(isolated,manifest,{},required=args.approve_remote)
+            p.require(not getattr(args,'merge_after_ci',False) or policy['status']=='REVIEWED_SOURCE',
+                      'Guarded merge requires committed required CI policy', code='MERGE_GUARDED_MERGE_REQUIRES_COMMITTED_REQUIRED_CI_POLICY')
             provider=_provider(isolated,b,args.ci24)
         graph=_graph(args,package,descriptor,missing=missing,existing=previous is not None,policy=policy,provider=provider)
         data={'lifecycle_plan':graph.to_dict(),'package_protocol':package.protocol,'reviewed_merge':b,
@@ -201,9 +220,9 @@ def execute_merge(args,package):
               'ci24_provider':provider,'preparation':{'disposition':'CREATE_REVIEWED_MERGE' if missing else 'MATCHING','mutation_performed':False},
               'snapshot_only':action=='diagnose'}
         if action=='diagnose':return 0,data
-        p.require(not missing or (args.approve_prepare and args.approve_apply),'missing worktree requires preparation and apply approvals')
-        p.require(previous is not None or args.approve_apply,'reviewed merge admission requires apply approval')
-        p.require(missing or previous is not None or args.approve_recovery,'existing merge without a session requires recovery approval')
+        p.require(not missing or (args.approve_prepare and args.approve_apply),'missing worktree requires preparation and apply approvals', code='PREPARATION_APPROVAL_REQUIRED')
+        p.require(previous is not None or args.approve_apply,'reviewed merge admission requires apply approval', code='MERGE_REVIEWED_MERGE_ADMISSION_REQUIRES_APPLY_APPROVAL')
+        p.require(missing or previous is not None or args.approve_recovery,'existing merge without a session requires recovery approval', code='MERGE_EXISTING_MERGE_WITHOUT_A_SESSION_REQUIRES_RECOVERY_APPROVAL')
         # No overlay transaction, new commit, reset, or alternate session journal.
         from .native_lifecycle_events import lifecycle_observation
         from .lifecycle_live import lifecycle_display
@@ -211,7 +230,7 @@ def execute_merge(args,package):
         with lifecycle_display(obs),obs:
             for stage in ('startup','runtime','source'):obs.observed(stage)
             obs.observed('ci-policy',status='blocked' if policy['status']=='UNVERIFIED' else 'succeeded',rc=2 if policy['status']=='UNVERIFIED' else 0)
-            p.require(policy['status']!='UNVERIFIED','reviewed required CI policy refused before mutation')
+            p.require(policy['status']!='UNVERIFIED','reviewed required CI policy refused before mutation', code='MERGE_REVIEWED_REQUIRED_CI_POLICY_REFUSED_BEFORE_MUTATION')
             if missing:
                 with obs.boundary('prepare') as done:
                     data['preparation']=merge.prepare(primary,repo,b,snapshot,descriptor['bundle_sha256']);done()

@@ -60,6 +60,15 @@ final class NotificationController {
 
     void post(HudUpdate update) {
         if (manager == null || update == null || !notificationsAllowed()) return;
+        if (update.isTerminal() && update.isApplyOperation()) {
+            TerminalAlert.hudNotification(context, update.runId, () -> postUncoordinated(update),
+                    () -> cancel(update.runId));
+            return;
+        }
+        postUncoordinated(update);
+    }
+
+    private void postUncoordinated(HudUpdate update) {
         boolean largeText = context.getResources().getConfiguration().fontScale >= 1.3f;
         RemoteViews compact = new RemoteViews(context.getPackageName(), R.layout.notification_devtool_compact);
         RemoteViews expanded = new RemoteViews(context.getPackageName(), largeText
@@ -105,14 +114,31 @@ final class NotificationController {
         builder.getExtras().putString("devtool.attention", update.ui.attentionLevel());
         builder.getExtras().putBoolean("devtool.should_notify", update.ui.shouldNotify(true));
 
-        manager.notify(notificationId(update.runId), builder.build());
+        builder.getExtras().putBoolean("devtool.terminal", update.isTerminal());
+        manager.notify(RunIdentity.notificationTag(update.runId), notificationId(update.runId), builder.build());
+        retireLegacyRunNotification(update.runId);
         refreshGroupSummary();
     }
 
     void cancel(String runId) {
         if (manager == null || runId == null || runId.trim().isEmpty()) return;
-        manager.cancel(notificationId(runId));
+        manager.cancel(RunIdentity.notificationTag(runId), notificationId(runId));
+        retireLegacyRunNotification(runId);
         if (notificationsAllowed()) refreshGroupSummary();
+    }
+
+    private void retireLegacyRunNotification(String runId) {
+        // Retire an exact legacy untagged notification, never a colliding run.
+        try {
+            for (android.service.notification.StatusBarNotification active : manager.getActiveNotifications()) {
+                if (active.getTag() == null && active.getId() == notificationId(runId)
+                        && runId.equals(active.getNotification().extras.getString("devtool.run_id"))) {
+                    manager.cancel(active.getId());
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Legacy migration must not interrupt the current HUD update.
+        }
     }
 
     private void bindHeader(RemoteViews views, HudUpdate update, boolean expanded) {
@@ -527,9 +553,15 @@ final class NotificationController {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
+    private static android.net.Uri runActionUri(String runId, String action) {
+        return new android.net.Uri.Builder().scheme("devtool").authority("notification")
+                .appendPath(runId).appendPath(action).build();
+    }
+
     private PendingIntent openRunIntent(String runId) {
         Intent intent = new Intent(context, LogViewerActivity.class)
                 .putExtra(LogViewerActivity.EXTRA_RUN_ID, runId)
+                .setData(runActionUri(runId, "open-run"))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return PendingIntent.getActivity(context, runId.hashCode() ^ 0x0c41, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -547,6 +579,7 @@ final class NotificationController {
     private PendingIntent copySummaryIntent(HudUpdate update, String toast) {
         Intent intent = new Intent(context, ActionReceiver.class)
                 .setAction(ActionReceiver.ACTION_COPY_SUMMARY)
+                .setData(runActionUri(update.runId, ActionReceiver.ACTION_COPY_SUMMARY))
                 .putExtra("run_id", update.runId)
                 .putExtra("summary", update.copySummaryText())
                 .putExtra("toast", toast);
@@ -557,6 +590,7 @@ final class NotificationController {
     private PendingIntent dismissIntent(String runId) {
         Intent intent = new Intent(context, ActionReceiver.class)
                 .setAction(ActionReceiver.ACTION_DISMISS)
+                .setData(runActionUri(runId, ActionReceiver.ACTION_DISMISS))
                 .putExtra("run_id", runId);
         return PendingIntent.getBroadcast(context, runId.hashCode() ^ 0x5a17, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -565,6 +599,7 @@ final class NotificationController {
     private PendingIntent cancelRunIntent(String runId) {
         Intent intent = new Intent(context, ActionReceiver.class)
                 .setAction(ActionReceiver.ACTION_CANCEL_RUN)
+                .setData(runActionUri(runId, ActionReceiver.ACTION_CANCEL_RUN))
                 .putExtra("run_id", runId);
         return PendingIntent.getBroadcast(context, runId.hashCode() ^ 0x6b27, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -573,6 +608,7 @@ final class NotificationController {
     private PendingIntent retryIntent(String runId) {
         Intent intent = new Intent(context, ActionReceiver.class)
                 .setAction(ActionReceiver.ACTION_RETRY)
+                .setData(runActionUri(runId, ActionReceiver.ACTION_RETRY))
                 .putExtra("run_id", runId);
         return PendingIntent.getBroadcast(context, runId.hashCode() ^ 0x7c39, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -581,6 +617,7 @@ final class NotificationController {
     private PendingIntent keepVisibleIntent(String runId) {
         Intent intent = new Intent(context, ActionReceiver.class)
                 .setAction(ActionReceiver.ACTION_KEEP_VISIBLE)
+                .setData(runActionUri(runId, ActionReceiver.ACTION_KEEP_VISIBLE))
                 .putExtra("run_id", runId);
         return PendingIntent.getBroadcast(context, runId.hashCode() ^ 0x8d4b, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);

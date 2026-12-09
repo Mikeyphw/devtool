@@ -52,6 +52,7 @@ from .live_controller import captured_child_handoff, captured_output_owner, refr
 from .overlay_observation import overlay_boundary, overlay_tick, overlay_output, overlay_output_activity
 from .progress_events import RunnerExecutionAdapter
 from .gradle_reports import collect_report_metadata
+from .test_counts import is_unittest_command
 from .test_adapters import (
     compatibility_counts as _canonical_test_counts,
     is_test_operation as _is_test_operation,
@@ -59,6 +60,7 @@ from .test_adapters import (
     result_from_go_report as _test_result_from_go_report,
     result_from_progress_snapshot as _test_result_from_progress_snapshot,
     result_from_pytest_terminal_summary as _test_result_from_pytest_terminal_summary,
+    result_from_unittest_terminal_summary as _test_result_from_unittest_terminal_summary,
     result_from_stdout as _test_result_from_stdout,
 )
 from .transactions import create_apply_transaction, rollback_transaction, checkpoint_transaction_applied
@@ -3439,11 +3441,21 @@ def run_specs(
                 issues.extend(collection.issues)
 
 
+        framework = str(result_metadata.get("test_framework") or result_metadata.get("runner") or "")
+        unittest_operation = is_unittest_command(effective_argv, framework=framework)
+        if unittest_operation:
+            result_metadata["test_framework"] = "unittest"
         if _is_test_operation(spec.name, effective_argv, result_metadata):
             # Structured protocol/report evidence is authoritative. Progress/stdout
             # parsing is used only when no structured result was produced.
-            if not canonical_test_candidates:
-                framework = str(result_metadata.get("test_framework") or result_metadata.get("runner") or "")
+            if not canonical_test_candidates and unittest_operation:
+                # A partial or ambiguous footer must not fall through to a
+                # provisional progress snapshot or another framework's parser.
+                terminal_result = _test_result_from_unittest_terminal_summary(
+                    canonical_test_id, effective_argv, process_output, framework=framework, returncode=returncode)
+                if terminal_result is not None:
+                    canonical_test_candidates.append(terminal_result)
+            elif not canonical_test_candidates:
                 terminal_result = _test_result_from_pytest_terminal_summary(
                     canonical_test_id, effective_argv, process_output, framework=framework)
                 if terminal_result is not None:
@@ -3697,6 +3709,18 @@ def run_specs(
                 "force": True,
                 "final": True,
             })
+            if unittest_operation:
+                # Final native evidence supersedes any live approximation.
+                counts = result_metadata.get("tests")
+                if isinstance(counts, dict):
+                    for key in ("passed", "failed", "skipped", "total"):
+                        final_snapshot[f"tests_{key}"] = counts[key]
+                    final_snapshot.update(unit_label="tests", completed=counts["total"], total=counts["total"],
+                                          percent=100.0 if counts["total"] else None)
+                else:
+                    final_snapshot.update(tests_passed=0, tests_failed=0, tests_skipped=0, tests_total=0)
+                    if final_snapshot.get("unit_label") == "tests":
+                        final_snapshot.update(completed=None, total=None, percent=None)
             total_value = final_snapshot.get("total")
             if returncode == 0 and isinstance(total_value, (int, float)) and total_value:
                 measured_completed = final_snapshot.get("completed")

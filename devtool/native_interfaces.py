@@ -5,6 +5,8 @@ Observe commands never dispatch, repair, install, or create Git worktrees.
 """
 from __future__ import annotations
 
+from .native_refusal import NativeValueRefusal, NativeStateRefusal
+
 import argparse
 import json
 from pathlib import Path
@@ -23,7 +25,7 @@ def execution_inventory(repo: Path) -> dict[str, Any]:
     catalog = RunCatalog.open(private_run_root(repo), create=False)
     # Do not return command arguments, journal paths, secrets, or log contents.
     if len(catalog.runs) > 10000:
-        raise ValueError('RUN inventory exceeds bounded interface limit')
+        raise NativeValueRefusal('RUN inventory exceeds bounded interface limit', code='NATIVE_RUN_INVENTORY_EXCEEDS_BOUNDED_INTERFACE_LIMIT')
     rows = [{'run_id': identity, **{key: value.get(key) for key in ('status','dispatch_state',
                     'transaction_id','created_at','completed_at','exit_code') if key in value}}
             for identity, value in catalog.runs.items()]
@@ -44,30 +46,30 @@ def bound_session(repo: Path, sid: str, *, receipt: bool = False) -> dict[str, A
     if (Path(result['repo_root']).resolve() != repo or
             result['repository'].casefold() != source['repository'].casefold() or
             result['head'] != source['branch']):
-        raise ValueError('Delivery session repository/worktree binding mismatch')
+        raise NativeValueRefusal('Delivery session repository/worktree binding mismatch', code='SESSION_DELIVERY_SESSION_REPOSITORY_WORKTREE_BINDING_MISMATCH')
     return result
 
 
 def _id(value: str) -> str:
     if not re.fullmatch(r'[a-f0-9]{32}',value):
-        raise ValueError('Exact native identity required')
+        raise NativeValueRefusal('Exact native identity required', code='SESSION_EXACT_NATIVE_IDENTITY_REQUIRED')
     return value
 
 
 def _file(value: Path) -> dict:
     if value.is_symlink() or not value.is_file() or value.stat().st_size > 1024*1024:
-        raise ValueError('Expected bounded regular JSON input')
+        raise NativeValueRefusal('Expected bounded regular JSON input', code='NATIVE_EXPECTED_BOUNDED_REGULAR_JSON_INPUT')
     def pairs(items):
         result = {}
         for key, val in items:
             if key in result:
-                raise ValueError('Duplicate JSON key')
+                raise NativeValueRefusal('Duplicate JSON key', code='NATIVE_DUPLICATE_JSON_KEY')
             result[key] = val
         return result
     result = json.loads(value.read_text(encoding='utf-8'), object_pairs_hook=pairs,
                         parse_constant=lambda x: (_ for _ in ()).throw(ValueError('Nonfinite JSON'))) 
     if not isinstance(result,dict):
-        raise ValueError('Expected JSON object')
+        raise NativeValueRefusal('Expected JSON object', code='NATIVE_EXPECTED_JSON_OBJECT')
     return result
 
 
@@ -101,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     recover.add_argument('--manifest-sha256',action='append',default=[])
     recover.add_argument('--result-tree',default='')
     recover.add_argument('--preallocation-proof',type=Path)
+    recover.add_argument('--expected-run-id')
+    recover.add_argument('--expected-plan-sha256')
     policy = routes.add_parser('policy'); policy.add_argument('--base',default='main')
     policy.add_argument('--manifest',type=Path)
     args = p.parse_args(argv)
@@ -113,28 +117,28 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == 'runtime':
             from .native_source_identity import separate
             if not separate(root,args.runtime):
-                raise ValueError('Runtime and target overlap')
+                raise NativeValueRefusal('Runtime and target overlap', code='NATIVE_RUNTIME_AND_TARGET_OVERLAP')
             attested = attest_runtime(args.runtime,{'minimum':args.minimum,'major':args.major})
             if attested.commit != args.expected_commit or attested.tree != args.expected_tree:
-                raise ValueError('Runtime does not match explicit authorized commit/tree')
+                raise NativeValueRefusal('Runtime does not match explicit authorized commit/tree', code='NATIVE_RUNTIME_DOES_NOT_MATCH_EXPLICIT_AUTHORIZED_COMMIT_TREE')
             from .host_capabilities import observe
             data = {**attested.as_dict(), 'protocol': SCHEMA, 'host_capabilities': observe()}
         elif args.action in ('prepare','candidate'):
             pins = _file(args.pins)
             if set(pins) != {'repository','branch','source_sha','source_tree'} or not all(isinstance(v,str) for v in pins.values()):
-                raise ValueError('Invalid native repository pins')
+                raise NativeValueRefusal('Invalid native repository pins', code='NATIVE_INVALID_NATIVE_REPOSITORY_PINS')
             if args.action=='candidate':
                 from .native_repository import candidate_worktree
                 if args.apply != args.yes:
-                    raise ValueError('Explicit candidate preparation requires --apply --yes')
+                    raise NativeValueRefusal('Explicit candidate preparation requires --apply --yes', code='NATIVE_EXPLICIT_CANDIDATE_PREPARATION_REQUIRES_APPLY_YES')
                 data=candidate_worktree(root,args.destination.expanduser().absolute(),pins,approved=args.apply)
             elif args.apply:
                 if not args.yes:
-                    raise ValueError('Explicit native preparation approval required')
+                    raise NativeValueRefusal('Explicit native preparation approval required', code='NATIVE_EXPLICIT_NATIVE_PREPARATION_APPROVAL_REQUIRED')
                 data = fast_forward(root,pins,approved=True)
             else:
                 if args.yes:
-                    raise ValueError('--yes requires --apply')
+                    raise NativeValueRefusal('--yes requires --apply', code='NATIVE_YES_REQUIRES_APPLY')
                 data = prepare_plan(root,pins)
         elif args.action == 'capabilities':
             from .host_capabilities import observe, probe_publication
@@ -160,7 +164,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.action == 'recover-interruption':
             from .native_interruption import recover
             data = recover(root,approved=args.yes,manifests=tuple(args.manifest_sha256),result_tree=args.result_tree,
-                           preallocation=_file(args.preallocation_proof) if args.preallocation_proof else None)
+                           preallocation=_file(args.preallocation_proof) if args.preallocation_proof else None,
+                           expected_run_id=args.expected_run_id, expected_plan_sha256=args.expected_plan_sha256)
         elif args.action == 'policy':
             from .delivery_ci_policy import load_policy, DeliveryCIPolicyError
             from .native_validation_plan import normalize
@@ -168,21 +173,26 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 ci = load_policy(root,expected_repository=source['repository'],expected_base=args.base).receipt()
             except DeliveryCIPolicyError as exc:
-                ci = {'status':'UNVERIFIED','reason':str(exc),'release_qualified':False}
+                from .launcher_v4_package import refusal_details
+                details=refusal_details(exc,'required-ci-preflight')
+                ci = {'status':'UNVERIFIED','reason':details['remediation'],'release_qualified':False,**details}
             data = {'source_sha':source['source_sha'],'required_ci':ci,
                     'validation': normalize(_file(args.manifest)).to_dict() if args.manifest else None}
         else:
-            raise ValueError('Unsupported interface route')
+            raise NativeValueRefusal('Unsupported interface route', code='NATIVE_UNSUPPORTED_INTERFACE_ROUTE')
         print(json.dumps({'schema':SCHEMA,'ok':True,'action':args.action,'data':data},sort_keys=True,allow_nan=False))
         return 0
-    except (OSError,ValueError,RuntimeError,KeyError,TypeError) as exc:
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,KeyboardInterrupt) as exc:
         # Exclude subprocess output and untrusted input contents from diagnostics.
-        error = {'schema':SCHEMA,'ok':False,'action':args.action,'error_type':type(exc).__name__}
+        from .launcher_v4_package import refusal_details
+        error_type = 'ValueError' if type(exc) is NativeValueRefusal else 'RuntimeError' if type(exc) is NativeStateRefusal else type(exc).__name__
+        error = {'schema':SCHEMA,'ok':False,'action':args.action,'error_type':error_type,
+                 **refusal_details(exc,'native-preflight')}
         from .preallocation_recovery import PreallocationRefusal
-        if isinstance(exc, PreallocationRefusal) and re.fullmatch(r'PREALLOCATION_[A-Z_]{1,80}', str(exc)):
-            error['error_code'] = str(exc)
+        if isinstance(exc, PreallocationRefusal) and exc.diagnostic_code:
+            error['error_code'] = exc.diagnostic_code
         print(json.dumps(error,sort_keys=True))
-        return 2
+        return 130 if isinstance(exc,KeyboardInterrupt) else 2
 
 
 if __name__ == '__main__':

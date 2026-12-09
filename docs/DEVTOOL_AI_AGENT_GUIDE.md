@@ -229,6 +229,19 @@ Use these command families rather than reinventing behavior:
 - **UI/integration:** `tui`, `menu`, `validation-menu`, HUD/control-center/IPC commands, UI contract/profile commands.
 - **Release bookkeeping:** `tag`, `release-notes`.
 
+### Opt-in guarded merge after CI (EOR06 source)
+
+The separate native Launcher CLI can select `--merge-after-ci` with approved
+remote delivery and CI24 observation on an EOR06-capable pinned runtime. A
+fresh plan is not approval: review its exact digest and use the original
+session with `--approve-merge`, `--expected-plan` and
+`--acknowledge-base-race`. Never infer merge permission from general remote
+approval. Resume indeterminate writes through native intent readback; do not
+replay. Postmerge push policy, device and release acceptance remain separate.
+See [the native merge guide](launcher-v4/MERGE_DELIVERY.md). These are staged
+source capabilities, not an assertion that the installed Ordenator supports
+them; compatible carrier/runner admission is required.
+
 The generated reference below is the canonical inventory of public parser commands/options in this revision.
 
 ## Complete CLI reference (generated from the parser)

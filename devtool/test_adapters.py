@@ -15,7 +15,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import json
 import re
 
-from .test_counts import TestCountAccumulator, TestCounts
+from .test_counts import TestCountAccumulator, TestCounts, is_unittest_command, unittest_terminal_footer
 from .test_execution import TestExecutionContext, TestExecutionError, TestRunner, TestRunnerRegistry
 from .test_model import (
     TestArtifact,
@@ -135,9 +135,36 @@ def result_from_pytest_terminal_summary(result_id: str, argv: Sequence[str], out
     return None
 
 
-def result_from_stdout(result_id: str, argv: Sequence[str], output: str, *, framework: str = "") -> TestResult | None:
+def result_from_unittest_terminal_summary(result_id: str, argv: Sequence[str], output: str,
+                                         *, framework: str = "", returncode: int | None = None) -> TestResult | None:
+    if not is_unittest_command(argv, framework=framework):
+        return None
+    footer = unittest_terminal_footer(output, returncode=returncode)
+    if footer is None:
+        return None
+    # As with other text adapters, anonymous aggregate cases do not imply
+    # stable case identities. Preserve the rich failure/expected-outcome types.
+    cases = tuple(
+        TestCaseResult(f"unittest/{status.value}/{index + 1}", f"{status.value} #{index + 1}", status,
+                       metadata={"evidence": "stdout", "aggregate": True, "framework": "unittest"})
+        for status, count in (
+            (TestStatus.PASSED, footer.counts.passed), (TestStatus.FAILED, footer.failures),
+            (TestStatus.ERROR, footer.errors), (TestStatus.SKIPPED, footer.skipped),
+            (TestStatus.XFAIL, footer.expected_failures), (TestStatus.XPASS, footer.unexpected_successes),
+        )
+        for index in range(count)
+    )
+    suite = TestSuiteResult("unittest", "unittest", cases,
+                            metadata={"evidence": "stdout", "framework": "unittest", "aggregate": True})
+    return TestResult(safe_test_id(result_id), (suite,), metadata={"evidence": "stdout", "framework": "unittest"})
+
+
+def result_from_stdout(result_id: str, argv: Sequence[str], output: str, *, framework: str = "",
+                       returncode: int | None = None) -> TestResult | None:
     normalized = str(framework or "").strip().lower()
     text = str(output or "")
+    if is_unittest_command(argv, framework=normalized):
+        return result_from_unittest_terminal_summary(result_id, argv, text, framework=normalized, returncode=returncode)
     if normalized == "pytest" or (not normalized and "pytest" in " ".join(argv).lower()):
         # Pytest's terminal summary is a compatibility fallback when JUnit XML
         # is unavailable. The final summary line is authoritative over progress
@@ -290,7 +317,7 @@ def reconcile_results(result_id: str, results: Iterable[TestResult]) -> TestResu
 
 
 def is_test_operation(name: str, argv: Sequence[str], metadata: Mapping[str, Any]) -> bool:
-    if metadata.get("contains_tests") or metadata.get("test_framework") or metadata.get("go_test_json"):
+    if metadata.get("contains_tests") or metadata.get("test_framework") or metadata.get("go_test_json") or is_unittest_command(argv):
         return True
     lowered = str(name or "").lower()
     if "test" in lowered:
@@ -325,7 +352,8 @@ class EvidenceTestRunner(TestRunner):
         if self.structured_reader is not None:
             candidates.extend(self.structured_reader(spec, context, outcome) or ())
         stdout = str(getattr(outcome, "stdout", "") or getattr(outcome, "output", "") or "")
-        fallback = result_from_stdout(spec.id, spec.command, stdout, framework=self.framework)
+        code = int(getattr(outcome, "exit_code", getattr(outcome, "returncode", 0)) or 0)
+        fallback = result_from_stdout(spec.id, spec.command, stdout, framework=self.framework, returncode=code)
         if fallback is not None:
             candidates.append(fallback)
         merged = reconcile_results(spec.id, candidates)
@@ -333,7 +361,6 @@ class EvidenceTestRunner(TestRunner):
             return merged
         # Exit status is the last-resort evidence. It deliberately does not
         # invent a fake test case when the underlying runner exposed none.
-        code = int(getattr(outcome, "exit_code", getattr(outcome, "returncode", 0)) or 0)
         return TestResult(spec.id, metadata={"evidence": "exit", "framework": self.framework, "exit_code": code})
 
 

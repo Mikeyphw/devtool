@@ -7,7 +7,6 @@ import android.widget.Toast;
 
 public final class BridgeReceiver extends BroadcastReceiver {
     private static final String TAG = "DevtoolHudBridge";
-    private static final String TOAST_PREFS = "bridge_toasts";
     private static final int MAX_TOAST_LENGTH = 260;
 
     @Override
@@ -42,6 +41,23 @@ public final class BridgeReceiver extends BroadcastReceiver {
                     DebugRecorder.details("action", action));
             AndroidPrivacyLog.warn(TAG, "Rejected bridge update with unexpected action " + action);
             respond(BridgeProtocol.RESULT_ACTION_REJECTED, "unknown-action");
+            return;
+        }
+        if (action.endsWith("ALERT_STATUS") || action.endsWith("ALERT_SUBMIT")
+                || action.endsWith("ALERT_RESERVE") || action.endsWith("ALERT_RETURN")) {
+            String event = intent.getStringExtra("event_id");
+            String channel = intent.getStringExtra("channel");
+            String nonce = intent.getStringExtra("nonce");
+            if (!TerminalAlert.valid(runId, event, channel, nonce)) {
+                respond(BridgeProtocol.RESULT_ACTION_REJECTED, "invalid-alert");
+                return;
+            }
+            String state = TerminalAlert.handle(context, intent, action.substring(action.lastIndexOf('_') + 1));
+            int code = "acknowledged".equals(state) ? BridgeProtocol.RESULT_ACCEPTED
+                    : "unavailable".equals(state) ? BridgeProtocol.RESULT_ALERT_UNAVAILABLE
+                    : "ready".equals(state) ? BridgeProtocol.RESULT_ALERT_READY
+                    : "native-owned".equals(state) ? BridgeProtocol.RESULT_ALERT_NATIVE_OWNED : BridgeProtocol.RESULT_ALERT_CLAIMED_UNKNOWN;
+            respond(code, TerminalAlert.reply(nonce, event, channel, state));
             return;
         }
         if (action.endsWith("TOAST")) {
@@ -92,13 +108,8 @@ public final class BridgeReceiver extends BroadcastReceiver {
 
     private static void maybeToastApplyCompletion(Context context, HudUpdate update) {
         if (!update.isTerminal() || !update.isApplyOperation()) return;
-        String key = update.runId + ":" + update.status + ":" + update.sequence;
-        if (context.getSharedPreferences(TOAST_PREFS, Context.MODE_PRIVATE).getBoolean(key, false)) return;
-        context.getSharedPreferences(TOAST_PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(key, true)
-                .apply();
-        showToast(context, update.applyToastText());
+        // Event ownership includes legacy per-sequence claims, not just this update.
+        TerminalAlert.hudToast(context, update.runId, update.applyToastText());
     }
 
     private static void showToast(Context context, String text) {

@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">Devtool Frontend</string>
     <string name="tasker_action_name">Run devtool in Termux</string>
+    <string name="channel_terminal_alerts_name">Devtool terminal alerts</string>
     <string name="channel_live_name">Devtool live runs</string>
     <string name="channel_live_description">Live restore, build, test, validation and commit progress from devtool</string>
     <string name="notification_app_label">Devtool</string>

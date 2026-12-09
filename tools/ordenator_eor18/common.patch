@@ -1,0 +1,832 @@
+diff --git a/runner/ordenator/bootstrap.py b/runner/ordenator/bootstrap.py
+--- a/runner/ordenator/bootstrap.py
++++ b/runner/ordenator/bootstrap.py
+@@ -11,7 +11,10 @@
+ from .integrity import *
+ from .terminal import foreground_capture, verify_durable_receipt, EXECUTION
+ 
+-VERSION='4.1.9'
++VERSION='4.1.10'
++from .eor_projection import SHARED_EOR,merge_policy,matches_carrier
++from . import execution_identity as correlation
++from contextlib import ExitStack
+ ACTIONS=('run','inspect','doctor','status','resume','recover','report','logs','check','ci','ci24','deliver','recovery-plan','merge-plan','merge','merge-status','postmerge')
+ MAX_RESULT=8*1024*1024
+ COPY_LIMIT=64*1024
+@@ -19,7 +22,7 @@
+ # Never copy arbitrary native strings, credentials, input, terminal output or URLs.
+ ID_KEYS={'artifact_sha256','inner_sha256','package_sha256','source_sha','source_tree','head_sha','base_sha','post_tree','commit','tree','sha256','history_id','operation_id','session_id','id','transaction_id','run_id','head','base','branch','repository','head_repository','base_repository'}
+ STATE_KEYS={'action','schema','state','stage','status','outcome','operation','source_binding','terminal_mode','transaction_status','validation_status','hosted_acceptance','remote_evidence'}
+-BOOL_KEYS={'ok','native_result_verified','native_durable_receipt_verified','postimage_verified','remote_verified','device_qualified','release_qualified','operation_replayed','resumable','mutation_performed','required_ci_selected','ci24_selected','checks_qualified','snapshot_only'}
++BOOL_KEYS={'ok','native_result_verified','native_durable_receipt_verified','postimage_verified','remote_verified','device_qualified','release_qualified','operation_replayed','resumable','mutation_performed','required_ci_selected','ci24_selected','checks_qualified','snapshot_only','native_correlation_verified','carrier_correlation_verified','notification_submitted'}
+ INT_KEYS={'exit_code','primary_exit_code','process_exit','required_ci_exit','ci24_exit','number','run_id','local_required','hosted_modules'}
+ CONTAINERS={'native','data','session','native_apply','runtime','observation','pr','ci','ci24','recovery','plan','preparation','current','expected','test_placement','ci24_provider'}
+ SAFE_STATE=re.compile(r'[A-Za-z0-9_. -]{1,160}\Z')
+@@ -234,19 +237,35 @@
+ 
+ def project(value,depth=0):
+     if not isinstance(value,dict) or depth>12:return {}
++    from .eor_projection import diagnostic,identity,coverage,notification
+     out={}
++    typed=diagnostic(value.get('diagnostic'))
+     for k,v in value.items():
+-        if k=='apply_failure' and isinstance(v,dict):out[k]=project_apply_failure(v)
++        if k=='diagnostic':
++            if typed is not None:out[k]=typed
++        elif k=='execution_identity':
++            seen=identity(v)
++            if seen is not None:out[k]=seen
++        elif k=='transcript_coverage':
++            seen=coverage(v)
++            if seen is not None:out[k]=seen
++        elif k=='notification':
++            seen=notification(v)
++            if seen is not None:out[k]=seen
++        elif k=='apply_failure' and isinstance(v,dict):out[k]=project_apply_failure(v)
+         elif k in CONTAINERS and isinstance(v,dict):out[k]=project(v,depth+1)
+         elif k in DIAGNOSTIC_KEYS:
+-            if diagnostic_value(k,v,value):out[k]=v
++            if 'diagnostic' in value and k in ('refusal_code','refusal_stage','remediation'):
++                if typed is not None and v==typed[{'refusal_code':'code','refusal_stage':'stage','remediation':'remediation'}[k]]:out[k]=v
++            elif diagnostic_value(k,v,value):out[k]=v
+         elif k in BOOL_KEYS and type(v) is bool:out[k]=v
+         elif k in INT_KEYS and type(v) is int and abs(v)<10**15:out[k]=v
+         elif k in ID_KEYS|STATE_KEYS and isinstance(v,str) and (SAFE_ID if k in ID_KEYS else SAFE_STATE).fullmatch(v) and not SECRET.search(v) and not any(secret in v for key,secret in os.environ.items() if len(secret)>=4 and SECRET.search(key)):out[k]=v
+-    if DIAGNOSTIC_KEYS.intersection(value):
++    if 'diagnostic' in value and typed is None:out['diagnostic_projection']='PARTIAL_OR_REDACTED'
++    elif DIAGNOSTIC_KEYS.intersection(value) or typed is not None:
+         out["diagnostic_projection"] = ("PARTIAL_OR_REDACTED" if DIAGNOSTIC_KEYS.intersection(value).difference(out) else "ALLOWLISTED_FIELDS")
+     if (value.get("schema") == "devtool.launcher-native.v1" and value.get("ok") is False
+-            and isinstance(value.get("data"), dict) and not DIAGNOSTIC_KEYS.intersection(out.get("data", {}))):
++            and isinstance(value.get("data"), dict) and not (DIAGNOSTIC_KEYS|{"diagnostic"}).intersection(out.get("data", {}))):
+         out.setdefault("data", {})["diagnostic_projection"] = "NO_SAFE_FIELDS_RECORDED"
+     return out
+ 
+@@ -325,6 +344,24 @@
+ APPROVAL_ROUTES = {'run': APPROVALS, 'recover': ('recovery',), 'deliver': ('remote',)}
+ 
+ 
++def eor_profile(raw):
++    # The already SHA-verified outer is still untrusted data until the new
++    # shared pair and its explicit descriptor bind. No project code imported.
++    try:
++        outer=inventory(raw);m=obj(outer['manifest.json']);binding=m['binding']
++        if binding.get('eor_profile')!='eor-v1':return None
++        inner=outer['payload/native.pyz'];members=inventory(inner);b=obj(members['binding.json'])
++        if (set(members)!={'__main__.py','binding.json','launcher.pyz','payload.zip'} or
++                sha(members['__main__.py'])!='885b61eaa2984b7e6f2d563e80302aa815a86005376b334f78f0af0f9ec66933' or
++                m.get('schema')!='agent.ordenator.shim.v1' or m.get('version')!='4.1.0' or
++                m.get('engine')!={k:pin(v) for k,v in outer.items() if k not in ('manifest.json','payload/native.pyz')} or
++                m.get('inner')!=pin(inner) or sha(members['launcher.pyz'])!=SHARED_EOR or
++                b.get('members')!={k:pin(v) for k,v in members.items() if k!='binding.json'} or
++                sha(members['payload.zip'])!=binding.get('payload_sha256')):return None
++        return binding['payload_sha256']
++    except (OSError,ValueError,KeyError,TypeError,zipfile.BadZipFile):return None
++
++
+ def resolve_approvals(action, rest, raw):
+     """Resolve only runner-owned defaults; the authenticated outer still enforces policy."""
+     explicit = {}
+@@ -332,11 +369,15 @@
+     install = '--install-runner' in rest
+     allowed = APPROVAL_ROUTES.get(action, ()) if not install else ()
+     merge_refused = False
++    merge_approved = False
++    admitted=eor_profile(raw) is not None
+     for flag in rest:
+         if flag == '--no-approve-merge':
+             merge_refused = True
+             continue
+-        need(flag != '--approve-merge', 'use the separate native merge action with exact reviewed plan')
++        if flag=='--approve-merge':
++            need(admitted and not merge_approved,'use the separate native merge action with exact reviewed plan')
++            merge_approved=True;forwarded.append(flag);continue
+         need(flag != '--', 'argument separator not supported')
+         if flag in ('--approve-all', '--no-approve-all', '--manual'):
+             names = allowed
+@@ -375,7 +416,18 @@
+             decisions['prepare'] = 'withheld_apply_refused'
+     forwarded.extend('--approve-' + n for n in APPROVALS
+                      if decisions[n] in ('default_approval', 'explicit_approval'))
++    need(not (merge_refused and merge_approved),'contradictory merge selectors')
++    flags=('--merge-after-ci','--approve-merge','--acknowledge-base-race','--expected-plan')
++    need(all(forwarded.count(f)<=1 for f in flags) and not any(x.startswith(tuple(f+'=' for f in flags)) for x in forwarded),'duplicate or noncanonical merge selector')
++    expected=None
++    if '--expected-plan' in forwarded:
++        i=forwarded.index('--expected-plan');need(i+1<len(forwarded),'missing merge plan');expected=forwarded[i+1]
++    need(merge_policy(admitted=admitted,action=action,selected='--merge-after-ci' in forwarded,
++         approved=merge_approved,expected=expected,acknowledged='--acknowledge-base-race' in forwarded,
++         remote='--approve-remote' in forwarded,ci24='--ci24' in forwarded),'separate reviewed guarded merge selectors required')
++    need('--notify' not in forwarded or (admitted and action in ('run','recover','deliver','ci','ci24') and forwarded.count('--notify')==1),'notification not applicable')
+     if merge_refused:decisions['merge'] = 'explicit_refusal'
++    if merge_approved:decisions['merge'] = 'explicit_approval'
+     return forwarded, decisions
+ 
+ class Parser(argparse.ArgumentParser):
+@@ -423,11 +475,18 @@
+         if args.action in APPROVAL_ROUTES and '--install-runner' not in rest:
+             print('Approvals: '+', '.join(n+'='+v for n,v in decisions.items()),file=sys.stderr,flush=True)
+         receipt['stage']='staging'
+-        with scratch() as tmp:
++        with scratch() as tmp, ExitStack() as stack:
+             staged=Path(tmp)/'delivery.pyz';write_new(staged,raw)
+             cmd=[sys.executable,'-I','-B','-u',str(staged),args.action,'--artifact-sha256',args.sha256,*[v for v in rest if v!='--copy-output']]
+             receipt['stage']='native_foreground'
+-            env=os.environ.copy();env.pop('ORDENATOR_PRIVATE_RESULT',None)
++            env=os.environ.copy();env.pop('ORDENATOR_PRIVATE_RESULT',None);env.pop(correlation.ENV,None)
++            seed=None;payload=eor_profile(raw)
++            if payload is not None:
++                from .tmux_lane import verified_job
++                seed=correlation.carrier_identity(payload,args.sha256,job_id=verified_job())
++                receipt['execution_identity']=seed
++                try:stack.enter_context(correlation.handoff(env,'carrier',seed))
++                except (OSError,ValueError):env.pop(correlation.ENV,None)
+             if not (requested or presentation.live):rc=foreground(cmd,env=env)
+             else:
+                 # Clipboard collection is not an implicit JSON-mode selection.
+@@ -462,7 +521,20 @@
+                         value=json.loads(result_raw,object_pairs_hook=unique,parse_constant=lambda _: (_ for _ in ()).throw(ValueError('nonfinite')))
+                         need(isinstance(value,dict) and value.get('schema')=='agent.ordenator.result.v1' and value.get('exit_code')==rc,'child result protocol unavailable or differs')
+                         if rc==0 or value.get('artifact_sha256') is not None:need(value.get('artifact_sha256')==args.sha256,'child artifact binding differs')
+-                        receipt['result']=project(value)
++                        projected=project(value)
++                        if seed is not None:
++                            observed=value.get('execution_identity')
++                            if (value.get('carrier_correlation_verified') is True and matches_carrier(observed,seed)):
++                                receipt['execution_identity']=observed
++                            else:
++                                projected.pop('execution_identity',None)
++                                # Unbound nested identities are not runner correlations.
++                                def strip(row):
++                                    if isinstance(row,dict):
++                                        row.pop('execution_identity',None)
++                                        for v in row.values():strip(v)
++                                strip(projected)
++                        receipt['result']=projected
+                         # Deliberately not a complete terminal transcript; native logs retain authority.
+                         receipt['structured_result_verified']=True
+                     except (ValueError,TypeError):receipt['reason']='structured native result unavailable or invalid';rc=rc or 2
+diff --git a/runner/ordenator/eor_projection.py b/runner/ordenator/eor_projection.py
+new file mode 100644
+--- /dev/null
++++ b/runner/ordenator/eor_projection.py
+@@ -0,0 +1,109 @@
++"""Bounded common EOR projection; no native operations or replay authority."""
++import re
++import os
++from .execution_identity import validate
++from .native_refusal import verified_projection
++
++SHARED_EOR = "afea3204f90e6e1a737ef269b6be1f53adddec739d56e5b67e21393e76ed7f21"
++MERGE_FLAGS = ("--merge-after-ci", "--approve-merge", "--acknowledge-base-race", "--expected-plan")
++HEX64 = re.compile(r"[0-9a-f]{64}\Z")
++SECRET = re.compile(r"(?i)(gh[pousr]_[A-Za-z0-9]+|github_pat_|bearer\s|token|password|secret|credential)")
++
++
++def secret_free(value):
++    if isinstance(value, str):
++        return not any(v in value for k,v in os.environ.items() if len(v)>=4 and SECRET.search(k))
++    if isinstance(value, dict):
++        return all(secret_free(k) and secret_free(v) for k,v in value.items())
++    if isinstance(value, list):
++        return all(secret_free(v) for v in value)
++    return True
++
++
++def identity(value):
++    try:
++        row=validate(value)
++        return row if secret_free(row) else None
++    except (ValueError,TypeError,KeyError):
++        return None
++
++
++def matches_carrier(row, seed):
++    value=identity(row)
++    return bool(value and all(value.get(k)==v for k,v in seed.items()) and
++                "launcher_invocation_id" in value and "runtime_commit" not in value)
++
++
++def diagnostic(value):
++    row=verified_projection(value)
++    return row if row is not None and secret_free(row) else None
++
++
++_REASONS={"native-terminal-not-captured","native-stream-not-complete","native-result-unverified",
++          "operator-interrupted","oversized-lines-omitted","stage-record-budget-exhausted",
++          "unrecognized-stage-markers","unpaired-stage-markers","transcript-write-failed",
++          "invalid-pin-or-unsafe-log-state"}
++_COUNTS={"stage_records","omitted_stage_records","unrecognized_markers","oversized_lines",
++         "unpaired_markers","omitted_chunk_digests"}
++_BOOLS={"native_started","native_stream_complete","package_verified"}
++
++
++def coverage(value):
++    if type(value) is not dict or not {"status","scope","native_started","reasons"}<=set(value)<=({"status","scope","reasons"}|_COUNTS|_BOOLS):
++        return None
++    if (value["status"] not in ("complete","degraded","unavailable") or
++            value["scope"] not in ("launcher-boundary","native-terminal-boundary","classified-native-stream") or
++            any(type(value[k]) is not bool for k in _BOOLS&set(value)) or
++            any(type(value[k]) is not int or not 0<=value[k]<=10**15 for k in _COUNTS&set(value)) or
++            type(value["reasons"]) is not list or len(value["reasons"])>len(_REASONS) or
++            any(type(v) is not str or v not in _REASONS for v in value["reasons"]) or
++            (value["status"]=="complete") != (not value["reasons"])):
++        return None
++    return dict(value) if secret_free(value) else None
++
++
++_ALERT_STATES={"submitted","acknowledged","unavailable","failed","unknown","duplicate",
++               "in-flight-or-unknown","state-unavailable","not-requested","semantic-policy-off","global-policy-off"}
++_BACKENDS={"termux-notification","termux-toast","android-bridge","notify-send","none"}
++
++
++def _channel(value,prior=False):
++    if type(value) is not dict or not {"state"}<=set(value)<={"state","backend","coordination","prior","recorded"}:
++        return None
++    if type(value["state"]) is not str or value["state"] not in _ALERT_STATES:
++        return None
++    if "backend" in value and (type(value["backend"]) is not str or value["backend"] not in _BACKENDS):
++        return None
++    if "coordination" in value and value["coordination"] not in ("bound","unverified"):
++        return None
++    state=value['state']
++    if state in ('submitted','acknowledged','unavailable','failed','unknown'):
++        if 'backend' not in value or 'prior' in value or ('recorded' in value and (prior or type(value['recorded']) is not bool)):
++            return None
++    elif state in ('duplicate','in-flight-or-unknown'):
++        if prior or set(value)!={'state','prior'} or (state=='duplicate' and _channel(value['prior'],True) is None) or (state=='in-flight-or-unknown' and value['prior'] is not None):
++            return None
++    elif set(value)!={'state'}:
++        return None
++    return dict(value)
++
++
++def notification(value):
++    if type(value) is not dict or value.get("schema")!="devtool.notification-event.v1":
++        return None
++    if set(value)=={"schema","state"} and value["state"] in ("not-android","state-unavailable","notification-unavailable"):
++        return dict(value) if secret_free(value) else None
++    if (set(value)!={"schema","event_id","channels"} or type(value["event_id"]) is not str or
++            not HEX64.fullmatch(value["event_id"]) or type(value["channels"]) is not dict or
++            set(value["channels"])!={"notifications","toasts"} or
++            any(_channel(v) is None for v in value["channels"].values())):
++        return None
++    return value if secret_free(value) else None
++
++
++def merge_policy(*, admitted, action, selected, approved, expected, acknowledged, remote, ci24):
++    if not any((selected,approved,expected is not None,acknowledged)):
++        return True
++    return bool(admitted and action in ("run","deliver") and selected and remote and ci24 and
++                (not (approved or expected is not None or acknowledged) or
++                 (approved and acknowledged and type(expected) is str and HEX64.fullmatch(expected))))
+diff --git a/runner/ordenator/terminal.py b/runner/ordenator/terminal.py
+--- a/runner/ordenator/terminal.py
++++ b/runner/ordenator/terminal.py
+@@ -261,8 +261,30 @@
+     need(len(events) >= 2, 'native terminal receipt has no execution boundary')
+     start = json.loads(events[0], object_pairs_hook=unique)
+     end = json.loads(events[-1], object_pairs_hook=unique)
+-    need(start == {'event':'start', 'action':route, 'package_sha256':payload_sha256,
+-                   'coverage':'native-terminal-boundary'} and
++    expected={'event':'start','action':route,'package_sha256':payload_sha256,'coverage':'native-terminal-boundary'}
++    if 'execution_identity' in start or 'execution_identity' in result:
++        from .eor_projection import identity,coverage
++        import stat
++        value=identity(result.get('execution_identity'))
++        need(value is not None and value.get('package_sha256')==payload_sha256 and
++             value==identity(start.get('execution_identity')) and 'launcher_invocation_id' in value and
++             result.get('action')==route and result.get('package_sha256')==payload_sha256 and
++             not result.get('transcript_incomplete'), 'native execution identity differs')
++        for path in (root,log,log.with_suffix('.receipt.json')):
++            st=path.lstat()
++            need(st.st_uid==os.geteuid() and not st.st_mode&0o077 and not path.is_symlink() and
++                 (stat.S_ISDIR(st.st_mode) if path==root else stat.S_ISREG(st.st_mode) and st.st_nlink==1),
++                 'native receipt not private')
++        mode=start.get('coverage')
++        need(mode in ('native-terminal-boundary','classified-native-stream'),'unknown transcript mode')
++        expected.update(coverage=mode,execution_identity=value)
++        c=coverage(result.get('transcript_coverage'))
++        rows=[json.loads(line,object_pairs_hook=unique) for line in events[1:-1]]
++        observed=[row for row in rows if isinstance(row,dict) and row.get('event')=='coverage']
++        need(c is not None and c['status']!='unavailable' and
++             c['scope']==(mode if c['native_started'] else 'launcher-boundary') and
++             observed==[{'event':'coverage',**c}], 'native coverage binding differs')
++    need(start == expected and
+          end == {'event':'finish', 'exit_code':result['exit_code'],
+                  'native_result_verified':result.get('native_result_verified', False)},
+          'native terminal coverage or final receipt differs')
+diff --git a/runner/ordenator/tmux_lane.py b/runner/ordenator/tmux_lane.py
+--- a/runner/ordenator/tmux_lane.py
++++ b/runner/ordenator/tmux_lane.py
+@@ -15,6 +15,11 @@
+ import uuid
+ 
+ from .integrity import Refusal, canonical, display_path, host_path, need, obj, private_root, read, sha, write_new
++
++from contextvars import ContextVar
++_ACTIVE_JOB=ContextVar('ordenator_verified_job',default=None)
++
++def verified_job():return _ACTIVE_JOB.get()
+ 
+ JOB = re.compile(r'[a-f0-9]{32}\Z')
+ EXECUTION = frozenset({'run', 'recover', 'resume', 'deliver', 'merge', 'ci', 'ci24', 'adopt'})
+@@ -286,7 +291,9 @@
+          all(s.isatty() for s in (sys.stdin,sys.stdout,sys.stderr)) and host_path(Path.cwd())==host_path(data['cwd']), 'tmux worker binding differs')
+     # Claim before execution; duplicated worker can never replay a lifecycle.
+     write_new(directory/'claimed',digest.encode())
+-    rc=run(data['argv'])
++    token=_ACTIVE_JOB.set(job)
++    try:rc=run(data['argv'])
++    finally:_ACTIVE_JOB.reset(token)
+     need(type(rc) is int and 0<=rc<=255, 'native runner exit invalid')
+     _publish_result(directory,data,digest,rc)
+     _hold_completed(data,rc)
+diff --git a/runner/ordenator/upgrade.py b/runner/ordenator/upgrade.py
+--- a/runner/ordenator/upgrade.py
++++ b/runner/ordenator/upgrade.py
+@@ -8,6 +8,7 @@
+ 
+ # Only previously published, independently authenticated runner bytes.
+ OLD = {
++    '896df3ecc7da58ac7021d45ef1dd8103d3e945e31ebfd5fde2f87804a0fbcfc0': '4.1.9',
+     '42f5f658ea1d76ea23ee15aee81693a8a12a399879d1ccbc995c4e11084f6d8f': '4.1.8',
+     'f780cfdbd4dac44b60c072965f7ce808407a25dd2f81c4bbcfa08d1a55889dd8': '4.1.7',
+     '879809d829b08460e7b68093d926fa576e4dba7ef353b1e128e1bee45011d79f': '4.1.6',
+diff --git a/builder/__main__.py b/builder/__main__.py
+--- a/builder/__main__.py
++++ b/builder/__main__.py
+@@ -4,9 +4,9 @@
+ from pathlib import Path
+ sys.path.insert(0,str(Path(__file__).resolve().parent/'engine'))
+ from ordenator.integrity import *
+-from ordenator.package import load,manifest,identify,MUTABLE,SHARED_EXPANDED,SHARED,LEGACY_STANDARD_V410,SHARED_MERGE,SHARED_DELETE,MERGE_PROTOCOL
++from ordenator.package import load,manifest,identify,MUTABLE,SHARED_EXPANDED,SHARED,LEGACY_STANDARD_V410,SHARED_MERGE,SHARED_DELETE,SHARED_EOR,MERGE_PROTOCOL
+ 
+-ROSTER={'__main__.py','ordenator/__init__.py','ordenator/integrity.py','ordenator/package.py','ordenator/runtime.py','ordenator/cli.py','ordenator/native_carrier.py','ordenator/bootstrap.py','ordenator/terminal.py'}
++ROSTER={'__main__.py','ordenator/__init__.py','ordenator/integrity.py','ordenator/package.py','ordenator/runtime.py','ordenator/cli.py','ordenator/native_carrier.py','ordenator/bootstrap.py','ordenator/terminal.py','ordenator/native_carrier_eor.py','ordenator/eor_projection.py','ordenator/execution_identity.py','ordenator/process_identity.py','ordenator/native_refusal.py'}
+ 
+ def create(engine,inner,reference=False):
+     need(set(engine)==ROSTER,'engine roster differs')
+@@ -18,17 +18,18 @@
+ 
+ def make_inner(data,shared):
+     selected=sha(shared)
+-    need(selected in (SHARED,SHARED_EXPANDED,SHARED_MERGE,SHARED_DELETE),'unreviewed shared Launcher bytes')
++    need(selected in (SHARED,SHARED_EXPANDED,SHARED_MERGE,SHARED_DELETE,SHARED_EOR),'unreviewed shared Launcher bytes')
+     members=inventory(data);doc=obj(members['manifest.json']);reg=obj(members['registry.json'])
+-    need(doc.get('kind')=='standalone' and doc.get('schema')==(MERGE_PROTOCOL if selected==SHARED_MERGE else 'devtool.launcher-data.v2'),'standalone reviewed data required')
++    merge=doc.get('schema')==MERGE_PROTOCOL
++    need(doc.get('kind')=='standalone' and (selected==SHARED_EOR or merge==(selected==SHARED_MERGE)) and doc.get('schema') in (MERGE_PROTOCOL,'devtool.launcher-data.v2'),'standalone reviewed data required')
+     entry=reg['current'];rows=[x for x in reg['entries'] if x['id']==entry];need(len(rows)==1,'ambiguous native entry')
+-    if selected==SHARED_MERGE:
++    if merge:
+         native=obj(members['payloads/'+entry+'/reviewed-merge.json']);b=native['binding'];source={'repository':b['repository'],'branch':b['branch'],'source_sha':b['base_commit'],'source_tree':b['base_tree']}
+     else:
+         native=obj(members['payloads/'+entry+'/manifest.json']);source=native['source']
+     runtime={'commit':native['devtool']['source_sha'],'tree':native['devtool']['source_tree']}
+     from ordenator.package import own_source
+-    code=own_source('ordenator/native_carrier.py')
++    code=own_source('ordenator/native_carrier_eor.py' if selected==SHARED_EOR else 'ordenator/native_carrier.py')
+     if selected==SHARED_MERGE:code=code.replace(SHARED_EXPANDED.encode(),SHARED_MERGE.encode())
+     if selected==SHARED_DELETE:code=code.replace(SHARED_EXPANDED.encode(),SHARED_DELETE.encode())
+     if selected==SHARED:
+diff --git a/builder/ordenator/bootstrap.py b/builder/ordenator/bootstrap.py
+--- a/builder/ordenator/bootstrap.py
++++ b/builder/ordenator/bootstrap.py
+@@ -19,7 +19,7 @@
+ # Never copy arbitrary native strings, credentials, input, terminal output or URLs.
+ ID_KEYS={'artifact_sha256','inner_sha256','package_sha256','source_sha','source_tree','head_sha','base_sha','post_tree','commit','tree','sha256','history_id','operation_id','session_id','id','transaction_id','run_id','head','base','branch','repository','head_repository','base_repository'}
+ STATE_KEYS={'action','schema','state','stage','status','outcome','operation','source_binding','terminal_mode','transaction_status','validation_status','hosted_acceptance','remote_evidence'}
+-BOOL_KEYS={'ok','native_result_verified','native_durable_receipt_verified','postimage_verified','remote_verified','device_qualified','release_qualified','operation_replayed','resumable','mutation_performed','required_ci_selected','ci24_selected','checks_qualified','snapshot_only'}
++BOOL_KEYS={'ok','native_result_verified','native_durable_receipt_verified','postimage_verified','remote_verified','device_qualified','release_qualified','operation_replayed','resumable','mutation_performed','required_ci_selected','ci24_selected','checks_qualified','snapshot_only','native_correlation_verified','carrier_correlation_verified','notification_submitted'}
+ INT_KEYS={'exit_code','primary_exit_code','process_exit','required_ci_exit','ci24_exit','number','run_id','local_required','hosted_modules'}
+ CONTAINERS={'native','data','session','native_apply','runtime','observation','pr','ci','ci24','recovery','plan','preparation','current','expected','test_placement','ci24_provider'}
+ SAFE_STATE=re.compile(r'[A-Za-z0-9_. -]{1,160}\Z')
+@@ -234,19 +234,35 @@
+ 
+ def project(value,depth=0):
+     if not isinstance(value,dict) or depth>12:return {}
++    from .eor_projection import diagnostic,identity,coverage,notification
+     out={}
++    typed=diagnostic(value.get('diagnostic'))
+     for k,v in value.items():
+-        if k=='apply_failure' and isinstance(v,dict):out[k]=project_apply_failure(v)
++        if k=='diagnostic':
++            if typed is not None:out[k]=typed
++        elif k=='execution_identity':
++            seen=identity(v)
++            if seen is not None:out[k]=seen
++        elif k=='transcript_coverage':
++            seen=coverage(v)
++            if seen is not None:out[k]=seen
++        elif k=='notification':
++            seen=notification(v)
++            if seen is not None:out[k]=seen
++        elif k=='apply_failure' and isinstance(v,dict):out[k]=project_apply_failure(v)
+         elif k in CONTAINERS and isinstance(v,dict):out[k]=project(v,depth+1)
+         elif k in DIAGNOSTIC_KEYS:
+-            if diagnostic_value(k,v,value):out[k]=v
++            if 'diagnostic' in value and k in ('refusal_code','refusal_stage','remediation'):
++                if typed is not None and v==typed[{'refusal_code':'code','refusal_stage':'stage','remediation':'remediation'}[k]]:out[k]=v
++            elif diagnostic_value(k,v,value):out[k]=v
+         elif k in BOOL_KEYS and type(v) is bool:out[k]=v
+         elif k in INT_KEYS and type(v) is int and abs(v)<10**15:out[k]=v
+         elif k in ID_KEYS|STATE_KEYS and isinstance(v,str) and (SAFE_ID if k in ID_KEYS else SAFE_STATE).fullmatch(v) and not SECRET.search(v) and not any(secret in v for key,secret in os.environ.items() if len(secret)>=4 and SECRET.search(key)):out[k]=v
+-    if DIAGNOSTIC_KEYS.intersection(value):
++    if 'diagnostic' in value and typed is None:out['diagnostic_projection']='PARTIAL_OR_REDACTED'
++    elif DIAGNOSTIC_KEYS.intersection(value) or typed is not None:
+         out["diagnostic_projection"] = ("PARTIAL_OR_REDACTED" if DIAGNOSTIC_KEYS.intersection(value).difference(out) else "ALLOWLISTED_FIELDS")
+     if (value.get("schema") == "devtool.launcher-native.v1" and value.get("ok") is False
+-            and isinstance(value.get("data"), dict) and not DIAGNOSTIC_KEYS.intersection(out.get("data", {}))):
++            and isinstance(value.get("data"), dict) and not (DIAGNOSTIC_KEYS|{"diagnostic"}).intersection(out.get("data", {}))):
+         out.setdefault("data", {})["diagnostic_projection"] = "NO_SAFE_FIELDS_RECORDED"
+     return out
+ 
+diff --git a/builder/ordenator/cli.py b/builder/ordenator/cli.py
+--- a/builder/ordenator/cli.py
++++ b/builder/ordenator/cli.py
+@@ -12,6 +12,9 @@
+ from .package import load, identify
+ from .runtime import setup_shared, discover
+ from .terminal import interactive, foreground_capture, verify_durable_receipt, EXECUTION
++from .eor_projection import merge_policy, matches_carrier
++from . import execution_identity as correlation
++from contextlib import ExitStack
+ 
+ ROUTES={'run':'lifecycle','doctor':'diagnose','status':'status','resume':'resume','recover':'recover','report':'report','check':'check','ci':'ci','ci24':'ci24','deliver':'deliver','recovery-plan':'recovery-plan'}
+ PERMISSIONS=('approve_prepare','approve_apply','approve_recovery','approve_remote','ci24')
+@@ -20,12 +23,16 @@
+     p=argparse.ArgumentParser(allow_abbrev=False)
+     p.add_argument('action',choices=('inspect','logs',*ROUTES));p.add_argument('--artifact-sha256',required=True);p.add_argument('--code-root',type=Path);p.add_argument('--repo',type=Path);p.add_argument('--primary',type=Path);p.add_argument('--runtime',type=Path)
+     p.add_argument('--recovery-artifact',type=Path);p.add_argument('--recovery-sha256');p.add_argument('--preallocation-proof',type=Path);p.add_argument('--preallocation-sha256');p.add_argument('--session-id');p.add_argument('--checks',type=int);p.add_argument('--interval',type=int);p.add_argument('--ci24-checks',type=int)
+-    for flag in (*PERMISSIONS,'json','copy_output','plain','no_rich'):p.add_argument('--'+flag.replace('_','-'),action='store_true')
++    for flag in (*PERMISSIONS,'json','copy_output','plain','no_rich','notify'):p.add_argument('--'+flag.replace('_','-'),action='store_true')
++    p.add_argument('--expected-plan')
++    for flag in ('merge-after-ci','approve-merge','acknowledge-base-race'):p.add_argument('--'+flag,action='store_true')
+     return p
+ 
+ def policy(args,desc):
++    need(not args.notify or (desc.get('eor_profile')=='eor-v1' and args.action in ('run','recover','deliver','ci','ci24')),'notification not applicable')
+     for path,digest in ((args.recovery_artifact,args.recovery_sha256),(args.preallocation_proof,args.preallocation_sha256)):
+         need(bool(path)==bool(digest) and (path is None or (args.action=='recover' and HEX.fullmatch(digest))), 'explicit recovery proof binding refused')
++    need(merge_policy(admitted=desc.get('eor_profile')=='eor-v1',action=args.action,selected=args.merge_after_ci,approved=args.approve_merge,expected=args.expected_plan,acknowledged=args.acknowledge_base_race,remote=args.approve_remote,ci24=args.ci24),'separate reviewed guarded merge selectors required')
+     if args.action in ('inspect','logs'):
+         need(not any(getattr(args,n) for n in PERMISSIONS) and not any((args.repo,args.primary,args.runtime,args.session_id,args.checks,args.interval,args.ci24_checks)), 'read-only action cannot authorize or select native work')
+         return
+@@ -75,7 +82,7 @@
+ 
+ def execute(args,m,inner,receipt_requested=False):
+     desc=m['binding'];route=ROUTES[args.action]
+-    with scratch() as tmp:
++    with scratch() as tmp, ExitStack() as stack:
+         stage=Path(tmp);native=stage/'native.pyz';write_new(native,inner)
+         _,shared,data=identify(inner);shared_path=stage/'shared.pyz';write_new(shared_path,shared)
+         pf,ns,dp=setup_shared(shared_path)
+@@ -83,7 +90,7 @@
+         primary,dest,rt=discover(pf,ns,desc,args)
+         command=[sys.executable,'-I','-B','-u',str(native),route,'--repo',str(dest),'--runtime',str(rt)]
+         if route in ('lifecycle','diagnose'):command+=['--primary',str(primary)]
+-        for name in (*PERMISSIONS,'session_id','checks','interval','ci24_checks','recovery_artifact','recovery_sha256','preallocation_proof','preallocation_sha256'):
++        for name in (*PERMISSIONS,'session_id','checks','interval','ci24_checks','recovery_artifact','recovery_sha256','preallocation_proof','preallocation_sha256','merge_after_ci','approve_merge','expected_plan','acknowledge_base_race','notify'):
+             value=getattr(args,name)
+             if value is None or value is False:continue
+             command+=['--'+name.replace('_','-')]
+@@ -101,6 +108,17 @@
+         # Default terminal mode inherits all streams for native UI; explicit JSON
+         # mode captures only the declared protocol, never a terminal transcript.
+         facts={'action':route,'target':str(dest),'runtime':str(rt),'repository':desc['source']['repository']}
++        seed=None
++        if desc.get('eor_profile')=='eor-v1':
++            seed=correlation.consume('carrier',package_sha256=desc['payload_sha256'])
++            if seed is None or seed.get('carrier_sha256')!=args.artifact_sha256:
++                seed=correlation.carrier_identity(desc['payload_sha256'],args.artifact_sha256)
++            env.pop(correlation.ENV,None)
++            facts.update(execution_identity=seed,carrier_correlation_verified=False)
++            try:stack.enter_context(correlation.handoff(env,'carrier',seed))
++            except (OSError,ValueError):env.pop(correlation.ENV,None)
++        else:
++            env.pop(correlation.ENV,None)
+         if capture:
+             result_path=stage/'native-result.json'
+             if live_capture:
+@@ -112,7 +130,19 @@
+                 facts['terminal_mode']='structured'
+             try:r=safe_result(raw_result or b'',rc,desc,route);facts['native']=r;facts['native_result_verified']=r.get('native_result_verified',False)
+             except (OSError,ValueError,KeyError,TypeError):facts['native_result_verified']=False;facts['reason']='native machine result unavailable or invalid';rc=rc or 2
+-            if live_capture and rc==0 and route in EXECUTION:
++            if seed is not None and route in EXECUTION and 'native' in facts:
++                # A captured refusal can also have an exact durable receipt.
++                # Telemetry absence does not turn a native nonzero into success.
++                try:
++                    bound=matches_carrier(r.get('execution_identity'),seed) and verify_durable_receipt(r,route,desc['payload_sha256'])
++                    facts['native_durable_receipt_verified']=False
++                    if bound:
++                        facts.update(execution_identity=r['execution_identity'],carrier_correlation_verified=True,native_durable_receipt_verified=True)
++                    elif rc==0:
++                        rc=2;facts['native_durable_receipt_verified']=False
++                except (OSError,ValueError,KeyError,TypeError):
++                    facts['native_durable_receipt_verified']=False;rc=rc or 2
++            elif live_capture and rc==0 and route in EXECUTION:
+                 facts['native_durable_receipt_verified']=verify_durable_receipt(r,route,desc['payload_sha256'])
+             # Independent local postimage binding on a claimed lifecycle success.
+             if rc==0 and route=='lifecycle':
+@@ -183,7 +213,7 @@
+             need(not args.copy_output and candidate.name=='outer-result.json' and candidate.parent.parent==root and candidate.parent.name.startswith('ordenator-') and private_root(candidate.parent)==candidate.parent and not os.path.lexists(candidate),'unsafe private result channel')
+             side=candidate
+         raw=read(Path(sys.argv[0]),args.artifact_sha256);digest=sha(raw);m,_,inner=load(raw);desc=m['binding'];result.update(artifact_sha256=digest,inner_sha256=m['inner']['sha256']);policy(args,desc)
+-        need(not m['reference'] or (not args.approve_remote and not args.ci24 and args.action not in ('deliver','ci','ci24')), 'reference cannot authorize remote operations')
++        need(not m['reference'] or (not args.approve_remote and not args.ci24 and not args.merge_after_ci and args.action not in ('deliver','ci','ci24')), 'reference cannot authorize remote operations')
+         if args.action=='inspect':result['manifest']=m;rc=0
+         elif args.action=='logs':
+             root=state_path(digest);result['reports']=sorted(str(p) for p in root.glob('result-*.json') if p.is_file() and not p.is_symlink()) if root.exists() else [];rc=0
+diff --git a/builder/ordenator/eor_projection.py b/builder/ordenator/eor_projection.py
+new file mode 100644
+--- /dev/null
++++ b/builder/ordenator/eor_projection.py
+@@ -0,0 +1,109 @@
++"""Bounded common EOR projection; no native operations or replay authority."""
++import re
++import os
++from .execution_identity import validate
++from .native_refusal import verified_projection
++
++SHARED_EOR = "afea3204f90e6e1a737ef269b6be1f53adddec739d56e5b67e21393e76ed7f21"
++MERGE_FLAGS = ("--merge-after-ci", "--approve-merge", "--acknowledge-base-race", "--expected-plan")
++HEX64 = re.compile(r"[0-9a-f]{64}\Z")
++SECRET = re.compile(r"(?i)(gh[pousr]_[A-Za-z0-9]+|github_pat_|bearer\s|token|password|secret|credential)")
++
++
++def secret_free(value):
++    if isinstance(value, str):
++        return not any(v in value for k,v in os.environ.items() if len(v)>=4 and SECRET.search(k))
++    if isinstance(value, dict):
++        return all(secret_free(k) and secret_free(v) for k,v in value.items())
++    if isinstance(value, list):
++        return all(secret_free(v) for v in value)
++    return True
++
++
++def identity(value):
++    try:
++        row=validate(value)
++        return row if secret_free(row) else None
++    except (ValueError,TypeError,KeyError):
++        return None
++
++
++def matches_carrier(row, seed):
++    value=identity(row)
++    return bool(value and all(value.get(k)==v for k,v in seed.items()) and
++                "launcher_invocation_id" in value and "runtime_commit" not in value)
++
++
++def diagnostic(value):
++    row=verified_projection(value)
++    return row if row is not None and secret_free(row) else None
++
++
++_REASONS={"native-terminal-not-captured","native-stream-not-complete","native-result-unverified",
++          "operator-interrupted","oversized-lines-omitted","stage-record-budget-exhausted",
++          "unrecognized-stage-markers","unpaired-stage-markers","transcript-write-failed",
++          "invalid-pin-or-unsafe-log-state"}
++_COUNTS={"stage_records","omitted_stage_records","unrecognized_markers","oversized_lines",
++         "unpaired_markers","omitted_chunk_digests"}
++_BOOLS={"native_started","native_stream_complete","package_verified"}
++
++
++def coverage(value):
++    if type(value) is not dict or not {"status","scope","native_started","reasons"}<=set(value)<=({"status","scope","reasons"}|_COUNTS|_BOOLS):
++        return None
++    if (value["status"] not in ("complete","degraded","unavailable") or
++            value["scope"] not in ("launcher-boundary","native-terminal-boundary","classified-native-stream") or
++            any(type(value[k]) is not bool for k in _BOOLS&set(value)) or
++            any(type(value[k]) is not int or not 0<=value[k]<=10**15 for k in _COUNTS&set(value)) or
++            type(value["reasons"]) is not list or len(value["reasons"])>len(_REASONS) or
++            any(type(v) is not str or v not in _REASONS for v in value["reasons"]) or
++            (value["status"]=="complete") != (not value["reasons"])):
++        return None
++    return dict(value) if secret_free(value) else None
++
++
++_ALERT_STATES={"submitted","acknowledged","unavailable","failed","unknown","duplicate",
++               "in-flight-or-unknown","state-unavailable","not-requested","semantic-policy-off","global-policy-off"}
++_BACKENDS={"termux-notification","termux-toast","android-bridge","notify-send","none"}
++
++
++def _channel(value,prior=False):
++    if type(value) is not dict or not {"state"}<=set(value)<={"state","backend","coordination","prior","recorded"}:
++        return None
++    if type(value["state"]) is not str or value["state"] not in _ALERT_STATES:
++        return None
++    if "backend" in value and (type(value["backend"]) is not str or value["backend"] not in _BACKENDS):
++        return None
++    if "coordination" in value and value["coordination"] not in ("bound","unverified"):
++        return None
++    state=value['state']
++    if state in ('submitted','acknowledged','unavailable','failed','unknown'):
++        if 'backend' not in value or 'prior' in value or ('recorded' in value and (prior or type(value['recorded']) is not bool)):
++            return None
++    elif state in ('duplicate','in-flight-or-unknown'):
++        if prior or set(value)!={'state','prior'} or (state=='duplicate' and _channel(value['prior'],True) is None) or (state=='in-flight-or-unknown' and value['prior'] is not None):
++            return None
++    elif set(value)!={'state'}:
++        return None
++    return dict(value)
++
++
++def notification(value):
++    if type(value) is not dict or value.get("schema")!="devtool.notification-event.v1":
++        return None
++    if set(value)=={"schema","state"} and value["state"] in ("not-android","state-unavailable","notification-unavailable"):
++        return dict(value) if secret_free(value) else None
++    if (set(value)!={"schema","event_id","channels"} or type(value["event_id"]) is not str or
++            not HEX64.fullmatch(value["event_id"]) or type(value["channels"]) is not dict or
++            set(value["channels"])!={"notifications","toasts"} or
++            any(_channel(v) is None for v in value["channels"].values())):
++        return None
++    return value if secret_free(value) else None
++
++
++def merge_policy(*, admitted, action, selected, approved, expected, acknowledged, remote, ci24):
++    if not any((selected,approved,expected is not None,acknowledged)):
++        return True
++    return bool(admitted and action in ("run","deliver") and selected and remote and ci24 and
++                (not (approved or expected is not None or acknowledged) or
++                 (approved and acknowledged and type(expected) is str and HEX64.fullmatch(expected))))
+diff --git a/builder/ordenator/native_carrier_eor.py b/builder/ordenator/native_carrier_eor.py
+new file mode 100644
+--- /dev/null
++++ b/builder/ordenator/native_carrier_eor.py
+@@ -0,0 +1,86 @@
++"""Canonical inner carrier entrypoint: forward only the supported shared v4.4.0 interface."""
++import argparse
++import hashlib
++import json
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++import zipfile
++
++SHARED = 'afea3204f90e6e1a737ef269b6be1f53adddec739d56e5b67e21393e76ed7f21'
++ACTIONS = ('inspect','check','inventory','policy','capabilities','qualification','recovery-plan','status','report','resume','apply','recover','adopt','deliver','ci','ci24','diagnose','lifecycle')
++
++
++def foreground(argv, **kwargs):
++    """Preserve foreground ownership, relay parent-only cancellation, and wait before cleanup."""
++    import signal, subprocess
++    pending=None;child=None;handlers={}
++    def on_signal(sig, frame):
++        nonlocal pending
++        if pending is None:
++            pending=sig
++            if child is not None and child.returncode is None:
++                try:child.send_signal(sig)
++                except ProcessLookupError:pass
++    try:
++        for sig in (signal.SIGINT,signal.SIGTERM,signal.SIGHUP):handlers[sig]=signal.signal(sig,on_signal)
++        with subprocess.Popen(argv,**kwargs) as child:
++            if pending is not None:
++                try:child.send_signal(pending)
++                except ProcessLookupError:pass
++            rc=child.wait()
++        return 128+pending if pending is not None else (rc if rc>=0 else 128-rc)
++    finally:
++        for sig,handler in handlers.items():signal.signal(sig,handler)
++
++
++def main():
++    # This entrypoint is part of a reviewed, externally authenticated inner archive.
++    p = argparse.ArgumentParser(allow_abbrev=False)
++    p.add_argument('action', choices=ACTIONS)
++    for key in ('repo','primary','runtime','session-id','checks','interval','ci24-checks','predecessor','recovery-artifact','recovery-sha256','preallocation-proof','preallocation-sha256','expected-plan'):
++        p.add_argument('--'+key)
++    for key in ('approve-prepare','approve-apply','approve-recovery','approve-remote','ci24','approve-transition','json','notify','merge-after-ci','approve-merge','acknowledge-base-race'):
++        p.add_argument('--'+key,action='store_true')
++    a=p.parse_args()
++    try:
++        with zipfile.ZipFile(sys.argv[0]) as z:
++            if len(z.namelist()) != 4 or set(z.namelist()) != {'__main__.py','binding.json','launcher.pyz','payload.zip'}:
++                raise ValueError('invalid inner roster')
++            m=json.loads(z.read('binding.json'))
++            raw={n:z.read(n) for n in ('__main__.py','launcher.pyz','payload.zip')}
++        if m['members'] != {n:{'sha256':hashlib.sha256(v).hexdigest(),'size':len(v)} for n,v in raw.items()} or hashlib.sha256(raw['launcher.pyz']).hexdigest()!=SHARED:
++            raise ValueError('inner integrity differs')
++        tmp=os.environ.get('TMPDIR')
++        if not tmp or not Path(tmp).is_absolute(): raise ValueError('TMPDIR required')
++        with tempfile.TemporaryDirectory(prefix='native-carrier-',dir=tmp) as d:
++            for name in ('launcher.pyz','payload.zip'):
++                with open(Path(d)/name,'xb') as f: f.write(raw[name])
++                if (Path(d)/name).read_bytes()!=raw[name]: raise ValueError('staging drift')
++            args=[sys.executable,'-I','-B','-u',str(Path(d)/'launcher.pyz'),a.action,'--package',str(Path(d)/'payload.zip'),'--sha256',m['members']['payload.zip']['sha256'],'--entry',m['entry']]
++            if a.action!='inspect':
++                args+=['--runtime-commit',m['runtime']['commit'],'--runtime-tree',m['runtime']['tree']]
++            for name,value in vars(a).items():
++                if name=='action' or value is None or value is False: continue
++                args.append('--'+name.replace('_','-'))
++                if value is not True:args.append(value)
++            # The carrier is an immediate-parent hop, not a new invocation.
++            # Import only from the just verified exact shared executable.
++            sys.path.insert(0,str(Path(d)/'launcher.pyz'))
++            from devtool import execution_identity as correlation
++            identity=correlation.consume('carrier',package_sha256=m['members']['payload.zip']['sha256'])
++            env=os.environ.copy();env.pop(correlation.ENV,None)
++            if identity is None:
++                return foreground(args,env=env)
++            from contextlib import ExitStack
++            with ExitStack() as stack:
++                try:stack.enter_context(correlation.handoff(env,'carrier',identity))
++                except (OSError,ValueError):env.pop(correlation.ENV,None)
++                return foreground(args,env=env)
++    except KeyboardInterrupt:return 130
++    except (OSError,ValueError,KeyError,TypeError,zipfile.BadZipFile) as e:
++        print('NATIVE_CARRIER_REFUSED: '+type(e).__name__,file=sys.stderr);return 2
++
++if __name__=='__main__':raise SystemExit(main())
+diff --git a/builder/ordenator/package.py b/builder/ordenator/package.py
+--- a/builder/ordenator/package.py
++++ b/builder/ordenator/package.py
+@@ -10,6 +10,7 @@
+ SHARED_EXPANDED = '38cf9e072475a508b90ef0e71f2599a845ef9e237ea398d7f0186526e4fa429f'
+ SHARED_MERGE = 'a4c1d31c778adda49f1c33a5cd3becb770db2c8715e1dcb4d66d607654d5dfe1'
+ SHARED_DELETE = '33d778bf3ef649becaa1dd7fb3bb835057d6258f5fceac155e26156428dfd5b1'
++SHARED_EOR = 'afea3204f90e6e1a737ef269b6be1f53adddec739d56e5b67e21393e76ed7f21'
+ DELETE_PROTOCOL = 'devtool.launcher-delete.v1'
+ MERGE_PROTOCOL = 'devtool.launcher-reviewed-merge.v1'
+ MERGE_ACTIONS = ('inspect','check','inventory','policy','capabilities','qualification','recovery-plan','status','report','resume','deliver','ci','ci24','diagnose','lifecycle')
+@@ -32,7 +33,12 @@
+         m=obj(data['binding.json']); shared=data['launcher.pyz']
+         need(m.get('schema')=='agent.native-implementation-carrier.v1' and set(m)=={'schema','entry','source','runtime','post_tree','members'}, 'unreviewed carrier schema')
+         code=sha(data['__main__.py'])
+-        if code==sha(own_source('ordenator/native_carrier.py')):adapter='standard-v1';actions=ACTIONS;expected_shared=SHARED_EXPANDED
++        if code==sha(own_source('ordenator/native_carrier_eor.py')):
++            expected_shared=SHARED_EOR
++            protocol=obj(inventory(data['payload.zip'])['manifest.json']).get('schema')
++            adapter='reviewed-merge-v1' if protocol==MERGE_PROTOCOL else 'standard-v1'
++            actions=MERGE_ACTIONS if adapter=='reviewed-merge-v1' else ACTIONS
++        elif code==sha(own_source('ordenator/native_carrier.py')):adapter='standard-v1';actions=ACTIONS;expected_shared=SHARED_EXPANDED
+         elif code==sha(own_source('ordenator/native_carrier.py').replace(SHARED_EXPANDED.encode(),SHARED_MERGE.encode())):adapter='reviewed-merge-v1';actions=MERGE_ACTIONS;expected_shared=SHARED_MERGE
+         elif code==sha(own_source('ordenator/native_carrier.py').replace(SHARED_EXPANDED.encode(),SHARED_DELETE.encode())):adapter='standard-v1';actions=ACTIONS;expected_shared=SHARED_DELETE
+         elif code==LEGACY_STANDARD_V410:adapter='standard-v1';actions=ACTIONS
+@@ -63,13 +69,14 @@
+         native=obj(d['payloads/'+entry+'/manifest.json']);need(native['source']==source and set(source)=={'repository','branch','source_sha','source_tree'},'native source differs')
+     if adapter!='reviewed-merge-v1':
+         deletion='deletion_contract' in native
+-        need(deletion==(expected_shared==SHARED_DELETE) and (not deletion or native['deletion_contract']==DELETE_PROTOCOL), 'unreviewed deletion carrier pair')
++        need((expected_shared==SHARED_EOR or deletion==(expected_shared==SHARED_DELETE)) and (not deletion or native['deletion_contract']==DELETE_PROTOCOL), 'unreviewed deletion carrier pair')
+     need(set(runtime)=={'commit','tree'} and native['devtool']['source_sha']==runtime['commit'] and native['devtool']['source_tree']==runtime['tree'],'native runtime differs')
+     for value in (source['source_sha'],source['source_tree'],post,runtime['commit'],runtime['tree']):need(isinstance(value,str) and GIT.fullmatch(value),'invalid source/runtime identity')
+     slug=source['repository'];branch=source['branch'];need(isinstance(slug,str) and SAFE.fullmatch(slug) and len(slug.split('/'))==2 and all(x not in ('.','..') for x in slug.split('/')),'invalid repository')
+     need(isinstance(branch,str) and SAFE.fullmatch(branch) and all(x not in ('.','..') for x in branch.split('/')) and branch not in ('main','master'),'invalid feature branch')
+     desc={'adapter':adapter,'actions':list(actions),'entry':entry,'source':source,'post_tree':post,'runtime':runtime,'runtime_compatibility':native['devtool']['runtime_compatibility'],'payload_sha256':sha(data['payload.zip']),'remote_binding':remote}
+     if reviewed is not None:desc['reviewed_merge']=reviewed
++    if expected_shared==SHARED_EOR:desc['eor_profile']='eor-v1'
+     return desc,shared,data['payload.zip']
+ 
+ def manifest(engine, inner, *, reference):
+@@ -78,6 +85,6 @@
+ 
+ def load(raw):
+     data=inventory(raw);m=obj(data['manifest.json']);inner=data['payload/native.pyz'];engine={n:v for n,v in data.items() if n not in MUTABLE}
+-    need(set(engine)=={'__main__.py','ordenator/__init__.py','ordenator/integrity.py','ordenator/package.py','ordenator/runtime.py','ordenator/cli.py','ordenator/native_carrier.py','ordenator/bootstrap.py','ordenator/terminal.py'}, 'outer engine roster differs')
++    need(set(engine)=={'__main__.py','ordenator/__init__.py','ordenator/integrity.py','ordenator/package.py','ordenator/runtime.py','ordenator/cli.py','ordenator/native_carrier.py','ordenator/bootstrap.py','ordenator/terminal.py','ordenator/native_carrier_eor.py','ordenator/eor_projection.py','ordenator/execution_identity.py','ordenator/process_identity.py','ordenator/native_refusal.py'}, 'outer engine roster differs')
+     need(type(m.get('reference')) is bool and m==manifest(engine,inner,reference=m['reference']),'outer manifest or binding differs')
+     return m,engine,inner
+diff --git a/builder/ordenator/terminal.py b/builder/ordenator/terminal.py
+--- a/builder/ordenator/terminal.py
++++ b/builder/ordenator/terminal.py
+@@ -253,8 +253,30 @@
+     need(len(events) >= 2, 'native terminal receipt has no execution boundary')
+     start = json.loads(events[0], object_pairs_hook=unique)
+     end = json.loads(events[-1], object_pairs_hook=unique)
+-    need(start == {'event':'start', 'action':route, 'package_sha256':payload_sha256,
+-                   'coverage':'native-terminal-boundary'} and
++    expected={'event':'start','action':route,'package_sha256':payload_sha256,'coverage':'native-terminal-boundary'}
++    if 'execution_identity' in start or 'execution_identity' in result:
++        from .eor_projection import identity,coverage
++        import stat
++        value=identity(result.get('execution_identity'))
++        need(value is not None and value.get('package_sha256')==payload_sha256 and
++             value==identity(start.get('execution_identity')) and 'launcher_invocation_id' in value and
++             result.get('action')==route and result.get('package_sha256')==payload_sha256 and
++             not result.get('transcript_incomplete'), 'native execution identity differs')
++        for path in (root,log,log.with_suffix('.receipt.json')):
++            st=path.lstat()
++            need(st.st_uid==os.geteuid() and not st.st_mode&0o077 and not path.is_symlink() and
++                 (stat.S_ISDIR(st.st_mode) if path==root else stat.S_ISREG(st.st_mode) and st.st_nlink==1),
++                 'native receipt not private')
++        mode=start.get('coverage')
++        need(mode in ('native-terminal-boundary','classified-native-stream'),'unknown transcript mode')
++        expected.update(coverage=mode,execution_identity=value)
++        c=coverage(result.get('transcript_coverage'))
++        rows=[json.loads(line,object_pairs_hook=unique) for line in events[1:-1]]
++        observed=[row for row in rows if isinstance(row,dict) and row.get('event')=='coverage']
++        need(c is not None and c['status']!='unavailable' and
++             c['scope']==(mode if c['native_started'] else 'launcher-boundary') and
++             observed==[{'event':'coverage',**c}], 'native coverage binding differs')
++    need(start == expected and
+          end == {'event':'finish', 'exit_code':result['exit_code'],
+                  'native_result_verified':result.get('native_result_verified', False)},
+          'native terminal coverage or final receipt differs')

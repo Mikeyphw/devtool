@@ -11,8 +11,7 @@ from pathlib import Path
 from typing import Any
 
 
-PACKAGE = "io.github.mikeceead.devtoolhud"
-DEBUG_PACKAGE = f"{PACKAGE}.debug"
+from .notification_controls import PACKAGE, DEBUG_PACKAGE, clean_package, package_commands
 RECEIVER_CLASS = f"{PACKAGE}.BridgeReceiver"
 ACTION_PREFIX = PACKAGE
 PROTOCOL_VERSION = 1
@@ -30,7 +29,6 @@ DEFAULT_TOKEN_FILE = Path.home() / ".config" / "devtool" / "android-live-hud.tok
 DEFAULT_PACKAGE_FILE = Path.home() / ".config" / "devtool" / "android-live-hud.package"
 DEFAULT_COMPONENT_FILE = Path.home() / ".config" / "devtool" / "android-live-hud.component"
 DEFAULT_DIAGNOSTIC_FILE = Path.home() / ".local" / "state" / "devtool" / "android-hud-bridge-error.log"
-_PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$")
 
 
 @dataclass(frozen=True)
@@ -41,8 +39,7 @@ class AndroidHudEndpoint:
 
 
 def _clean_package(value: str) -> str:
-    clean = str(value or "").strip()
-    return clean if _PACKAGE_RE.fullmatch(clean) else ""
+    return clean_package(value)
 
 
 def _component_package(value: str) -> str:
@@ -133,14 +130,7 @@ class AndroidLiveHudBridge:
 
     @staticmethod
     def _package_commands(package: str, *, allow_privileged: bool = False) -> list[list[str]]:
-        commands: list[list[str]] = []
-        pm_override = os.environ.get("DEVTOOL_ANDROID_PM", "").strip()
-        pm = pm_override or shutil.which("pm") or ("/system/bin/pm" if Path("/system/bin/pm").exists() else "")
-        if pm:
-            commands.append([pm, "path", package])
-        cmd = shutil.which("cmd") or ("/system/bin/cmd" if Path("/system/bin/cmd").exists() else "")
-        if cmd:
-            commands.append([cmd, "package", "path", package])
+        commands = package_commands(package)
 
         # Presentation/read-only package discovery is privilege-passive by
         # default. A future explicit control action may opt into a scoped
@@ -419,3 +409,92 @@ class AndroidLiveHudBridge:
             + " Set DEVTOOL_ANDROID_HUD_COMPONENT to override auto-detection."
         )
         return False
+
+
+def terminal_alert(action: str, invocation: str, event: str, channel: str, *, title: str = "", body: str = "", text: str = "") -> str:
+    """One bounded, token-protected request; no root or replay of uncertain sends.
+
+    Return only fixed states. Never persist broadcast output or credentials.
+    The nonce and event bind a positive ordered-broadcast response to this call.
+    A status request is read-only and may safely fail over to native output.
+    """
+    if action not in {"status", "submit"}:
+        return "unavailable"
+    return _terminal_alert(action, invocation, event, channel, title=title, body=body, text=text)
+
+
+def terminal_ownership(action: str, invocation: str, event: str, channel: str, reservation: str, *,
+                       title: str = "", body: str = "", text: str = "") -> str:
+    """Negotiate native ownership without treating an old receiver as proof.
+
+    Return is allowed only after the native helper was definitely unavailable.
+    The reservation is a private per-event capability, not a RUN authorization.
+    """
+    if action not in {"reserve", "return"} or not isinstance(reservation, str) or not re.fullmatch(r"[0-9a-f]{32}", reservation):
+        return "unavailable"
+    return _terminal_alert(action, invocation, event, channel, reservation=reservation,
+                           title=title, body=body, text=text)
+
+
+def _terminal_alert(action: str, invocation: str, event: str, channel: str, *,
+                    reservation: str = "", title: str = "", body: str = "", text: str = "") -> str:
+    import uuid
+    if (action not in {"status", "submit", "reserve", "return"} or channel not in {"notifications", "toasts"}
+            or not re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{64}", invocation)
+            or not re.fullmatch(r"[0-9a-f]{64}", event)):
+        return "unavailable"
+    # A return can be called only after a bound reservation. Failure to reach
+    # that same receiver cannot prove release; keep its ownership uncertain.
+    unbound = "unknown" if action == "return" else "unavailable"
+    bridge = AndroidLiveHudBridge()
+    am = bridge._am_binary()
+    try:
+        token = bridge.token()
+        explicit = configured_package()
+        component = configured_component() or (f"{explicit}/{RECEIVER_CLASS}" if explicit else active_component())
+        package = _component_package(component)
+        prefix = configured_action_prefix() or package
+    except (OSError, UnicodeError):
+        return unbound
+    if not am or not token or not package or not re.fullmatch(r"[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+", component):
+        return unbound
+    nonce = uuid.uuid4().hex
+    argv = [am, "broadcast", "--user", "0", "-f", "0x20", "-n", component,
+            "-a", prefix + ".ALERT_" + action.upper(), "--ei", "protocol_version", str(PROTOCOL_VERSION)]
+    fields = {"token": token, "run_id": invocation, "event_id": event, "channel": channel, "nonce": nonce}
+    if action in {"reserve", "return"}:
+        fields["reservation_id"] = reservation
+    if action in {"submit", "return"}:
+        fields.update(title=title[:160], body=body[:450], toast=text[:260])
+    for key, value in fields.items():
+        argv += ["--es", key, value]
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, timeout=3, check=False)
+    except FileNotFoundError:
+        return unbound
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    # Only one final, exact result line is accepted. Legacy result=0, arbitrary
+    # accepted/stale codes, unexpected endpoint, or missing binding are not proof.
+    lines = (result.stdout or "").splitlines()
+    responses = [line.strip() for line in lines if line.strip().startswith("Broadcast completed:")]
+    if result.returncode != 0 or len(responses) != 1:
+        return "unknown"
+    expected = {100: "acknowledged", 205: "unavailable", 206: "claimed-unknown", 207: "ready"}
+    if action == "reserve":
+        expected[208] = "native-owned"
+    for code, state in expected.items():
+        if responses[0] == f'Broadcast completed: result={code}, data="alert-v1:{nonce}:{event}:{channel}:{state}"':
+            return state if action == "status" or state != "ready" else "unknown"
+    # A legacy zero-result broadcast has no authenticated ownership response.
+    # Reservation itself cannot emit an alert; allow explicitly uncoordinated
+    # native fallback, never classify it as a bound claim.
+    if action == "reserve" and responses[0] == "Broadcast completed: result=0":
+        return "unavailable"
+    # Explicit old protocol rejection happened before side effects; a legacy
+    # unacknowledged response is ambiguous for submit, never positive evidence.
+    if responses[0] in {'Broadcast completed: result=202, data="unknown-action"',
+                         'Broadcast completed: result=201, data="invalid-token"',
+                         'Broadcast completed: result=204, data="unsupported-protocol"'}:
+        return unbound
+    return "unknown"

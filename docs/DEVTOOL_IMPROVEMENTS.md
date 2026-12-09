@@ -1797,3 +1797,257 @@ verification and committed continuation are part of the same path. See
 The deletion-capable shared reader is a private candidate; historical shared
 carrier authority still refuses deletion packages until separately admitted.
 NLS02 is not an operator delivery or consumer application.
+
+### EOR05 — bounded CI24 observation and failure reconciliation
+
+DT-20261208-03: automatic PR registration retains a source/workflow/PR-bound
+pending receipt with a fixed 1,800-second absence horizon. Existing pending
+contexts are re-observed without dispatch or guessed run selection. Only a
+verified recently completed successful run with all required job proofs and a
+strict subset of authenticated digest-bearing artifact metadata may wait for
+publication (300 seconds from the first authenticated completion timestamp).
+The exact run/attempt, previously observed artifact IDs/digests and deadline
+are preserved; incompatible evidence, missing/invalid digests, expiry, and
+terminal remote failure refuse. Every final archive still requires independent
+verification. Manual and PR polling share the bounded observation loop; typed
+read-only gateway failures have a three-consecutive-failure budget. Auth,
+permission, rate-limit, connection and hard evidence failures do not retry.
+Historical receipt bytes and proof remain intact on conflicting adoption; a
+fresh failed observation never projects an old success as fresh verification.
+
+DT-20261209-03 (interrupted delivery-observer RUN retirement) remains a separate
+native proof obligation: exact historical runtime/command authority and
+session-bound reconciliation are required before retiring an owner RUN. This
+change does not bypass the existing recovery refusal or infer an exit status.
+Private source qualification only; native package, hosted CI/CI24, owner/device
+and release gates are deferred until the requested cumulative delivery.
+
+### EOR06 — opt-in guarded merge continuation
+
+DT-20261208-MERGE-AFTER-CI: the native Launcher can select the existing guarded
+merge lane after independently observed required CI and exact CI24. The first
+invocation requests exact-plan review; a separately approved matching digest
+and base-race acknowledgement are required before any merge write. Original
+intents are reconciled, not replayed. Bounded postmerge push-policy observation
+stops on changed identity or terminal failure. General remote approval does
+not grant merge authority. See [merge delivery](launcher-v4/MERGE_DELIVERY.md).
+Private cumulative source; installed runner/carrier and hosted acceptance
+remain independent and deferred.
+
+### EOR07 — versioned execution identity (native/shared source)
+
+DT-20261208-04: `devtool.execution-identity.v1` associates a fresh invocation
+with a verified Launcher handoff, native runtime commit/tree and exact CLI
+producer bytes. The child RUN retains its own ID and records the exact
+command digest and native stage. Native results, Launcher transcripts and
+receipts, EXO observations and native RUN/log summaries carry the correlation
+without changing authoritative transaction, session or provider identities.
+An optional parent-bound carrier invocation/job identity can be consumed by a
+compatible Launcher. Handoffs are short-lived, private, one-shot and checked
+against the immediate parent's process start token; ambient IDs, invalid
+files, replay and contradictory package/command/producer identities do not
+establish correlation. An unavailable diagnostic binding does not authorize
+mutation, replay, terminalization or success. No arbitrary arguments or
+credentials are persisted by the identity transport.
+
+Historical Launcher builds remain readable and native result v1 keeps its
+original envelope. Installed Ordenator 4.1.9 does not emit this versioned
+handoff or preserve its fields in the allowlisted projection; a separately
+qualified runner/carrier successor is required for end-to-end correlation.
+EOR08 owns read-only log discovery and index references; EOR09 owns early
+refusal and complete stage coverage. DT-20261209-03 remains separately open:
+new producer metadata does not retroactively attest the old interrupted RUN.
+No historical receipt, RUN or transaction is rewritten by this milestone.
+
+### EOR08 — centralized read-only log discovery and indexing
+
+DT-20261208-04: `devtool logs list` now presents a bounded diagnostic index
+across existing native logs (including the default Launcher-native state),
+Launcher transcripts/receipts, native lifecycle journals/history, Ordenator
+carrier reports, projected runner receipts and tmux job/completion references.
+Rows show producer, record kind, binding state and allowlisted identities.
+The native transaction, session, RUN, CI24 run/attempt and carrier identities
+remain distinct. An old carrier report is linked only by an exact match with
+an independently enumerated Launcher receipt; matching package hashes or
+nearby times do not establish correlation. An old runner without correlation
+remains explicitly unlinked. No original journals or logs are moved, copied,
+rewritten, pruned or promoted into authorization evidence.
+
+`devtool logs open correlation:<32-lowercase-hex-id>` selects matching native
+logs or Launcher transcripts. Multiple matches require a deliberate selection;
+noninteractive ambiguity refuses. `logs latest` remains the native text-log
+route, and `logs tail` retains active native RUN lock authority. Relocated
+active logs require an exact RUN header rather than basename inference.
+Private carrier records (especially tmux jobs containing argv) are metadata
+references, not automatic raw-output selections.
+
+Default discovery uses the XDG state home. `DEVTOOL_XDG_DIR` isolates the
+native state by default; explicitly set `DEVTOOL_LOG_INDEX_STATE_HOME` to an
+absolute, canonical state home to include the other producer roots. Native
+log/projection/history overrides remain supported. Invalid relative standard
+XDG homes are ignored; invalid explicit index homes are reported and not
+searched. No inferred shared Android storage is scanned when local records
+are available. The index bounds directory and metadata reads (2,048 entries
+per directory, 8,192 across cross-layer scans, 8 MiB per JSON document and
+32 MiB total metadata); incomplete discovery is explicitly reported. Linked,
+non-regular, malformed, conflicting or oversized private metadata is not
+trusted. The reader does not create storage or expose job arguments, raw
+receipt payloads, arbitrary referenced paths or credentials. This diagnostic
+view does not attest success or authorize recovery. Existing shared runner
+4.1.9 remains unchanged; end-to-end successor identity and physical Android
+frontend acceptance remain separate. EOR09 owns transcript coverage.
+
+### EOR09 — complete classified Launcher transcript coverage
+
+Execution invocations allocate a private transcript before package validation
+when the requested digest is well-formed and the log state is safely separate
+from target, primary and runtime paths. The start digest is the requested
+pin, not proof of package verification. Package validation, authorization,
+runtime preflight, native setup, dispatch and readback have explicit bounded
+begin/end/refusal records. Pre-native refusals do not imply native execution
+or authorize recovery; inspection remains read-only.
+
+Captured stage markers are recognized independently of the bounded 2 MiB /
+1,024-row chunk digest budget. Only fixed native live-stage labels are retained
+(up to 4,096 marker records); the full captured stream count and digest remain
+independent. Oversized lines, malformed/unrecognized markers, marker budget
+exhaustion, unmatched boundaries, interruption and unavailable native result
+are explicitly accounted for. A durable `coverage` event before the existing
+`finish` event and `transcript_coverage` in the receipt distinguish classified
+coverage from raw stream completeness. No arbitrary stdout is persisted.
+Observed markers do not grant native execution or recovery authority.
+
+True-terminal mode preserves the native terminal and reports degraded
+native-stream coverage rather than claiming an intercepted transcript. The receipt is published exclusively after file fsync and followed by directory
+fsync; failed publication does not expose a partial JSON receipt. Log write
+failures report incomplete coverage without rewriting a native result or exit
+code. Legacy start and finish shapes are retained when no execution
+identity is supplied; the EOR07 identity-bearing start still requires a
+compatible Ordenator successor. No carrier admission, physical Android
+acceptance or operator package qualification is implied.
+
+### EOR10 — native refusal diagnostics
+
+Forward native guards use the immutable `devtool.native-refusal.v1` vocabulary
+from `devtool.native_refusal`. The fixed diagnostic describes a code, stage,
+classification, required approval (if applicable), retryability, terminality,
+remediation and a bounded typed cause chain. It never authorizes replay or
+asserts mutation, success or qualification. Existing exception inheritance and
+private error messages are retained; the public diagnostic is generated from
+the registered code, never interpolated exception messages. Historical aliases
+remain readable. Unrecognized or legacy child failures are explicitly coarse;
+CI24 reuses the existing native evidence classifier rather than duplicating it.
+
+The forward guard inventory covers package/runtime verification, authorization,
+repository/worktree preparation, RUN ownership and reservations, scoped recovery
+and preallocation, native validation declarations and dependencies, delivery
+journal/intent and CI policy binding, CI24 observation, reviewed merge, and
+shared installation. The native adapter preserves actual exit and recovery
+semantics. The Launcher validates the entire additive diagnostic projection
+before rendering, retains a fixed diagnostic event and exposes a read-only code
+and stage in its log index. Required-CI observation keeps its older child-failure
+alias while reporting the exact bound observation separately. Older native
+subprocesses without a typed result remain coarse; their retained native evidence
+is authoritative. The historical installed executable verifier accepts earlier
+module inventories without requiring the new diagnostic module; current builds
+must include it. The source-bound regression inventory prohibits untyped guards
+in the migrated forward modules.
+
+The separately pinned Ordenator 4.1.9 carrier does not admit the inherited
+identity-bearing Launcher receipt; compatible carrier projection, legacy
+subprocess detail where no machine result exists, owner recovery of the
+historical RUN and physical Android acceptance remain independent obligations.
+No automatic recovery or retry, permission change, or remote mutation is enabled
+by a diagnostic. This is a cumulative private source checkpoint, not carrier
+admission or a qualified operator delivery.
+
+## EOR11 — Centralized notification broker
+
+Native apply, the native Termux chroot parent, and explicit shared Launcher
+completion use the native-owned `notification_broker` and the same semantic
+policy vocabulary and independent user-global `off/on/auto` controls. The
+Launcher owns the final toast when `--notify` is explicitly requested on native
+Termux; the forward native child's toast is disabled, not its separate HUD or
+system notification. Chroot apply keeps its existing single parent owner.
+Private, atomic per-invocation/channel claims precede submission; interrupted
+claims are retained and are not silently replayed. New invocations have new
+identities. Receipts contain fixed states, backend and opaque event identity,
+not message or raw argv. Results are included in retained native/chroot logs and
+Launcher receipts/transcripts. No helper exit changes the primary result. Helper
+success is submission, not device display proof. Existing companion detection
+suppression is reported as unverified. Desktop live HUD remains a separate
+transient projection using the same bounded helper transport. Fixed Android
+notification ID, actual companion ownership/readiness and Android acceptance
+remain EOR12 work. Immutable historical carriers require separate admission;
+no source-only milestone qualifies the final cumulative operator package.
+
+
+## EOR12 — Android notification isolation and verified fallback
+
+The EOR11 private broker now uses a full event digest as the Termux:API tag, and the companion uses run-qualified tags for HUD notifications. A token-protected ordered broadcast negotiates event/channel-specific readiness and ownership with a per-call nonce; legacy acknowledgement, installation and ambient run flags cannot suppress native output. The native broker's durable per-channel claim covers negotiation, submission and bounded fallback; uncertainty is retained without replay. The companion commits a claim before sending and records acknowledged submission, not physical display. Exact apply-completion toast identity is shared with the HUD, without suppressing unrelated semantic events. Global controls remain independent of the companion's own HUD policy.
+
+No local Gradle or device operation is implied. Legacy/unbound HUD alerts may coexist with native fallback; actual Android and hosted app qualification and compatible carrier admission remain separate. See `DEVTOOL_NOTIFICATION_CONTROLS.md`.
+
+### EOR13 — reviewed source-only hosted qualification reuse
+
+An optional `config/delivery-source-reuse.json` enrolls a repository and eligible source-only gates. The native observer continues to require the exact postmerge push roster and successful provider checks; neither this policy nor its proof replaces CI24, signing, release, or device gates. Without enrollment the existing policy path is unchanged. A candidate cannot enroll or modify its own reuse policy: the exact policy and workflow bytes must already be separately reviewed on the base. Policy version 1 binds `repository`, immutable `repository_id`, `base_branch`, and `gates`. Each gate binds `id`, `workflow_id`, `workflow_name`, `workflow_path`, `workflow_sha256`, `job`, `step`, `producer_sha256`, a pinned OCI `image` manifest reference and `image_id` config digest, literal `argv`, `scope` (`linux/amd64`), and `input_contract` (`reviewed-tree-only-offline-no-clock-history-event-or-secrets-v1`).
+
+Review the full workflow and installed producer/dependency closure before enrolling. Install the pinned runtime outside the checkout; use full history and an exact synthetic PR merge checkout. The mandatory step is `python3 -I -B -m devtool.source_reuse --gate GATE --proof "$RUNNER_TEMP/source-reuse.json"`, with read-only `GH_TOKEN` scoped to the step. A subsequent SHA-pinned upload-artifact action must upload `${{ runner.temp }}/source-reuse.json` as `devtool-source-reuse-GATE-${{ github.run_id }}-${{ github.run_attempt }}`, with `if-no-files-found: error`. The workflow has a single required job, literal PR and push branch triggers, pinned actions and read-only permissions. Enrollment reviews the whole workflow, including checkout, runtime installation, test roster and image provenance. Do not enroll tests dependent on ambient time, history, ref, event, secrets, host state or mutable external inputs; container restrictions alone do not prove arbitrary tests deterministic. The capsule exports verified tracked regular blobs only, rejects unsupported links/gitlinks or archive rewrites, normalizes modes/timestamps, and runs the digest-bound image offline, non-root and read-only. The immutable hosted artifact is the durable proof; native observation reauthenticates it on each read rather than treating a cached summary as authority.
+
+The required push job still executes. Only a successful exact original PR attempt with a uniquely associated merged PR, identical tested checkout tree and exact parents, reviewed workflow and capsule, and verified artifact may avoid repeating the capsule. Missing, expired, ambiguous or changed evidence runs the capsule freshly if the policy remains reviewed; an unreviewed policy refuses qualification. Squash/rebase or non-merge pushes execute freshly rather than inheriting PR evidence. Native observation reports `TREE_EQUIVALENT_REUSED`, `EXACT_COMMIT_QUALIFIED` (for the executed source gate only), or `FRESH_VALIDATION_REQUIRED`; all other required checks retain their independent decisions. No existing repository or signing workflow is enrolled by this source change. Actual hosted OCI execution, consumer enrollment and measured production savings require separate acceptance.
+
+
+## EOR14 — native milestone disposition gate
+
+DT-20261121-08: source implementation only; installed operator acceptance pending. The enrolled repository must append a reviewed preimage-bound record with issue dispositions, regression source hashes, roadmap and an improvements update or explicit deferral. Native Launcher preflight checks the exact proposed package before preparation or testing; the native commit path rechecks after before-commit hooks and verifies committed bytes. Existing native history retains the observations; CI only reads. The gate does not certify execution of referenced tests or external acceptance. Existing history remains unchanged. EOR15 interrupted observer recovery, EOR16 legacy subprocess diagnostics, EOR17 legacy notification ownership, EOR18 compatible carrier and EOR19 cumulative qualification remain open. See `docs/DEVTOOL_MILESTONE_LEDGER.json`.
+
+## EOR15 — Exact interrupted CI observation recovery
+
+DT-20261209-03: the native CLI captures a typed, observation-only dispatch binding for an exact `delivery session ci` invocation when the canonical journal and source already prove the prior push and PR creation. Insufficient proof does not prevent ordinary observation. A later recovery plan requires a dead owner, unchanged source and stable non-observation session evidence, no competing live RUN or native effects, and an exact catalog/session digest. A narrowly reviewed legacy route requires the original native execution identity, pinned producer commit/tree/CLI bytes and both exact command digests; an old operation digest or resumable delivery session alone is insufficient. The native reservation, existing journal lock and catalog CAS protect the approved reconciliation. The original RUN is retained as interrupted with unknown exit status; neither the session nor Git changes, no provider operation is replayed, and CI success is never inferred. Repeating the same reviewed reconciliation is idempotent. The successor Launcher can use this native proof independently of its apply approval. Historical pre-EOR07 dispatch provenance is unavailable for the original HookLab incident, so that incident remains open; no owner-host state is changed by this source milestone. Carrier and installed native acceptance remain pending.
+
+
+### EOR16 — Legacy subprocess diagnostic propagation
+
+Forward direct native CLI processes exchange a private, invocation-bound diagnostic record independently of stdout/stderr, including terminal and nested M5 execution. The parent verifies the exact invocation, nonce, exit and bounded typed refusal before projection; raw messages never confer recovery authority. Historical immutable non-emitting runtimes retain generic failure reporting. Compatible carrier admission and final operator acceptance remain pending; EOR17 is next.
+
+### EOR17 — Companion terminal notification ownership
+
+DT-20261208-07: exact apply-completion event and channel ownership is shared by the compatible companion and native fallback. Native `on` prefers native delivery when unclaimed, but does not duplicate a previously claimed companion event; `auto` retains companion-first delivery. Reservations are durable and can return only after definite native backend unavailability, with an exact reservation ID. Delayed legacy HUD terminal updates share the claim; historical pre-send toast markers are uncertain, not successful display proof. Existing independent HUD progress and explicit toast requests remain separate. Older immutable APKs without the ownership protocol retain native fallback with unverified coordination; distinct unbound app launch identities are not guessed or suppressed. Real hosted Android build/instrumentation, device and carrier acceptance remain pending. Continue EOR18.
+
+
+### EOR18 — compatible common Ordenator candidate (private)
+
+The installed/common authority remains unchanged. The staged v4.1.10 common
+runner, builder and foundation are reproducible from the exact committed
+v1.135 predecessors and the exact cumulative EOR shared executable using
+`tools/ordenator_eor18/build_candidate.py` and `common.patch`. The private
+profile JSON explicitly records **PENDING** admission; it cannot grant a
+permission or replace an independently verified committed baseline. Historical
+adapters and embedded reference payload remain byte-identical. The new native
+author accepts the EOR reader only through separately reviewed additive common
+authority and exact runtime shared-build reproduction. No per-project engine
+substitution or native mutation path is introduced.
+
+The candidate transports bound carrier/Launcher/native invocation identities,
+verified transcript coverage, typed native diagnostic causes, and fixed
+notification outcomes. Read-only indexing rejects conflicting carrier identities
+and can link exact durable refusals. Guarded merge selectors remain independent
+of ordinary approval defaults; notification selection is explicit.
+
+Local evidence covers actual apply and continued same native session, real tmux
+detached refusal with verified job identity and bounded copy, guarded command
+syntax using real Zsh, historical carrier behavior, and structural deletion and
+reviewed two-parent merge adapter checks. Native provider writes, full common
+successor admission, full terminal-fidelity campaign on the final operator,
+physical Android and hosted acceptance remain separate. Complete the common
+qualification and committed admission as an EOR19 prerequisite; do not install
+or deliver the private candidate directly. Preserve the original historical
+RUN provenance refusal and immutable companion limitations.
+
+
+### EOR19 — Cumulative integration and receipt portability
+
+- New finding DT-20261209-RECEIPT-HARDLINK: avoid unconditional `os.link` in transcript and legacy diagnostic publication; use atomic no-replace native rename or exclusive link and fail closed without either.
+- Preserve prior common recipe bytes; exact portable candidate remains pending admission. Exercise deletion rollback, reviewed two-parent import, runner installation and upgrade; retain historical adapter identity.
+- Cumulative source qualification is not final operator, CI24, hosted OCI, Android or release acceptance. No production common authority change.
+- DT-20261209-PORTABLE-CARRIER-PIN: pin the exact derived inner bootstrap digest together with the portable shared reader; a real detached tmux regression exposed the mismatch. Preserve old recipe.

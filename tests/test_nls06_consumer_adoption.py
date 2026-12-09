@@ -124,18 +124,31 @@ def test_default_runner_false_permissions_are_explicit(assets, tmp_path):
 
 
 @pytest.mark.parametrize('case,expected', [('pass', 0), ('fail', 1), ('empty', 1), ('skip', 1)])
-def test_forward_unittest_native_sibling_imports(tmp_path, monkeypatch, case, expected):
+@pytest.mark.parametrize('nested_target', [False, True])
+def test_forward_unittest_native_sibling_imports(tmp_path, monkeypatch, case, expected, nested_target):
     import os
     from devtool.artifact_tests import run_artifact_tests
     root = tmp_path / 'repo'
     root.mkdir()
-    (root / '.devtool.toml').write_text('[project]\nrunner = "python"\n')
+    manifest = {}
+    if nested_target:
+        target = root / 'app' / 'Android'
+        target.mkdir(parents=True)
+        (root / '.devtool.toml').write_text(
+            '[project]\nrunner = "python"\n[targets.mobile]\nrunner = "android"\nroot = "app/Android"\n')
+        manifest['target'] = 'mobile'
+        from devtool.artifact_tests import _load_validation_config
+        from pathlib import Path
+        assert Path(_load_validation_config(root, manifest).project_root) == target
+    else:
+        (root / '.devtool.toml').write_text('[project]\nrunner = "python"\n')
     qa = root / 'qa'
     qa.mkdir()
     (qa / 'local_helper.py').write_text('VALUE = 17\n')
     bodies = {'pass': ' self.assertEqual(VALUE, 17)', 'fail': ' self.assertEqual(VALUE, 18)',
               'empty': '', 'skip': ' self.skipTest("fixture")'}
-    source = 'import unittest\nfrom local_helper import VALUE\n'
+    source = ('import unittest\nfrom pathlib import Path\nfrom local_helper import VALUE\n'
+              'assert Path.cwd() == Path(__file__).resolve().parents[1]\n')
     if case != 'empty':
         source += 'class Test(unittest.TestCase):\n def test_value(self):\n ' + bodies[case] + '\n'
     (qa / 'test_value.py').write_text(source)
@@ -144,7 +157,8 @@ def test_forward_unittest_native_sibling_imports(tmp_path, monkeypatch, case, ex
     monkeypatch.setenv('PYTHONPATH', str(tmp_path / 'existing'))
     argv = ['python3', '-B', '-c', package.UNIT_BOOT, 'qa/test_value.py']
     declaration = {'id': 'forward-unittest-1', 'runner': 'python', 'required': True, 'command': argv}
-    results, _ = run_artifact_tests(root, {'validation': {'tests': [declaration]}})
+    manifest['validation'] = {'tests': [declaration]}
+    results, _ = run_artifact_tests(root, manifest)
     assert len(results) == 1 and results[0].returncode == expected, results
     assert results[0].argv == argv and not results[0].skipped
     assert os.environ['PYTHONPATH'] == str(tmp_path / 'existing')
@@ -175,3 +189,25 @@ def test_forward_import_scope_is_exact_and_refuses_links(tmp_path, monkeypatch):
     (qa / 'test_value.py').symlink_to(outside)
     with pytest.raises(ValueError, match='non-symlink'):
         _declared_test_environment(root, root, declaration, env)
+
+
+def test_forward_unittest_explicit_nested_cwd_refused_and_normal_command_preserved(tmp_path, monkeypatch):
+    from devtool.artifact_tests import run_artifact_tests
+    root = tmp_path / 'repo'
+    target = root / 'app' / 'Android'
+    target.mkdir(parents=True)
+    (root / '.devtool.toml').write_text(
+        '[project]\nrunner = "python"\n[targets.mobile]\nrunner = "android"\nroot = "app/Android"\n')
+    (root / 'qa').mkdir()
+    (root / 'qa/test_value.py').write_text('import unittest\nclass Test(unittest.TestCase):\n def test_ok(self): pass\n')
+    monkeypatch.setenv('XDG_STATE_HOME', str(tmp_path / 'state'))
+    monkeypatch.setenv('DEVTOOL_XDG_DIR', str(tmp_path / 'native-state'))
+    command = ['python3', '-B', '-c', package.UNIT_BOOT, 'qa/test_value.py']
+    declaration = {'id': 'forward-unittest-1', 'runner': 'python', 'required': True,
+                   'command': command, 'cwd': str(target)}
+    with pytest.raises(ValueError, match='exact repository root'):
+        run_artifact_tests(root, {'target': 'mobile', 'validation': {'tests': [declaration]}})
+    ordinary = {'id': 'ordinary', 'runner': 'python', 'required': True,
+                'command': ['python3', '-B', '-c', 'from pathlib import Path; assert Path.cwd().name == "Android"']}
+    results, _ = run_artifact_tests(root, {'target': 'mobile', 'validation': {'tests': [ordinary]}})
+    assert len(results) == 1 and results[0].returncode == 0 and not results[0].skipped

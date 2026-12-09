@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests._chroot_planning import chroot_planning_provider
+
 from tests._compat import portable_shell_argv
 
 from devtool.models import CommandSpec, ProjectConfig
@@ -15,6 +17,7 @@ from devtool.termux_chroot_runner import ChrootIdentity, wrap_specs_for_termux_h
 
 
 class TermuxHostChrootEnvironmentTests(unittest.TestCase):
+    @chroot_planning_provider()
     def test_resource_environment_is_exported_inside_chroot(self) -> None:
         spec = CommandSpec(
             "android-validation-build",
@@ -43,6 +46,7 @@ class TermuxHostChrootEnvironmentTests(unittest.TestCase):
         self.assertIn("DEVTOOL_MAX_WORKERS=1", command)
         self.assertIn("GRADLE_USER_HOME=/home/mike/.gradle", command)
 
+    @chroot_planning_provider()
     def test_termux_cache_paths_are_translated_for_chroot_execution(self) -> None:
         termux_home = "/data/data/com.termux/files/home"
         spec = CommandSpec(

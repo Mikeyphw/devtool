@@ -7,6 +7,7 @@ RUN retirement. Missing proof is a refusal, never absence inferred from a log.
 from __future__ import annotations
 
 from .launcher_validation_contract import MAX_NATIVE_RECOVERY_ARCHIVE_BYTES
+from .native_refusal import ClassifiedRefusal, SPECS
 
 import hashlib
 import io
@@ -20,8 +21,12 @@ from typing import Any
 from zipfile import ZipFile, BadZipFile
 
 
-class PreallocationRefusal(RuntimeError):
+class PreallocationRefusal(ClassifiedRefusal, RuntimeError):
     """Stable, non-secret native reason for a rejected proof."""
+
+    def __init__(self, message):
+        code = message if type(message) is str and message.startswith('PREALLOCATION_') and message in SPECS else None
+        super().__init__(message, code=code)
 
 
 def _need(ok: bool, code: str) -> None:

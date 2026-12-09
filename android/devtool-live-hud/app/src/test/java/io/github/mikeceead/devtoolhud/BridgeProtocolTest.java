@@ -24,6 +24,19 @@ public final class BridgeProtocolTest {
     }
 
     @Test
+    public void alertProtocolAndFullRunTagStayDistinct() {
+        String packageName = "io.github.mikeceead.devtoolhud.debug";
+        assertTrue(BridgeProtocol.isExpectedAction(packageName, packageName + ".ALERT_STATUS"));
+        assertTrue(BridgeProtocol.isExpectedAction(packageName, packageName + ".ALERT_SUBMIT"));
+        assertFalse(BridgeProtocol.isExpectedAction(packageName, "io.github.mikeceead.devtoolhud.ALERT_SUBMIT"));
+        assertEquals(RunIdentity.notificationId("Aa"), RunIdentity.notificationId("BB"));
+        assertFalse(RunIdentity.notificationTag("Aa").equals(RunIdentity.notificationTag("BB")));
+        assertEquals(205, BridgeProtocol.RESULT_ALERT_UNAVAILABLE);
+        assertEquals(206, BridgeProtocol.RESULT_ALERT_CLAIMED_UNKNOWN);
+        assertEquals(207, BridgeProtocol.RESULT_ALERT_READY);
+    }
+
+    @Test
     public void protocolResultCodesStayStable() {
         assertEquals(1, BridgeProtocol.VERSION);
         assertEquals(100, BridgeProtocol.RESULT_ACCEPTED);

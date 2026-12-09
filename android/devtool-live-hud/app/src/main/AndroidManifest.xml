@@ -127,6 +127,10 @@
                 <action android:name="${applicationId}.FAIL" />
                 <action android:name="${applicationId}.CANCEL" />
                 <action android:name="${applicationId}.TOAST" />
+                <action android:name="${applicationId}.ALERT_STATUS" />
+                <action android:name="${applicationId}.ALERT_SUBMIT" />
+                <action android:name="${applicationId}.ALERT_RESERVE" />
+                <action android:name="${applicationId}.ALERT_RETURN" />
             </intent-filter>
         </receiver>
 

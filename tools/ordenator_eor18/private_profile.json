@@ -1,0 +1,34 @@
+{
+  "admission": "PENDING",
+  "assets": {
+    "builder": {
+      "sha256": "cc1d546fc4b648c8f36adf9afd9b5f7b23bed6513c43e58cd4b7b0bacc2a6b4f",
+      "size": 53907
+    },
+    "foundation": {
+      "sha256": "b368568a7ef5ad27303c7b9db1305e04bfc72473648ed67678bbe50d2a662d85",
+      "size": 101799
+    },
+    "runner": {
+      "sha256": "a9bbe25052d2e3665e7f2813cb5312bd135eb792f9bb90353803bff60ed35cc9",
+      "size": 62862
+    }
+  },
+  "patch_sha256": "4dc074b3c5ca6e9bc52c9fb696fb2782d03a51c0ea50ed008c592d7212fd8d0d",
+  "predecessors": {
+    "builder": [
+      "showcase-v410-tmux-builder.pyz",
+      "ed2e6f9cc606d98842473f0e3d9f1279cc8b82ee23d5a3e3ec5443add8c0d8cc"
+    ],
+    "foundation": [
+      "showcase-v410-tmux-reference.pyz",
+      "88afb42a586e69f62ba38fd629cc5c6fea550bc2771587d1ea4d72937f75b1f7"
+    ],
+    "runner": [
+      "ordenator-runner-v4.1.9.pyz",
+      "896df3ecc7da58ac7021d45ef1dd8103d3e945e31ebfd5fde2f87804a0fbcfc0"
+    ]
+  },
+  "schema": "agent.ordenator.eor-private-candidate.v1",
+  "shared_sha256": "afea3204f90e6e1a737ef269b6be1f53adddec739d56e5b67e21393e76ed7f21"
+}

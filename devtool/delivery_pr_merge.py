@@ -10,6 +10,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import quote
 import re
+from time import sleep as _postmerge_sleep
 
 from . import delivery_session as journal
 from .delivery_github import _checked, _remote_head, observe_ci
@@ -228,7 +229,11 @@ def _postmerge(client, binding, proof, root):
     required = push_policy['required'] if push_policy is not None else policy.workflow_ids
     source = {**binding, 'head_sha': proof['merge_commit'], 'head': binding['base'],
               'head_repository': binding['repository']}
+    exact_rows = {}
+    pending_states = ('queued','in_progress','waiting','pending','requested')
     def validate(row):
+        if not isinstance(row, dict):
+            return None
         # Require explicit provider repository, event and attempt provenance.
         repo = row.get('repository') or {}; head_repo = row.get('head_repository') or {}
         if (repo.get('full_name') != binding['repository'] or head_repo.get('full_name') != binding['repository']
@@ -237,15 +242,29 @@ def _postmerge(client, binding, proof, root):
         if push_policy is not None and (repo.get('id') != proof['repository_id'] or
                                         head_repo.get('id') != proof['repository_id']):
             return None
-        return _ci_candidate(row, source, None, None)
+        candidate = _ci_candidate(row, source, None, None)
+        if candidate is not None:
+            exact_rows[(candidate['id'], candidate['attempt'], candidate['workflow_id'])] = candidate
+        return candidate
     records = []
-    for workflow_id in required.values():
+    pending = {}
+    for name, workflow_id in required.items():
         rows = client.exact_workflow_runs(binding['repository'], workflow_id, proof['merge_commit'], binding['base'], event='push')
-        if len(rows) == 1:
+        if isinstance(rows, list) and not rows:
+            pending[name] = 'policy-workflow-mismatch'
+        elif isinstance(rows, list) and len(rows) == 1:
             row = validate(rows[0])
-            if row is not None:
+            if row is not None and row['name'] == name and row['workflow_id'] == workflow_id:
                 records.append(row)
+    exact_rows.clear()
     evidence = verify_exact_attempts(client, binding['repository'], records, required, validate_run=validate)
+    for row in records:
+        matched = exact_rows.get((row['id'], row['attempt'], row['workflow_id']))
+        if (row['status'] in pending_states and matched is not None
+                and matched['status'] in pending_states):
+            pending[row['name']] = 'run-not-successful'
+    bindings = {row['name']: {'run_id': row['id'], 'attempt': row['attempt'],
+                              'workflow_id': row['workflow_id']} for row in records}
     # Recheck the exact inventory after observing attempts; never promote a
     # historical attempt or newly ambiguous registration. Absent policy can
     # produce read-only observations but never a push-policy qualification.
@@ -258,18 +277,39 @@ def _postmerge(client, binding, proof, root):
                 latest[0].get('id'), latest[0].get('run_attempt'), latest[0].get('status'), latest[0].get('conclusion')) == (
                 row['run_id'], row['attempt'], 'completed', 'success')
         qualified = qualified and load_push_policy(root, binding, policy, client) == push_policy
+    # An enrolled source-only gate must prove its own executed/reused capsule.
+    # Provider push success remains mandatory and is never fabricated by reuse.
+    from .source_reuse import observe as observe_source_reuse
+    reuse = observe_source_reuse(root, client, binding, proof, push_policy, evidence)
+    if reuse is not None:
+        qualified = qualified and reuse['qualified']
+    # Retry only a genuinely absent registration or a still-pending exact
+    # run. Unknown identity, ambiguous inventories, completed failure, job
+    # failures, provider errors and policy drift require explicit inspection.
+    retryable = bool(push_policy is not None and not qualified and evidence['issues']
+                     and all(pending.get(issue['workflow']) == issue['reason']
+                             for issue in evidence['issues']))
     return {'state': 'POSTMERGE_PUSH_OBSERVED' if evidence['verified'] else 'POSTMERGE_PUSH_PENDING',
             'push_workflows_verified': evidence['verified'], 'exact_run_evidence': evidence,
-            'postmerge_policy': push_policy, 'postmerge_policy_qualified': qualified}
+            'postmerge_policy': push_policy, 'postmerge_policy_qualified': qualified,
+            **({'source_reuse': reuse} if reuse is not None else {}),
+            'postmerge_retryable': retryable, 'postmerge_run_bindings': bindings,
+            'postmerge_observation': ('qualified' if qualified else 'pending' if retryable else
+                                      'policy-absent' if push_policy is None else 'not-qualified')}
 
 
 def run(operation, sid, root, *, approved=False, expected_plan=None, acknowledge_base_race=False,
-        auth='auto', state_root=None, client=None, progress=None, display=False, durable=False):
+        auth='auto', state_root=None, client=None, progress=None, display=False, durable=False,
+        postmerge_checks=1, postmerge_interval=8):
     """Explicit continuation of an existing native session, not an apply route.
 
     Read-only routes never create a durable execution journal. The existing
     merge intent journal remains the sole write/recovery authority.
     """
+    _require(type(postmerge_checks) is int and 1 <= postmerge_checks <= 60
+             and type(postmerge_interval) is int and 1 <= postmerge_interval <= 120
+             and (operation == 'postmerge' or postmerge_checks == 1),
+             'Invalid bounded postmerge observation')
     root = Path(root)
     binding, record = _binding(sid, root, state_root)
     from .launcher_v4_lifecycle_graph import build_merge_continuation
@@ -290,7 +330,8 @@ def run(operation, sid, root, *, approved=False, expected_plan=None, acknowledge
         obs.observed('session', metadata={'session_id': sid, 'commit': binding['head_sha']})
         result = _run(operation, sid, root, binding, record, approved=approved,
                       expected_plan=expected_plan, acknowledge_base_race=acknowledge_base_race,
-                      auth=auth, state_root=state_root, client=client, progress=on_progress, obs=obs)
+                      auth=auth, state_root=state_root, client=client, progress=on_progress, obs=obs,
+                      postmerge_checks=postmerge_checks, postmerge_interval=postmerge_interval)
         ok = (result['state'] == 'MERGED_VERIFIED' or
               operation == 'postmerge' and result.get('postmerge_policy_qualified') is True or
               operation == 'merge-plan' and result['state'] == 'MERGE_PLAN_REQUIRES_FRESH_QUALIFICATION')
@@ -301,7 +342,8 @@ def run(operation, sid, root, *, approved=False, expected_plan=None, acknowledge
 
 
 def _run(operation, sid, root, binding, record, *, approved, expected_plan,
-         acknowledge_base_race, auth, state_root, client, progress, obs):
+         acknowledge_base_race, auth, state_root, client, progress, obs,
+         postmerge_checks=1, postmerge_interval=8):
     with obs.boundary('provider') as complete:
         client = client if client is not None else _client(auth)
         rid, _ = _repo(client, binding)
@@ -335,10 +377,29 @@ def _run(operation, sid, root, binding, record, *, approved, expected_plan,
         result.update(state='MERGED_VERIFIED', merge=proof)
         if operation == 'postmerge':
             with obs.boundary('postmerge') as complete:
-                result.update(_postmerge(client, binding, proof, root))
-                _require(_binding(sid, root, state_root)[0] == binding and
-                         _merged(client, binding, rid, _pr(client, binding, rid)) == proof,
-                         'Postmerge identity changed during observation')
+                first_policy = None
+                prior_runs = {}
+                for check in range(postmerge_checks):
+                    observed = _postmerge(client, binding, proof, root)
+                    if check == 0:
+                        first_policy = observed['postmerge_policy']
+                    _require(observed['postmerge_policy'] == first_policy,
+                             'Postmerge policy changed during observation')
+                    current_runs = observed['postmerge_run_bindings']
+                    _require(all(current_runs.get(name) == identity for name, identity in prior_runs.items()),
+                             'Postmerge run identity changed during observation')
+                    prior_runs.update(current_runs)
+                    _require(_binding(sid, root, state_root)[0] == binding and
+                             _merged(client, binding, rid, _pr(client, binding, rid)) == proof,
+                             'Postmerge identity changed during observation')
+                    result.update(observed, postmerge_checks_observed=check + 1)
+                    if result['postmerge_policy_qualified'] or not result['postmerge_retryable']:
+                        break
+                    if check + 1 < postmerge_checks:
+                        if progress:
+                            progress({'state': 'POSTMERGE_PUSH_PENDING', 'repository': binding['repository'],
+                                      'source_sha': proof['merge_commit'], 'branch': binding['base'], 'runs': []})
+                        _postmerge_sleep(postmerge_interval)
                 qualified = result['postmerge_policy_qualified'] is True
                 complete(status='succeeded' if qualified else 'blocked', rc=0 if qualified else 2,
                          metadata={'session_id': sid, 'commit': proof['merge_commit'],

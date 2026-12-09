@@ -173,7 +173,8 @@ def test_narrow_portrait_output(tmp_path,executables):
         os.close(master)
         if slave>=0:os.close(slave)
 
-def test_real_native_package_apply_resume_and_replay(tmp_path,executables):
+@pytest.mark.parametrize("enrolled", [False, True])
+def test_real_native_package_apply_resume_and_replay(tmp_path,executables,enrolled):
     """An isolated actual native commit, not a mocked successful receipt."""
     import os,shutil
     from devtool.launcher_contract_v3 import LAUNCHER_CONTRACT_VERSION
@@ -188,15 +189,48 @@ def test_real_native_package_apply_resume_and_replay(tmp_path,executables):
     git(runtime,'add','.');git(runtime,'commit','-m','Disposable runtime fixture')
     commit=git(runtime,'rev-parse','HEAD');rtree=git(runtime,'rev-parse','HEAD^{tree}');rt={'repository':'Mikeyphw/devtool','source_sha':commit,'source_tree':rtree,'schema_blob':git(runtime,'rev-parse','HEAD:devtool/core_cli_schema.json'),'module_blob':git(runtime,'rev-parse','HEAD:devtool/launcher_contract_v3.py'),'runtime_compatibility':{'major':3,'minimum':LAUNCHER_CONTRACT_VERSION},'bootstrap_profile':'native-terminal-v1'}
     target=tmp_path/'fixture';target.mkdir();git(target,'init','-b','main');git(target,'config','user.email','test@example.invalid');git(target,'config','user.name','Fixture');git(target,'remote','add','origin','https://github.com/Mikeyphw/fixture.git');(target/'value.txt').write_text('old\n');git(target,'add','.');git(target,'commit','-m','base');git(target,'switch','-c','feature/data');base=git(target,'rev-parse','HEAD');tree=git(target,'rev-parse','HEAD^{tree}');blob=git(target,'rev-parse','HEAD:value.txt');(target/'value.txt').write_text('new\n');git(target,'add','.');post=git(target,'write-tree');git(target,'reset','--hard',base)
-    raw=p.build_data(members(manifest(base,tree,blob,rt),post));data=tmp_path/'data.zip';data.write_bytes(raw);exe=executables[0]
+    m=manifest(base,tree,blob,rt)
+    package_members=members(m,post)
+    if enrolled:
+        from devtool import milestone_ledger as ml
+        record={'milestone':'M1','base':base,'scope':'Source-only fixture',
+                'issues':[],'no_new_defects':True,
+                'regression':[{'path':'value.txt','sha256':p.sha(b'new\n'),'scope':'Content fixture'}],
+                'roadmap':[{'id':'M1','name':'Initial','implementation':'SOURCE_COMPLETE',
+                            'acceptance':'PENDING','dependency':'Independent gates'}],
+                'next':None,'improvements':{'state':'DEFERRED','reason':'Explicit fixture deferral'}}
+        ledger=p.canonical({'schema':ml.SCHEMA,'records':[record]})
+        (target/'value.txt').write_bytes(b'new\n')
+        (target/'docs').mkdir(exist_ok=True)
+        (target/ml.LEDGER).write_bytes(ledger)
+        git(target,'add','.');post=git(target,'write-tree');git(target,'reset','--hard',base)
+        m['inventory'].append({'path':ml.LEDGER,'action':'add','source_blob_sha':'','payload_sha256':p.sha(ledger)})
+        m['plan']['changes'].append({'path':ml.LEDGER,'action':'add'})
+        package_members=members(m,post)
+        package_members['payloads/one/files/'+ml.LEDGER]=ledger
+    raw=p.build_data(package_members);data=tmp_path/'data.zip';data.write_bytes(raw);exe=executables[0]
     env=dict(os.environ,DEVTOOL_XDG_DIR=str(tmp_path/'native-state'),XDG_STATE_HOME=str(tmp_path/'state'),PATH=str(Path(sys.executable).parent)+os.pathsep+os.environ['PATH'])
     common=['--package',str(data),'--sha256',p.sha(raw),'--repo',str(target),'--runtime',str(runtime),'--runtime-commit',commit,'--runtime-tree',rtree,'--json']
     def run(action,*extra,expected=0):
         done=subprocess.run([sys.executable,'-I','-B',str(exe),action,*common,*extra],env=env,capture_output=True,text=True)
         assert done.returncode==expected,(done.stdout,done.stderr)
-        result=json.loads(done.stdout);assert result['exit_code']==expected and result['native_result_verified'];return result['native']['data']
-    assert run('check')['snapshot_only'];assert git(target,'rev-parse','HEAD')==base
+        result=json.loads(done.stdout);assert result['exit_code']==expected and result['native_result_verified']
+        assert result['native_correlation_verified'] is True
+        linked=result['native']['data']['execution_identity']
+        assert linked['correlation_id']==result['execution_identity']['correlation_id']
+        assert linked['runtime_commit']==commit and linked['runtime_tree']==rtree
+        if 'transcript' in result:
+            start=json.loads(Path(result['transcript']).read_text().splitlines()[0])
+            assert start['execution_identity']==result['execution_identity']
+        return result['native']['data']
+    checked=run('check');assert checked['snapshot_only'];assert git(target,'rev-parse','HEAD')==base
+    if enrolled:
+        assert checked['milestone_ledger']['new_milestones']==['M1']
+        assert checked['milestone_ledger']['acceptance_verified'] is False
+        assert run('policy')['milestone_ledger']==checked['milestone_ledger']
     result=run('apply','--approve-apply');session=result['session'];sid=session['id'];head=git(target,'rev-parse','HEAD');assert head==session['head_sha'] and git(target,'rev-parse','HEAD^{tree}')==post and session['remote_verified'] is False
+    if enrolled:
+        assert ml.check(target,base=base,committed=True)['new_milestones']==['M1']
     assert run('status','--session-id',sid)['head_sha']==head
     assert run('resume','--session-id',sid)['operation_replayed'] is False
     artifact=session['overlay'];recover_args=['--approve-recovery','--recovery-artifact',artifact['path'],'--recovery-sha256',artifact['sha256']]

@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests._chroot_planning import chroot_planning_provider
+
 from devtool.android_build import devtool_cache_dir
 from devtool.android_integration import _android_runtime_dir
 from devtool.build_optimization import (
@@ -201,6 +203,7 @@ class Ov03ConfigExecutionContracts(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "preflight failed"):
                 _prepare_specs_for_execution(config, [CommandSpec("test", ["python3", "-V"])], self.args())
 
+    @chroot_planning_provider()
     def test_chroot_wrapper_clears_host_environment_and_rebuilds_guest_identity(self) -> None:
         spec = CommandSpec(
             "test",

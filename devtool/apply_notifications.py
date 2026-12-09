@@ -2,16 +2,14 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
+
+from . import notification_broker as broker
 
 from .models import OperationResult, ProjectConfig
-
-
-APPLY_NOTIFICATION_ID = "7101"
 
 
 @dataclass(slots=True)
@@ -22,6 +20,8 @@ class ApplyNotification:
     level: str = "success"
     should_emit: bool = True
     bell: bool = False
+    invocation_id: str = ""
+    event: str = "apply-completion"
 
 
 def _falsey(value: str) -> bool:
@@ -87,7 +87,7 @@ def build_apply_notification(
 ) -> ApplyNotification:
     command = str(getattr(args, "command", "") or "")
     label = _command_label(command)
-    failed = int(totals.get("failed", 0) or 0)
+    failed = max(int(totals.get("failed", 0) or 0), int(totals.get("errors", 0) or 0), sum(r.returncode != 0 for r in results))
     warnings = int(totals.get("warnings", 0) or 0)
     rolled_back = any(
         result.name == "apply-rollback"
@@ -149,9 +149,17 @@ def notify_apply_finished(
     config: ProjectConfig | None,
     results: list[OperationResult],
     totals: dict[str, int],
-) -> None:
+) -> dict | None:
     if not apply_notifications_enabled(args):
-        return
+        return None
+    try:
+        return _notify_apply_finished(args, config, results, totals)
+    except (Exception, SystemExit):
+        # Notification preference/backend failure is never an apply failure.
+        return {"schema": broker.SCHEMA, "state": "notification-unavailable"}
+
+
+def _notify_apply_finished(args, config, results, totals) -> dict:
     notification = build_apply_notification(args, config, results, totals)
     from .ui_core.notifications import notification_for_event
     from .ui_core.preferences import resolve_ui_preferences, resolve_user_ui_preferences
@@ -171,26 +179,45 @@ def notify_apply_finished(
     notification.level = semantic.level
     notification.should_emit = semantic.should_emit
     notification.bell = semantic.bell
-    if notification.should_emit:
-        post_apply_notification(notification)
+    # The native CLI owns a registered RUN and optionally a verified parent
+    # correlation. Never use an ambient DEVTOOL_RUN_ID as durable identity.
+    invocation = getattr(args, "_devtool_run_id", None)
+    notification.invocation_id = broker.identity(invocation)
+    return post_apply_notification(notification)
 
 
-def post_apply_notification(notification: ApplyNotification) -> None:
-    if not notification.should_emit:
-        return
-    if _prefer_android_side():
-        _post_android(notification)
-        return
-    from .notification_controls import os_output_enabled
-    if not os_output_enabled("notifications", android=False):
-        return
+def _bell(notification: ApplyNotification) -> None:
     if notification.bell and sys.stderr.isatty():
         try:
             sys.stderr.write("\a")
             sys.stderr.flush()
         except OSError:
             pass
-    _post_desktop(notification)
+
+
+def _outcome(value, backend: str) -> broker.Outcome:
+    if isinstance(value, broker.Outcome):
+        return value
+    # Compatibility with existing callers/mocks of the older bool helpers.
+    return broker.Outcome("submitted" if value is True else "failed", backend)
+
+
+def post_apply_notification(notification: ApplyNotification, *, env: Mapping[str, str] | None = None, android: bool | None = None) -> dict:
+    notification.invocation_id = broker.identity(notification.invocation_id)
+    android = _prefer_android_side() if android is None else android
+
+    def notify():
+        _bell(notification)
+        if android:
+            return _outcome(_post_termux_notification(notification), "termux-notification")
+        return _outcome(_post_desktop(notification), "notify-send")
+
+    channels = {"notifications": notify}
+    if android:
+        channels["toasts"] = lambda: _outcome(_post_termux_toast(notification.toast), "termux-toast")
+    return broker.dispatch(notification.invocation_id, notification.event, android=android,
+                           channels=channels, should_emit=notification.should_emit,
+                           android_text={"title": notification.title, "body": notification.body, "text": notification.toast}, env=env)
 
 
 def _prefer_android_side() -> bool:
@@ -207,90 +234,27 @@ def _prefer_android_side() -> bool:
     return bool(termux_home and Path(termux_home).expanduser().exists())
 
 
-def _run_quiet(argv: list[str], *, timeout: float = 3.0) -> bool:
-    try:
-        completed = subprocess.run(
-            argv,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-            timeout=timeout,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return completed.returncode == 0
-
-
-def _post_desktop(notification: ApplyNotification) -> None:
-    if shutil.which("notify-send") is None:
-        return
-    _run_quiet([
+def _post_desktop(notification: ApplyNotification) -> broker.Outcome:
+    return broker.run_helper([
         "notify-send",
         "--app-name=devtool",
         f"--urgency={'critical' if notification.level == 'critical' else 'normal'}",
         "--expire-time=5000",
         "--hint=string:x-canonical-private-synchronous:devtool-apply",
-        notification.title,
-        notification.body,
-    ])
+        "--", notification.title, notification.body,
+    ], backend="notify-send")
 
 
-def _post_android(notification: ApplyNotification) -> None:
-    from .notification_controls import os_output_enabled, output_mode, companion_installed
-
-    # One positive check, shared across notification and toast decisions.
-    # Explicit "off" is never overridden. "on" opts back in despite the app.
-    modes = (output_mode("notifications"), output_mode("toasts"))
-    app_detected = companion_installed() if "auto" in modes else False
-    if os_output_enabled("notifications", android=True, app_detected=app_detected):
-        if notification.bell and sys.stderr.isatty():
-            try:
-                sys.stderr.write("\a")
-                sys.stderr.flush()
-            except OSError:
-                pass
-        if modes[0] == "on" or not _android_app_run_notification_active():
-            _post_termux_notification(notification)
-    if os_output_enabled("toasts", android=True, app_detected=app_detected):
-        toasted = _post_termux_toast(notification.toast)
-        if not toasted:
-            _post_android_bridge_toast(notification)
-
-
-def _android_app_run_notification_active() -> bool:
-    return bool(
-        os.environ.get("DEVTOOL_HUD_BRIDGE_DIR", "").strip()
-        and os.environ.get("DEVTOOL_RUN_ID", "").strip()
-    )
-
-
-def _post_termux_notification(notification: ApplyNotification) -> bool:
+def _post_termux_notification(notification: ApplyNotification) -> broker.Outcome:
     if shutil.which("termux-notification") is None:
-        return False
-    return _run_quiet([
-        "termux-notification",
-        "--id",
-        APPLY_NOTIFICATION_ID,
-        "--title",
-        notification.title,
-        "--content",
-        notification.body,
-    ])
+        return broker.Outcome("unavailable", "termux-notification")
+    return broker.run_helper([
+        "termux-notification", "--id", broker.notification_tag(notification.invocation_id, notification.event),
+        "--title", notification.title, "--content", notification.body,
+    ], backend="termux-notification")
 
 
-def _post_termux_toast(text: str) -> bool:
+def _post_termux_toast(text: str) -> broker.Outcome:
     if shutil.which("termux-toast") is None:
-        return False
-    return _run_quiet(["termux-toast", "-s", text])
-
-
-def _post_android_bridge_toast(notification: ApplyNotification) -> bool:
-    try:
-        from .android_live_hud import AndroidLiveHudBridge
-    except Exception:
-        return False
-    payload: dict[str, Any] = {
-        "run_id": os.environ.get("DEVTOOL_RUN_ID", "") or APPLY_NOTIFICATION_ID,
-        "toast": notification.toast,
-    }
-    return AndroidLiveHudBridge().send("toast", payload)
+        return broker.Outcome("unavailable", "termux-toast")
+    return broker.run_helper(["termux-toast", "-s", text], backend="termux-toast")
