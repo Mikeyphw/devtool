@@ -1188,6 +1188,227 @@
         "state": "UPDATED",
         "reason": "Recorded portability defect and cumulative qualification boundaries without promoting pending acceptance"
       }
+    },
+    {
+      "milestone": "DOTCLI-TERMUX-HF01",
+      "base": "f54efd1d2ecb34e845d3b3ce0bb38680e547b1ac",
+      "scope": "Shared hosted validation provider and lightweight Termux admission; local runtime regression passed; shared-reader and hosted acceptance pending.",
+      "issues": [
+        {
+          "id": "DT-20261121-08",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Native milestone inventory gate and append-only roadmap ledger",
+          "next": "Verify installed native gate and final operator"
+        },
+        {
+          "id": "DT-20261209-03",
+          "state": "OPEN",
+          "reason": "Forward typed dispatch proof and exact reviewed legacy producer recovery implemented; original historical dispatch provenance unavailable",
+          "next": "Retain original historical RUN; independent owner provenance required; EOR19 integration cannot fabricate historical producer proof"
+        },
+        {
+          "id": "DT-20261209-02",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Forward native and legacy subprocess diagnostics and strict common candidate projection verified; immutable historical non-emitting runtimes unchanged; committed common admission remains pending.",
+          "next": "EOR19 independent common admission and final exact-byte operator qualification"
+        },
+        {
+          "id": "DT-20261208-07",
+          "state": "DEFERRED",
+          "reason": "Compatible companion reserves native terminal ownership and imports exact legacy claim evidence. Immutable older APKs without the reservation protocol and independent unbound HUD identities may still coexist with native fallback; no suppression based on package presence.",
+          "next": "EOR19 common admission, compatible companion and actual hosted Android/device acceptance; immutable old APK/unbound limitations remain"
+        },
+        {
+          "id": "EOR07-carrier",
+          "state": "DEFERRED",
+          "reason": "Portable common successor rebuilt deterministically, historical candidate reproduced; local route and upgrade tests added; committed common admission still pending.",
+          "next": "Independent common qualification and committed admission before operator use"
+        },
+        {
+          "id": "EOR13-hosted",
+          "state": "DEFERRED",
+          "reason": "Actual hosted OCI and consumer enrollment unverified",
+          "next": "EOR19 and separate consumer review"
+        },
+        {
+          "id": "DT-20261209-RECEIPT-HARDLINK",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Transcript and legacy refusal writers depended unconditionally on os.link, which Android Python may omit. Atomic native no-replace rename with exclusive link fallback preserves the primary result and refuses unsupported publication.",
+          "next": "Exact package qualification and actual Android publication capability acceptance"
+        },
+        {
+          "id": "DT-20261209-PORTABLE-CARRIER-PIN",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Portable shared pin changed inner bootstrap bytes but runner kept predecessor bootstrap digest, losing tmux job identity. Exact derived bootstrap hash now pinned; real detached regression passes.",
+          "next": "Final exact portable carrier and independent admission"
+        },
+        {
+          "id": "DOTCLI-TERMUX-HF01",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Typed DotCLI CI24 provider and lightweight targeted tests; local timeout classification corrected.",
+          "next": "Exact native package qualification; shared reader admission and hosted acceptance."
+        }
+      ],
+      "no_new_defects": false,
+      "regression": [
+        {
+          "path": "tests/test_launcher_v4_plan.py",
+          "sha256": "a04eb71996331e7aeecbf5297d142d6920e89e2cd6d91c1e28452386007b5eeb",
+          "scope": "Targeted provider, admission and local runtime regression"
+        },
+        {
+          "path": "tests/test_termux_runtime_proot.py",
+          "sha256": "4325244f2002e521b14beb873e77dc0bb5ce6fbe01cde8b73de2641e273f32db",
+          "scope": "Targeted provider, admission and local runtime regression"
+        }
+      ],
+      "roadmap": [
+        {
+          "id": "EOR01",
+          "name": "Unittest root repair",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR02",
+          "name": "Structured counters",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR03",
+          "name": "Exact-run CI24 handoff",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR04",
+          "name": "Receipt identity and recovery",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR05",
+          "name": "Unified CI observation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR06",
+          "name": "Automatic guarded merge",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR07",
+          "name": "Execution identity",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Exact identity handoff and private common carrier verified; committed common admission and owner acceptance pending"
+        },
+        {
+          "id": "EOR08",
+          "name": "Centralized log indexing",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR09",
+          "name": "Complete transcript coverage",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR10",
+          "name": "Native refusal diagnostics",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward and legacy structured diagnostics and private common carrier projection verified; committed common admission pending"
+        },
+        {
+          "id": "EOR11",
+          "name": "Centralized notification broker",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR12",
+          "name": "Android notification isolation and fallback",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Compatible legacy HUD input ownership implemented in EOR17; immutable old APK and hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR13",
+          "name": "Consolidated hosted CI efficiency",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Hosted OCI and consumer enrollment pending"
+        },
+        {
+          "id": "EOR14",
+          "name": "Native ledger and roadmap integration",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR15",
+          "name": "Interrupted CI observation RUN recovery",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward proof and reviewed legacy producer route; original pre-EOR07 incident cannot be proven from available historical records; owner acceptance pending"
+        },
+        {
+          "id": "EOR16",
+          "name": "Complete legacy subprocess diagnostic propagation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Forward typed diagnostic transport qualified; immutable non-emitting runtimes retain generic refusal; independent carrier and operator acceptance pending"
+        },
+        {
+          "id": "EOR17",
+          "name": "Legacy companion notification ownership and deduplication",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward exact ownership, legacy markers and delayed HUD inputs qualified; immutable legacy APK/unbound identity and hosted Android/device acceptance pending"
+        },
+        {
+          "id": "EOR18",
+          "name": "Compatible Ordenator successor integration",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Common v4.1.10 candidate and native author integration locally qualified; independent full common compatibility qualification and committed admission remain pending before delivery"
+        },
+        {
+          "id": "EOR19",
+          "name": "Cumulative integration and operator qualification",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Cumulative route and regression qualification; final native package and committed common admission still required. Separate owner, hosted and device acceptance."
+        },
+        {
+          "id": "DOTCLI-TERMUX-HF01",
+          "name": "DotCLI hosted validation provider and Termux admission",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Shared reader admission and hosted CI24 acceptance"
+        }
+      ],
+      "next": null,
+      "improvements": {
+        "state": "UPDATED",
+        "reason": "Record shared hosted-provider extension and local/hosted test placement."
+      }
     }
   ]
 }

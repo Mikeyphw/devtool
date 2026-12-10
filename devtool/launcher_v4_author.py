@@ -100,6 +100,8 @@ def _author_inventory(repo: Path, runtime: Path, config: dict, inventory: list[d
         p.require_inventory_runtime(_git(runtime, 'show', rt.commit+':devtool/launcher_v4_package.py'), len(inventory), payload_bytes)
     if config['validation'].get('schema')==p.FORWARD_SCHEMA:
         p.require_forward_runtime(_git(runtime,'show',rt.commit+':devtool/launcher_v4_package.py'))
+    if config['validation']['hosted_provider']==p.DOTCLI_CI24_PROVIDER:
+        p.require_dotcli_placement_runtime(_git(runtime,'show',rt.commit+':devtool/launcher_v4_package.py'))
     source={'repository':repository,'branch':config['branch'],'source_sha':base,'source_tree':config['base_tree']}
     runtime_pin={'repository':'Mikeyphw/devtool','source_sha':rt.commit,'source_tree':rt.tree,
                  'module_blob':_git(runtime,'rev-parse',rt.commit+':devtool/launcher_contract_v3.py'),

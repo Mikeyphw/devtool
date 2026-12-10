@@ -42,8 +42,8 @@ def _imports(raw: bytes, path: str) -> set[str]:
     return result
 
 
-def _affected(root: Path, post: str, changed: set[str], test_paths: set[str], production: set[str]) -> set[str]:
-    changed_modules={_module_name(p) for p in changed if p in production or (p.startswith('devtool/') and p.endswith('.py'))}
+def _affected(root: Path, post: str, changed: set[str], test_paths: set[str], production: set[str], *, production_root="devtool") -> set[str]:
+    changed_modules={_module_name(p) for p in changed if p in production or (p.startswith(production_root+'/') and p.endswith('.py'))}
     deps={}
     for path in sorted(production|test_paths):
         try:deps[path]=_imports(ci.blob(root,post,path),path)
@@ -59,7 +59,7 @@ def _affected(root: Path, post: str, changed: set[str], test_paths: set[str], pr
     return {p for p in test_paths if deps[p]&seen or p in changed}
 
 
-def _review_node(root: Path, post: str, selector: str, tests: set[str]) -> None:
+def _review_node(root: Path, post: str, selector: str, tests: set[str], *, payload=None) -> None:
     """Validate finite static pytest selectors against the committed postimage.
 
     A function selector includes all of its parametrizations. Dynamic names,
@@ -72,7 +72,7 @@ def _review_node(root: Path, post: str, selector: str, tests: set[str]) -> None:
     path,*parts=selector.split('::')
     package.require(path in tests,'mandatory test module missing or unsupported', code='VALIDATION_MANDATORY_TEST_MODULE_MISSING_OR_UNSUPPORTED')
     try:
-        tree=ast.parse(ci.blob(root,post,path),filename=path)
+        tree=ast.parse(payload[path] if payload is not None and path in payload else ci.blob(root,post,path),filename=path)
     except (SyntaxError,UnicodeError) as exc:
         raise package.PackageError('unreviewed targeted discovery shape: '+path, code='VALIDATION_UNREVIEWED_TARGETED_DISCOVERY_SHAPE') from exc
     body=tree.body
@@ -85,6 +85,31 @@ def _review_node(root: Path, post: str, selector: str, tests: set[str]) -> None:
                     'targeted test function missing or ambiguous', code='VALIDATION_TARGETED_TEST_FUNCTION_MISSING_OR_AMBIGUOUS')
 
 
+def _dotcli_provider(root, source, repository):
+    from .ci24_receiver import Profile
+    provider=ci.select(root,source,repository)
+    package.require(repository.casefold()=='mikeyphw/dotcli' and isinstance(provider,Profile)
+                    and provider.policy['inventory']=={'root':'tests','pattern':'test_*.py','roster':'config/ci24-pytest-roster.json'}
+                    and provider.policy['routes']['pull_request'] is not None,
+                    'DotCLI hosted provider not independently reviewed', code='CI24_PROVIDER_UNVERIFIED')
+    return provider
+
+
+def verify_dotcli_placement(root,source,repository,profile,payload,deleted):
+    """Require the owner-admitted receiver and complete prospective CI24 roster."""
+    from .ci24_receiver import validate_transition
+    from .github_actions import GitHubActionsError
+    try:
+        provider=_dotcli_provider(root,source,repository)
+        roster=validate_transition(root,source,provider,payload,deleted=deleted)
+    except GitHubActionsError as exc:
+        raise package.PackageError('DotCLI CI24 review or prospective inventory refused', code='CI24_PROVIDER_UNVERIFIED') from exc
+    package.require(set(profile['hosted_pytest'])==set(roster),
+                    'DotCLI hosted roster must equal the complete reviewed postimage inventory', code='VALIDATION_ROSTER_MISSING')
+    for selector in profile['local_pytest']:
+        _review_node(root,source,selector,set(roster),payload=payload)
+
+
 def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget: int,
          dependencies: list[str]|None=None, targeted: bool=False,
          reasons: dict[str,str]|None=None) -> dict:
@@ -92,15 +117,31 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
     actual=identity(root,clean=True)
     package.require(actual['source_sha']==post and _git(root,'rev-list','--parents','-n','1',post)==post+' '+base,
                     'planner needs one reviewed clean direct-child postimage', code='VALIDATION_PLANNER_NEEDS_ONE_REVIEWED_CLEAN_DIRECT_CHILD_POSTIMAGE')
-    provider=ci.profile_for(actual['repository'])
-    package.require(provider.id==ci.DEVTOOL.id,'no reviewed pytest placement provider; explicit local validation needed', code='VALIDATION_NO_REVIEWED_PYTEST_PLACEMENT_PROVIDER_EXPLICIT_LOCAL_VALIDATION_NEEDED')
-    ci.bind(root,base,provider);ci.bind(root,post,provider)
+    dotcli=actual['repository'].casefold()=='mikeyphw/dotcli'
+    if dotcli:
+        package.require(targeted,'DotCLI placement requires targeted local selectors', code='VALIDATION_TARGETED_PLACEMENT_REQUIRES_EXACT_PYTEST_FUNCTION_OR_METHOD_SELECTORS')
+        provider=_dotcli_provider(root,base,actual['repository'])
+        successor=_dotcli_provider(root,post,actual['repository'])
+        package.require(provider.binding()==successor.binding(),'CI24 provider changes require separate review', code='CI24_PROVIDER_DRIFT')
+        from .launcher_v4_author import committed_delta
+        inventory,payload=committed_delta(root,base,post)
+        from .ci24_receiver import validate_transition
+        prospective=validate_transition(root,base,provider,payload,deleted={row['path'] for row in inventory if row['action']=='delete'})
+        package.require(prospective==successor.roster,'CI24 provider roster differs', code='VALIDATION_ROSTER_MISSING')
+    else:
+        provider=ci.profile_for(actual['repository'])
+        package.require(provider.id==ci.DEVTOOL.id,'no reviewed pytest placement provider; explicit local validation needed', code='VALIDATION_NO_REVIEWED_PYTEST_PLACEMENT_PROVIDER_EXPLICIT_LOCAL_VALIDATION_NEEDED')
+        ci.bind(root,base,provider);ci.bind(root,post,provider)
+    provider_id=package.DOTCLI_CI24_PROVIDER if dotcli else provider.id
     package.require(type(local_budget) is int and 1<=local_budget<=128,'local budget outside finite contract', code='VALIDATION_LOCAL_BUDGET_OUTSIDE_FINITE_CONTRACT')
     package.require(isinstance(mandatory,list) and mandatory and len(mandatory)==len(set(mandatory)),
                     'explicit reviewed mandatory regression roster required', code='VALIDATION_EXPLICIT_REVIEWED_MANDATORY_REGRESSION_ROSTER_REQUIRED')
-    rows=ci.tree_entries(root,post,'devtool','tests')
+    production_root='dotcli' if dotcli else 'devtool'
+    rows=ci.tree_entries(root,post,production_root,'tests')
     tests={p for p,r in rows.items() if p.startswith('tests/') and Path(p).name.startswith('test_') and p.endswith('.py') and r[0] in ('100644','100755') and r[1]=='blob'}
-    prod={p for p,r in rows.items() if p.startswith('devtool/') and p.endswith('.py') and r[0] in ('100644','100755') and r[1]=='blob'}
+    prod={p for p,r in rows.items() if p.startswith(production_root+'/') and p.endswith('.py') and r[0] in ('100644','100755') and r[1]=='blob'}
+    if dotcli:
+        package.require(tests==set(prospective),'CI24 provider roster differs', code='VALIDATION_ROSTER_MISSING')
     changed=set(x.decode('utf-8') for x in git_bytes(root,'diff-tree','--no-commit-id','--no-renames','--name-only','-r','-z',base,post).split(b'\0') if x)
     package.require(bool(changed),'empty changed scope', code='VALIDATION_EMPTY_CHANGED_SCOPE')
     if targeted:
@@ -122,21 +163,21 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
         local=set(mandatory)|(changed&tests)
         package.require(len(local)<=local_budget,'mandatory changed tests exceed local budget; review, never drop them', code='VALIDATION_MANDATORY_CHANGED_TESTS_EXCEED_LOCAL_BUDGET_REVIEW_NEVER_DROP_THEM')
         # Legacy module-budget mode retains the existing scheduling policy.
-        affected=_affected(root,post,changed,tests,prod)
+        affected=_affected(root,post,changed,tests,prod,production_root=production_root)
         ordered=sorted(affected-local,key=lambda p:(rows[p][3],p))
         local.update(ordered[:local_budget-len(local)])
         hosted=tests-local
     if targeted:
-        affected=_affected(root,post,changed,tests,prod)
+        affected=_affected(root,post,changed,tests,prod,production_root=production_root)
     package.require(hosted and len(hosted)<=1024,'hosted roster outside reviewed package capacity', code='VALIDATION_HOSTED_ROSTER_OUTSIDE_REVIEWED_PACKAGE_CAPACITY')
     profile={'schema':package.PROFILE_SCHEMA,'dependencies':dependencies or ['pytest'],
-             'local_pytest':sorted(local),'hosted_pytest':sorted(hosted),'hosted_provider':provider.id}
+             'local_pytest':sorted(local),'hosted_pytest':sorted(hosted),'hosted_provider':provider_id}
     # The existing native package validator remains the owner of exact argv.
     changes=[{'path':p,'action':('delete' if p not in ci.tree_entries(root,post,p) else
                                   'modify' if p in ci.tree_entries(root,base,p) else 'add')} for p in sorted(changed)]
     validation=package.validation_profile(profile,actual['repository'],changes)
     result={'schema':'devtool.launcher-test-placement.v1','source_sha':base,'post_sha':post,'post_tree':actual['source_tree'],
-            'provider':provider.id,'local_budget':local_budget,'affected_modules':sorted(affected),
+            'provider':provider_id,'local_budget':local_budget,'affected_modules':sorted(affected),
             'mandatory_modules':sorted({x.split('::')[0] for x in mandatory}|(changed&tests)),
             'module_count':len(tests),
             'selection_proxy':'explicit reviewed selectors, no automatic expansion' if targeted else 'committed blob size, not measured duration',
@@ -145,7 +186,7 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
     if targeted:
         result.update(selection_mode='targeted',local_selector_count=len(local),hosted_module_count=len(hosted),
                       local_reasons={key:reasons[key] for key in sorted(local)},
-                      hosted_workflow=provider.workflow_for(),
+                      hosted_workflow=provider.workflow_for('pull_request') if dotcli else provider.workflow_for(),
                       local_argv=validation['validation']['tests'][0]['command'])
     return result
 

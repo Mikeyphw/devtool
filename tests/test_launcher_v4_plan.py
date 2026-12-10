@@ -113,3 +113,78 @@ def test_large_hosted_roster_uses_bound_bulk_inventory(repo,monkeypatch):
     profile['hosted_pytest'].append('tests/test_missing.py')
     with pytest.raises(ValueError,match='missing from reviewed postimage'):
         native.verify_profile_source(root,manifest,payload,profile,dependencies=False)
+
+
+@pytest.fixture
+def dotcli_review(tmp_path, monkeypatch):
+    from tests.test_ci24_receiver import make, admit, put
+    from devtool import ci24_receiver as receiver
+    root, _, api, policy, path = make(tmp_path, monkeypatch, repo='Mikeyphw/dotcli', integrated=True)
+    # A committed declaration is not sufficient: explicitly admit the exact
+    # review with the existing receiver's authenticated fixture API.
+    git(root, 'mv', 'config/tests.json', 'config/ci24-pytest-roster.json')
+    policy['inventory']['roster'] = 'config/ci24-pytest-roster.json'
+    put(root, receiver.DECLARATION, policy)
+    git(root, 'add', '.'); git(root, 'commit', '-m', 'reviewed declaration')
+    base = git(root, 'rev-parse', 'HEAD'); api.source = base
+    path.write_bytes(receiver.canonical({**receiver._review_value(root, base, api.repo, policy), 'predecessor_sha256': None}))
+    admit(root, base, api, path)
+    put(root, 'dotcli/core.py', b'VALUE = 1\n')
+    put(root, 'tests/test_00.py', b'def test_case(): assert True\ndef test_immediate(): assert True\n')
+    import json
+    roster = json.loads((root/'config/ci24-pytest-roster.json').read_text())
+    roster['tests/test_00.py'].append('module00::test_immediate')
+    put(root, 'config/ci24-pytest-roster.json', roster)
+    git(root, 'add', '.'); git(root, 'commit', '-m', 'successor')
+    return root, base, git(root, 'rev-parse', 'HEAD')
+
+
+def test_dotcli_targeted_placement_and_native_prospective_verification(dotcli_review):
+    from devtool import launcher_v4_native as native, launcher_v4_package as package
+    from devtool.launcher_v4_author import committed_delta
+    root, base, post = dotcli_review
+    node = 'tests/test_00.py::test_immediate'
+    result = planner.plan(root, base, post, mandatory=[node], local_budget=1, targeted=True, reasons={node:'Immediate local safety'})
+    profile = result['profile']
+    assert profile['hosted_provider'] == package.DOTCLI_CI24_PROVIDER
+    assert len(profile['hosted_pytest']) == 24
+    assert result['hosted_workflow'] == 'ci.yml'
+    assert result['local_argv'] == ['python3','-B','-m','pytest','-x','-q',node]
+    _, payload = committed_delta(root, base, post)
+    manifest = {'source': {'source_sha': base, 'repository': 'Mikeyphw/dotcli'}, 'plan': result['native_validation']}
+    placement = native.verify_profile_source(root, manifest, payload, profile, dependencies=False)
+    assert placement['hosted_acceptance'] == 'PENDING' and placement['local_required'] == 1
+
+
+@pytest.mark.parametrize('fault', ['missing_review', 'incomplete_roster', 'producer_drift', 'missing_node', 'whole_module', 'other_repository', 'case_reduction'])
+def test_dotcli_hosted_placement_refuses_downgrade(dotcli_review, fault):
+    import json
+    from devtool import launcher_v4_native as native, launcher_v4_package as package, ci24_receiver as receiver
+    from devtool.launcher_v4_author import committed_delta
+    root, base, post = dotcli_review
+    node = 'tests/test_00.py::test_immediate'
+    result = planner.plan(root, base, post, mandatory=[node], local_budget=1, targeted=True, reasons={node:'Immediate local safety'})
+    profile = result['profile']
+    repository = 'Mikeyphw/dotcli'
+    inventory, payload = committed_delta(root, base, post)
+    changes = [{'path': item['path'], 'action': item['action']} for item in inventory]
+    if fault == 'missing_review': receiver._review_path(root,repository).unlink()
+    elif fault == 'incomplete_roster': profile['hosted_pytest'].pop()
+    elif fault == 'producer_drift': payload['tools/producer.py'] = b'# unauthorized producer change'
+    elif fault == 'missing_node': profile['local_pytest'] = ['tests/test_00.py::test_nonexistent']
+    elif fault == 'whole_module': profile['local_pytest'] = ['tests/test_00.py']
+    elif fault == 'other_repository': repository = 'unknown/consumer'
+    elif fault == 'case_reduction':
+        roster = json.loads(payload['config/ci24-pytest-roster.json'])
+        roster['tests/test_00.py'] = ['module00::test_immediate']
+        payload['config/ci24-pytest-roster.json'] = receiver.canonical(roster)
+    with pytest.raises(ValueError):
+        manifest = {'source': {'source_sha': base, 'repository': repository}, 'plan': package.validation_profile(profile, repository, changes)}
+        native.verify_profile_source(root, manifest, payload, profile, dependencies=False)
+
+
+def test_dotcli_placement_requires_independent_runtime_capability():
+    from devtool import launcher_v4_package as package
+    with pytest.raises(ValueError, match='capability unavailable'):
+        package.require_dotcli_placement_runtime("VERSION = '4.5.0'\n")
+    package.require_dotcli_placement_runtime("NATIVE_DOTCLI_PLACEMENT = 'devtool.dotcli-ci24-placement.v1'\n")

@@ -358,6 +358,7 @@ def validate_transition(root,source,profile,payload,*,deleted=frozenset()):
     require(pins==profile.review['producers'],'producer drift')
     _minimum_coverage(roster,supp,active,{'minimum_roster':profile.roster,
         'minimum_active':list(profile.active),'minimum_supplements':profile.supplemental_rosters})
+    return roster
 
 
 def is_protocol(profile):

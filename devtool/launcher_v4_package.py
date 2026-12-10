@@ -47,6 +47,9 @@ UNIT_BOOT = ("import importlib,pathlib,sys,unittest; p=pathlib.Path(sys.argv[1])
              "sys.exit(0 if r.wasSuccessful() and r.testsRun>len(r.skipped) else 1)")
 # This is an audited provider, not a package-selected arbitrary workflow.
 CI24_PROVIDER = 'devtool-ci24-v1'
+DOTCLI_CI24_PROVIDER = 'dotcli-ci24-evidence-v2'
+NATIVE_DOTCLI_PLACEMENT = 'devtool.dotcli-ci24-placement.v1'
+HOSTED_PROVIDERS = {CI24_PROVIDER: 'mikeyphw/devtool', DOTCLI_CI24_PROVIDER: 'mikeyphw/dotcli'}
 CI24_BLOBS = {
     '.github/workflows/devtool-full-repository-pytest.yml': '1144477afdfc3756ac3c24341cc4a49bff5b9fad',
     'tools/actions_full_pytest_ci.py': 'c66dbd309484e360f6d8825b8311c8ac27ca8119',
@@ -284,6 +287,12 @@ def require_forward_runtime(source: str) -> None:
 def require_deletion_runtime(source: str) -> None:
     require(re.findall(r"^NATIVE_DELETE_CAPABILITY = '([^']+)'$", source, re.M) == [DELETE_CONTRACT],
             'native deletion capability unavailable; no fallback', code='PACKAGE_NATIVE_DELETION_CAPABILITY_UNAVAILABLE_NO_FALLBACK')
+
+
+def require_dotcli_placement_runtime(source: str) -> None:
+    """Refuse an older runtime even if its general v4 protocol is compatible."""
+    require(re.findall(r"^NATIVE_DOTCLI_PLACEMENT = '([^']+)'$", source, re.M) == [NATIVE_DOTCLI_PLACEMENT],
+            'native DotCLI placement capability unavailable', code='CI24_PROVIDER_UNVERIFIED')
 
 
 def require_inventory_runtime(source: str, count: int, payload_bytes: int = 0) -> None:
@@ -705,9 +714,12 @@ def validation_profile(value: dict, repository: str, changes: list[dict]) -> dic
             and len(set(local))==len(local),'invalid mandatory local test selectors', code='PACKAGE_INVALID_MANDATORY_LOCAL_TEST_SELECTORS')
     require(isinstance(hosted,list) and len(hosted)<=1024 and all(isinstance(x,str) and TEST_MODULE.fullmatch(x) for x in hosted)
             and len(set(hosted))==len(hosted),'invalid hosted module roster', code='PACKAGE_INVALID_HOSTED_MODULE_ROSTER')
-    require(provider in ('none', CI24_PROVIDER), 'unknown hosted validation provider', code='PACKAGE_UNKNOWN_HOSTED_VALIDATION_PROVIDER')
-    require((provider=='none' and not hosted) or (provider==CI24_PROVIDER and repository.casefold()=='mikeyphw/devtool' and bool(hosted)),
+    require(isinstance(provider,str) and provider in ('none', *HOSTED_PROVIDERS), 'unknown hosted validation provider', code='PACKAGE_UNKNOWN_HOSTED_VALIDATION_PROVIDER')
+    require((provider=='none' and not hosted) or (HOSTED_PROVIDERS.get(provider)==repository.casefold() and bool(hosted)),
             'hosted deferral lacks reviewed provider', code='PACKAGE_HOSTED_DEFERRAL_LACKS_REVIEWED_PROVIDER')
+    if provider==DOTCLI_CI24_PROVIDER:
+        require(all('::' in selector for selector in local),
+                'DotCLI hosted deferral requires targeted local nodes', code='VALIDATION_TARGETED_PLACEMENT_REQUIRES_EXACT_PYTEST_FUNCTION_OR_METHOD_SELECTORS')
     local_modules={x for x in local if '::' not in x}
     require(not any(x.split('::')[0] in local_modules and '::' in x for x in local),'duplicate local module coverage', code='PACKAGE_DUPLICATE_LOCAL_MODULE_COVERAGE')
     require(not local_modules.intersection(hosted),'duplicate whole-module placement', code='PACKAGE_DUPLICATE_WHOLE_MODULE_PLACEMENT')

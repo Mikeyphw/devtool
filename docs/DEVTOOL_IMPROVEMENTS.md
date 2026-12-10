@@ -2051,3 +2051,8 @@ RUN provenance refusal and immutable companion limitations.
 - Preserve prior common recipe bytes; exact portable candidate remains pending admission. Exercise deletion rollback, reviewed two-parent import, runner installation and upgrade; retain historical adapter identity.
 - Cumulative source qualification is not final operator, CI24, hosted OCI, Android or release acceptance. No production common authority change.
 - DT-20261209-PORTABLE-CARRIER-PIN: pin the exact derived inner bootstrap digest together with the portable shared reader; a real detached tmux regression exposed the mismatch. Preserve old recipe.
+
+
+## DOTCLI-TERMUX-HF01
+
+Typed hosted validation provider for DotCLI, lightweight targeted local admission and corrected local timeout classification. Full DotCLI regression remains hosted. Shared reader admission and hosted/device acceptance remain pending.

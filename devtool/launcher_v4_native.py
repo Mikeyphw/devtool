@@ -20,6 +20,7 @@ from . import native_refusal as diagnostics
 from .launcher_v4_package import (GIT, SHA, INTERFACE, Package, PackageError,
                                   load, require, token, pinned_read, sha, strict_json,
                                   PROJECT_SCHEMA, MERGE_SCHEMA, CI24_PROVIDER, CI24_BLOBS,
+                                  DOTCLI_CI24_PROVIDER, HOSTED_PROVIDERS,
                                   MissingValidationDependencies, refusal_details, refusal_line,
                                   merge_after_ci_options, validate_merge_after_ci)
 from .native_runtime_preflight import attest_runtime, _git, _git_env, _trusted_git_binary
@@ -443,6 +444,9 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
         for path,blob in CI24_BLOBS.items():
             require(path not in payload and path not in deleted and _git(repo,'rev-parse',source+':'+path)==blob,
                     'reviewed hosted provider source differs; no deferral allowed', code='HOSTED_PROVIDER_DRIFT')
+    if profile['hosted_provider']==DOTCLI_CI24_PROVIDER:
+        from .launcher_v4_plan import verify_dotcli_placement
+        verify_dotcli_placement(repo,source,manifest['source']['repository'],profile,payload,deleted)
     if dependencies:
         verify_validation_dependencies(profile)
     local=profile['local_pytest']
@@ -489,6 +493,10 @@ def execute(args, package: Package) -> tuple[int,dict]:
     if 'deletion_contract' in m:
         from .launcher_v4_package import require_deletion_runtime
         require_deletion_runtime(_git(runtime,'show',attested.commit+':devtool/launcher_v4_package.py'))
+    selected_profile=package.profile(entry)
+    if selected_profile is not None and selected_profile['hosted_provider']==DOTCLI_CI24_PROVIDER:
+        from .launcher_v4_package import require_dotcli_placement_runtime
+        require_dotcli_placement_runtime(_git(runtime,'show',attested.commit+':devtool/launcher_v4_package.py'))
     provenance=m['devtool']
     require(_git(runtime,'rev-parse',provenance['source_sha']+'^{tree}')==provenance['source_tree']
             and _git(runtime,'rev-parse',provenance['source_sha']+':devtool/launcher_contract_v3.py')==provenance['module_blob']
@@ -505,7 +513,7 @@ def execute(args, package: Package) -> tuple[int,dict]:
     profile=package.profile(entry)
     if profile is not None and action in ('check','apply','policy'):
         placement=verify_profile_source(repo,m,payload,profile,dependencies=action!='policy')
-        require(not (action=='apply' and args.approve_remote and profile['hosted_provider']==CI24_PROVIDER and not args.ci24),'deferred tests require explicit CI24 tracking on approved delivery', code='CI24_DEFERRED_TESTS_REQUIRE_EXPLICIT_CI24_TRACKING_ON_APPROVED_DELIVERY')
+        require(not (action=='apply' and args.approve_remote and profile['hosted_provider'] in HOSTED_PROVIDERS and not args.ci24),'deferred tests require explicit CI24 tracking on approved delivery', code='CI24_DEFERRED_TESTS_REQUIRE_EXPLICIT_CI24_TRACKING_ON_APPROVED_DELIVERY')
     else: placement=None
     if action=='check':
         v3.check_source(repo,m);prove_post_tree(repo,m,payload,package.entry(entry)['post_tree']);v3.runtime_probe(repo,runtime,m)
@@ -620,7 +628,7 @@ def execute(args, package: Package) -> tuple[int,dict]:
     require(record.get('source_binding')=='matching' and actual['source_sha']==record['head_sha'],'native session source drift', code='SESSION_NATIVE_SESSION_SOURCE_DRIFT')
     v3.runtime_probe(repo,runtime,m)
     if action=='deliver':
-        require(profile is None or profile['hosted_provider']!=CI24_PROVIDER or args.ci24,'deferred tests require explicit CI24 tracking on approved delivery', code='CI24_DEFERRED_TESTS_REQUIRE_EXPLICIT_CI24_TRACKING_ON_APPROVED_DELIVERY')
+        require(profile is None or profile['hosted_provider'] not in HOSTED_PROVIDERS or args.ci24,'deferred tests require explicit CI24 tracking on approved delivery', code='CI24_DEFERRED_TESTS_REQUIRE_EXPLICIT_CI24_TRACKING_ON_APPROVED_DELIVERY')
         from .native_lifecycle_events import boundary
         with boundary('remote-policy') as complete:
             policy = v3.required_ci_preflight(repo,runtime,m)
