@@ -302,7 +302,10 @@ def classify_runtime_failure(output: str, *, native_termux: bool = True) -> Runt
         return RuntimeFailureHint("dns", "Network dependency resolution failed at DNS lookup.")
     if "certificate verify failed" in lower or "ssl certificate problem" in lower or "tls handshake" in lower:
         return RuntimeFailureHint("tls", "TLS/certificate negotiation failed while accessing a dependency or tool provider.")
-    if "timed out" in lower or "connection timeout" in lower or "connection timed out" in lower:
+    if any(marker in lower for marker in (
+        "java.net.sockettimeoutexception", "connect timed out", "connection timeout",
+        "connection timed out", "network access timed out", "network timeout",
+    )):
         return RuntimeFailureHint("network-timeout", "Network access timed out; this may be transient, unlike a confirmed HTTP 404.")
     http_404_patterns = (
         re.compile(r"\bhttp(?:/\d(?:\.\d)?)?\s+(?:error\s+)?404\b", re.IGNORECASE),

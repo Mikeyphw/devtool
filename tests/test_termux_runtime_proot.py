@@ -143,6 +143,24 @@ class TermuxRuntimeTests(unittest.TestCase):
         self.assertEqual(classify_runtime_failure("SSL certificate problem: certificate verify failed").kind, "tls")
         self.assertEqual(classify_runtime_failure("Connection timed out while downloading").kind, "network-timeout")
 
+    def test_local_pytest_subprocess_timeout_is_not_network(self):
+        output = (
+            "subprocess.TimeoutExpired: Command '['python3', '-m', 'dotcli', 'host-info']' timed out after 20 seconds\n"
+            "FAILED tests/test_m07_shared_execution_coordinator.py::test_web_worker_excludes_real_cli_process\n"
+            "1 failed, 27 passed in 85.67s\n"
+        )
+        self.assertIsNone(classify_runtime_failure(output, native_termux=True))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            config = ProjectConfig(repo_root=root, kind="python", project_root=str(root))
+            spec = CommandSpec("pytest", [sys.executable, "-m", "pytest"], cwd=str(root))
+            with patch("devtool.runners._run_process_live", return_value=(1, output)), patch(
+                "devtool.execution_environments.detect_current_environment", return_value=NATIVE_TERMUX
+            ):
+                results, _ = run_specs(config, [spec], verbose=False, shutdown_dotnet=False)
+        self.assertEqual(results[0].failure_kind, "test_failure")
+        self.assertNotIn("runtime_failure_hint", results[0].metadata)
+
     def test_runtime_failure_classifies_dns(self):
         self.assertEqual(classify_runtime_failure("Could not resolve host: repo.example").kind, "dns")
         self.assertEqual(
