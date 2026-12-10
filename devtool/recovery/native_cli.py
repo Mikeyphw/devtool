@@ -175,6 +175,8 @@ def run_native(args: argparse.Namespace) -> int:
         return 0
     except (Refused,RecoveryTransportError,safety.SafetyError,ValueError,KeyError,UnicodeError,OSError,subprocess.SubprocessError,
             urllib.error.URLError,zipfile.BadZipFile) as e:
+        from ..native_refusal_transport import record_exception
+        record_exception(e)
         detail=str(e)
         if getattr(args,'session',None):
             try:

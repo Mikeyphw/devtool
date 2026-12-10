@@ -153,6 +153,8 @@ def run_json_invocation(invoke: Callable[[], int], *, command: str, repo: str) -
             if not isinstance(exc.code, int) and exc.code:
                 print(str(exc.code), file=stderr)
         except Exception as exc:
+            from .native_refusal_transport import record_exception
+            record_exception(exc)
             code = 1
             print(f"Internal devtool error: {exc}", file=stderr)
     captured_stdout = stdout.getvalue()

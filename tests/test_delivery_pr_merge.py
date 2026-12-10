@@ -441,7 +441,8 @@ def test_separate_committed_push_policy(fixture,monkeypatch,tmp_path,fault):
             if count>1:rows[0]['run_attempt']=2
             return rows
         monkeypatch.setattr(f.client,'exact_workflow_runs',newer)
-    binding={**f.client.b,'head_sha':local_head,'source_tree':tree}
+    # This independent policy fixture has no original session's base object.
+    binding={**f.client.b,'base_sha':local_head,'head_sha':local_head,'source_tree':tree}
     proof={'merge_commit':MERGED,'repository_id':99}
     if fault in ('trigger','duplicate-key','excluded'):
         with pytest.raises(journal.DeliverySessionError):lane._postmerge(f.client,binding,proof,root)
@@ -671,3 +672,166 @@ def test_nls07_exact_policy_bytes_and_association_fallback(fixture,monkeypatch):
     assert not lane._pr_association({'pull_requests':[]},f.client.b,99,pr_id=740,strict=True)
     assert not lane._pr_association({},f.client.b,99,pr_id=740,strict=False)
     assert lane._pr_association(f.client.ci24_run,f.client.b,99,pr_id=740,strict=True)
+
+
+@pytest.fixture
+def automatic(fixture, monkeypatch):
+    from devtool import delivery_merge_after_ci as auto
+    f = fixture
+    original = lane.run
+    monkeypatch.setattr(lane, 'run', lambda op, sid, root, **kw: original(
+        op, sid, root, state_root=f.state, client=f.client, **kw))
+    monkeypatch.setattr(auto, 'bound_session', lambda repo, sid: journal.status(sid, state_root=f.state))
+    args = SimpleNamespace(action='deliver', merge_after_ci=True, approve_remote=True,
+                           ci24=True, approve_merge=False, expected_plan=None,
+                           acknowledge_base_race=False, checks=2, interval=1)
+    head = f.pr['head_sha']
+    observed = {'required_ci_selected': True, 'required_ci_exit': 0, 'ci24_selected': True,
+                'ci24_exit': 0, 'ci24': {'state': 'PASS_CI24_VERIFIED', 'ci_verified': True,
+                'qualification_complete': True, 'qualification_scope': 'exact-source',
+                'source_sha': head, 'tested_source_sha': head, 'repository': REPO,
+                'event': 'pull_request', 'pr_number': 74}}
+    def advance(): return auto.after_ci(f.root, f.sid, args, observed)
+    def resume(): return auto.existing(f.root, f.sid, args)
+    def approve(digest):
+        args.approve_merge = args.acknowledge_base_race = True
+        args.expected_plan = digest
+    return SimpleNamespace(f=f, args=args, observed=observed, advance=advance, resume=resume, approve=approve)
+
+
+def test_eor06_opt_in_exact_plan_no_replay(automatic):
+    a = automatic; f = a.f
+    a.args.merge_after_ci = False
+    before = (f.state/(f.sid+'.json')).read_bytes()
+    assert a.resume() is None and a.advance() == (0, a.observed)
+    assert not f.client.calls
+    a.args.merge_after_ci = True
+    assert a.resume() is None
+    rc, out = a.advance(); assert rc == 3
+    review = out['merge_after_ci']; assert review['state'] == 'MERGE_PLAN_REVIEW_REQUIRED'
+    assert (f.state/(f.sid+'.json')).read_bytes() == before and f.client.writes == 0
+    a.approve(review['plan']['plan_sha256'])
+    rc, out = a.advance(); assert rc == 3
+    assert out['merge_after_ci']['state'] == 'MERGED_POSTMERGE_PENDING'
+    assert f.client.writes == 1
+    rc, out = a.resume(); assert rc == 3 and out['state'] == 'MERGED_POSTMERGE_PENDING'
+    assert f.client.writes == 1 and out['release_qualified'] is False
+
+
+@pytest.mark.parametrize('field,value',[('required_ci_exit',2),('ci24_exit',3),('required_ci_selected',False),('ci24_selected',False)])
+def test_eor06_unqualified_ci_cannot_plan(automatic, field, value):
+    a = automatic; a.observed[field] = value
+    rc, out = a.advance()
+    assert rc == 3 and out['merge_after_ci']['state'] == 'MERGE_CI_NOT_QUALIFIED'
+    assert not a.f.client.calls and not a.f.client.writes
+
+
+@pytest.mark.parametrize('field,value',[('pr_number',75),('source_sha','a'*40),('tested_source_sha','a'*40),('qualification_complete',False),('event','push'),('repository','Other/repo')])
+def test_eor06_wrong_ci24_proof(automatic, field, value):
+    from devtool.launcher_v4_package import PackageError
+    a = automatic; a.observed['ci24'][field] = value
+    with pytest.raises(PackageError,match='Exact CI24 proof'): a.advance()
+    assert not a.f.client.writes
+
+
+def test_eor06_stale_plan_refuses(automatic):
+    from devtool.launcher_v4_package import PackageError
+    a = automatic; a.approve('a'*64)
+    with pytest.raises(PackageError,match='differs from fresh'): a.advance()
+    assert not a.f.client.writes
+
+
+@pytest.mark.parametrize('flags',[{'approve_remote':False},{'ci24':False},{'approve_merge':True},
+                                  {'expected_plan':'a'*64},{'acknowledge_base_race':True},
+                                  {'action':'diagnose'},{'merge_after_ci':False,'approve_merge':True}])
+def test_eor06_flag_refusal(automatic, flags):
+    from devtool.launcher_v4_package import PackageError, validate_merge_after_ci
+    for key,value in flags.items(): setattr(automatic.args,key,value)
+    with pytest.raises(PackageError): validate_merge_after_ci(automatic.args)
+
+
+def test_eor06_lost_response_original_intent(automatic, monkeypatch):
+    a = automatic; f = a.f
+    _, out = a.advance(); digest = out['merge_after_ci']['plan']['plan_sha256']; a.approve(digest)
+    def lost(c, *args):
+        c.writes += 1; c.finish(); raise OSError('response lost')
+    monkeypatch.setattr(provider,'merge_pr_once',lost)
+    try: a.advance()
+    except (OSError, journal.DeliverySessionError): pass
+    assert f.client.writes == 1
+    a.args.approve_merge = False
+    rc, out = a.resume(); assert rc == 3 and out['state'] == 'MERGE_RECONCILIATION_REQUIRED'
+    a.approve(digest)
+    rc, out = a.resume(); assert rc == 3 and out['state'] == 'MERGED_POSTMERGE_PENDING'
+    assert journal.status(f.sid,state_root=f.state)['pr_merge_intent']['state'] == 'confirmed'
+    assert f.client.writes == 1
+
+
+def _eor06_push(f, status='queued', conclusion=None, attempt=1):
+    return {'id':10,'run_attempt':attempt,'name':'CI','workflow_id':42,'event':'push','head_sha':MERGED,
+            'head_branch':'main','status':status,'conclusion':conclusion,
+            'repository':{'full_name':REPO,'id':99},'head_repository':{'full_name':REPO,'id':99}}
+
+
+def test_eor06_bounded_postmerge_registration(fixture, monkeypatch):
+    from devtool import delivery_postmerge_policy
+    f=fixture; f.client.finish()
+    monkeypatch.setattr(delivery_postmerge_policy,'load_push_policy',lambda *a:{'required':{'CI':42}})
+    calls=[]
+    def register(seconds):
+        calls.append(seconds); f.client.push_runs=[_eor06_push(f,'completed','success')]
+    monkeypatch.setattr(lane,'_postmerge_sleep',register)
+    out=f.run('postmerge',postmerge_checks=3,postmerge_interval=1)
+    assert out['postmerge_policy_qualified'] is True and calls == [1]
+    assert out['postmerge_checks_observed'] == 2 and f.client.writes == 0
+
+
+def test_eor06_postmerge_terminal_exact_get_not_retried(fixture, monkeypatch):
+    from devtool import delivery_postmerge_policy
+    f=fixture; f.client.finish(); f.client.push_runs=[_eor06_push(f)]
+    monkeypatch.setattr(delivery_postmerge_policy,'load_push_policy',lambda *a:{'required':{'CI':42}})
+    monkeypatch.setattr(f.client,'get_run',lambda *a:_eor06_push(f,'completed','failure'))
+    monkeypatch.setattr(lane,'_postmerge_sleep',lambda *a:pytest.fail('terminal failure must not retry'))
+    out=f.run('postmerge',postmerge_checks=3,postmerge_interval=1)
+    assert not out['postmerge_policy_qualified'] and not out['postmerge_retryable']
+    assert out['postmerge_checks_observed'] == 1
+
+
+def test_eor06_postmerge_attempt_change_refuses(fixture, monkeypatch):
+    from devtool import delivery_postmerge_policy
+    f=fixture; f.client.finish(); f.client.push_runs=[_eor06_push(f)]
+    monkeypatch.setattr(delivery_postmerge_policy,'load_push_policy',lambda *a:{'required':{'CI':42}})
+    monkeypatch.setattr(lane,'_postmerge_sleep',lambda *a:f.client.push_runs.__setitem__(0,_eor06_push(f,attempt=2)))
+    with pytest.raises(journal.DeliverySessionError,match='run identity changed'):
+        f.run('postmerge',postmerge_checks=3,postmerge_interval=1)
+    assert f.client.writes == 0
+
+
+@pytest.mark.parametrize('required_rc,ci24_rc,selected,advance',[(0,0,True,True),(2,0,True,False),(0,3,True,False),(0,0,False,False)])
+def test_eor06_native_watch_only_advances_successful_selected(automatic,monkeypatch,required_rc,ci24_rc,selected,advance):
+    from devtool import launcher_v4_native as native, delivery_merge_after_ci as auto
+    a=automatic; a.args.merge_after_ci=selected
+    monkeypatch.setattr(native.v3,'required_ci_preflight',lambda *a:{'policy':True})
+    monkeypatch.setattr(native,'_observe_required_ci',lambda *a:required_rc)
+    monkeypatch.setattr(native,'_ci24',lambda *a:(ci24_rc,automatic.observed['ci24']))
+    invoked=[]
+    def next_stage(repo,sid,args,observation):
+        invoked.append(observation);return 3,{'merge_after_ci':{'state':'MERGE_PLAN_REVIEW_REQUIRED'}}
+    monkeypatch.setattr(auto,'after_ci',next_stage)
+    rc,result=native._watch(a.f.root,a.f.root,{},a.f.sid,a.args)
+    assert bool(invoked)==advance
+    assert rc==(3 if advance else required_rc or ci24_rc)
+    assert ('merge_after_ci' in result)==advance
+
+
+def test_eor06_real_launcher_flag_parsers():
+    from devtool import launcher_v4 as shared, launcher_v4_native as native, launcher_v4_package as p
+    base=['deliver','--package','x.zip','--sha256','a'*64,'--repo','repo','--runtime','runtime',
+          '--runtime-commit','b'*40,'--runtime-tree','c'*40,'--session-id','a'*32,
+          '--approve-remote','--ci24','--merge-after-ci','--approve-merge','--expected-plan','d'*64,'--acknowledge-base-race']
+    for parser,extra in ((shared.parser(),[]),(native.parser(),['--result','out.json'])):
+        args=parser.parse_args(base+extra);p.validate_merge_after_ci(args)
+        assert args.merge_after_ci and args.approve_merge and args.acknowledge_base_race
+        assert args.expected_plan=='d'*64
+        args.approve_remote=False
+        with pytest.raises(p.PackageError):p.validate_merge_after_ci(args)

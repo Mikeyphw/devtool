@@ -8,6 +8,7 @@ from typing import Any
 
 from .delivery_session import DeliverySessionError, plan, start, status, resume, report
 from .delivery_rich import NativeRichMonitor, MonitorDetached
+from .native_refusal_transport import record_exception, record_code
 
 
 def _c2_operator_view(payload: dict, args: Any) -> bool:
@@ -223,18 +224,23 @@ def run_delivery_command(args: Any) -> int:
         else:
             raise DeliverySessionError('Unsupported delivery session command')
     except MonitorDetached as exc:
+        record_code('NATIVE_EXECUTION_INTERRUPTED')
         print(f'Devtool delivery: {exc}',file=sys.stderr,flush=True)
         return 2
     except (DeliverySessionError, OSError, ValueError) as exc:
+        record_exception(exc)
         print(f'Devtool delivery: {exc}',file=sys.stderr,flush=True)
         return 2
     except Exception as exc:
         from .github_actions import GitHubActionsError
         from .github_app import GitHubAppError
         if isinstance(exc,(GitHubActionsError,GitHubAppError)):
+            record_exception(exc)
             print(f'Devtool delivery: GitHub observation failed ({exc})',file=sys.stderr,flush=True)
             return 2
         raise
+    if operation == 'ci' and (payload.get('state') != 'REQUIRED_CHECKS_PASSED' or payload.get('checks_qualified') is not True):
+        record_code('REQUIRED_CI_CHECKS_FAILED' if payload.get('state') == 'CHECKS_FAILED' else 'REQUIRED_CI_OBSERVATION_PENDING' if payload.get('state') in ('CHECKS_RUNNING','WAITING_REGISTRATION','CHECKS_EVIDENCE_PENDING') else 'REQUIRED_CI_EVIDENCE_UNAVAILABLE')
     if operation in ('merge-plan', 'merge', 'merge-status', 'postmerge'):
         from .delivery_merge_result import merge_exit, publish_merge_result
         publish_merge_result(operation, root, payload, merge_exit(operation, payload))
@@ -255,6 +261,8 @@ def run_delivery_command(args: Any) -> int:
             print('Verified merge commit: '+payload['merge']['merge_commit'], flush=True)
         if operation == 'postmerge':
             print('Postmerge push policy: '+('QUALIFIED' if payload.get('postmerge_policy_qualified') is True else 'PENDING'), flush=True)
+            for gate in (payload.get('source_reuse') or {}).get('gates', []):
+                print(f"Source gate {gate['gate']}: {gate['state']}", flush=True)
         print('Release qualification: NOT PERFORMED', flush=True)
     elif operation in ('push','pr','ci'):
         print(f'Devtool delivery {operation}: {payload["state"]}',flush=True)
@@ -359,6 +367,7 @@ def run_adoption_command(args: Any) -> int:
         else:
             raise AdoptionError("Unsupported canonical adoption operation")
     except AdoptionError as exc:
+        record_exception(exc)
         print("Devtool adoption: " + str(exc), file=sys.stderr, flush=True)
         return 2
     except (OSError, subprocess.SubprocessError, ValueError) as exc:

@@ -22,6 +22,8 @@ def fixture_source(tmp_path, monkeypatch):
     root.mkdir()
     monkeypatch.setenv('XDG_STATE_HOME',str(tmp_path/'state'))
     monkeypatch.setattr(q,'_identity',lambda r:(SHA,'feature/source'))
+    monkeypatch.setattr(q,'resolve_repository',lambda *a: SLUG)
+    monkeypatch.setattr(q.tree_evidence,'tree',lambda r,sha:'f'*40)
     # This wrapper fixture intentionally models a synthetic source with no
     # committed provider declaration. All actual declaration/source validation
     # remains exercised by tests/test_ci24_profiles.py using real Git objects.
@@ -883,3 +885,176 @@ def test_ci24_historical_pr_valid_but_changed_merge_refused(tmp_path, monkeypatc
     with pytest.raises(GitHubActionsError, match='provenance changed during verification'):
         q.ci24_resume(root, client=api, slug=SLUG)
     assert q._load(root, SHA, 'ci24')['last_observation']['error_code'] == 'CI24_PR_PROVENANCE_CHANGED'
+
+
+@pytest.fixture
+def exact_handoff(tmp_path, monkeypatch):
+    """Real committed policy, Git source, and canonical delivery session.
+
+    Only GitHub transport/artifact download is substituted; no remote writes.
+    """
+    from devtool.delivery_session import start, record_pr_observation, record_ci_observation
+    from devtool.delivery_ci_policy import load_policy
+    root = tmp_path / 'handoff-repo'
+    root.mkdir()
+    monkeypatch.setenv('DEVTOOL_XDG_DIR', str(tmp_path / 'native-state'))
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
+    git('init', '-b', 'feature/source')
+    git('config', 'user.name', 'CI24 test')
+    git('config', 'user.email', 'test@example.invalid')
+    git('remote', 'add', 'origin', 'https://github.com/Mikeyphw/devtool.git')
+    policy_path = root / 'config/delivery-required-ci.json'
+    policy_path.parent.mkdir()
+    policy_path.write_text(json.dumps({'schema_version': 1, 'repository': SLUG,
+        'base_branch': 'main', 'event': 'pull_request', 'release_qualification': 'separate',
+        'required_workflows': [{'name': 'CI24', 'workflow_id': 42}]}))
+    git('add', '.'); git('commit', '-m', 'reviewed policy fixture')
+    head = git('rev-parse', 'HEAD')
+    policy = load_policy(root, expected_repository=SLUG, expected_base='main')
+    session = start(root)
+    sid = session['id']
+    record_pr_observation(sid, {'number': 9, 'head': 'feature/source', 'base': 'main',
+        'head_sha': head, 'url': 'https://github.com/Mikeyphw/devtool/pull/9'})
+    ci = {'state': 'REQUIRED_CHECKS_PASSED', 'checks_qualified': True,
+        'source_sha': head, 'policy_sha256': policy.sha256, 'required': ['CI24'],
+        'release_qualified': False,
+        'registration': {'event': 'pull_request', 'run_count': 1,
+            'started_at': '2026-12-08T00:00:00Z', 'deadline_at': '2026-12-08T01:00:00Z'},
+        'branch_rules': {'protection_checked': True, 'ruleset_checked': True,
+            'required_status_contexts_verified': True, 'release_qualified': False},
+        'runs': [{'name': 'CI24', 'id': 1234, 'attempt': 1, 'workflow_id': 42,
+            'head_sha': head, 'event': 'pull_request', 'status': 'completed', 'conclusion': 'success',
+            'url': 'https://github.com/Mikeyphw/devtool/actions/runs/1234'}],
+        'exact_run_evidence': {'verified': True, 'release_qualified': False,
+            'evidence_scope': 'per-run-GET-and-exact-attempt-jobs',
+            'runs': [{'name': 'CI24', 'run_id': 1234, 'attempt': 1, 'workflow_id': 42,
+                'source_sha': head, 'event': 'pull_request', 'source_bound': True,
+                'jobs_scope': 'exact-run-attempt', 'jobs_success': 25, 'release_qualified': False}]}}
+    record_ci_observation(sid, ci)
+    api = PrApi()
+    api.sha = api.pr_sha = head
+    monkeypatch.setattr(q, '_client', lambda _: (api, SLUG))
+    monkeypatch.setattr(q.ci24_profiles, 'bind', lambda *a: None)
+    monkeypatch.setattr(q.ci24_profiles, 'verify_devtool_roster', lambda *a: None)
+    monkeypatch.setattr(q, 'dispatch_workflow', lambda *a, **k: pytest.fail('unexpected dispatch'))
+    fake_artifacts(monkeypatch, tmp_path, sha=head)
+    return root, sid, ci, api, policy
+
+
+def test_eor03_native_watch_exact_handoff(exact_handoff, monkeypatch):
+    from argparse import Namespace
+    from devtool import launcher_v4_native as native
+    root, sid, ci, api, policy = exact_handoff
+    monkeypatch.setattr(api, 'exact_workflow_runs', lambda *a, **k: pytest.fail('redundant run search'))
+    monkeypatch.setattr(native.v3, 'required_ci_preflight', lambda *a: policy.receipt())
+    monkeypatch.setattr(native, '_observe_required_ci', lambda *a: 0)
+    original_download = q.verify_download
+    downloads = []
+    def download(*a, **k):
+        downloads.append(a[3]); return original_download(*a, **k)
+    monkeypatch.setattr(q, 'verify_download', download)
+    rc, result = native._watch(root, root, {}, sid, Namespace(checks=1, ci24=True, ci24_checks=1, interval=1))
+    assert rc == 0
+    receipt = result['ci24']
+    assert receipt['run_id'] == 1234 and receipt['required_ci_handoff']['session_id'] == sid
+    assert receipt['required_ci_handoff']['run_attempt'] == 1
+    assert receipt['verification']['artifact_archives_verified'] == 25 and len(downloads) == 25
+    assert receipt['formal_release_qualified'] is False
+    assert q._load(root, ci['source_sha'], 'ci24')['required_ci_handoff'] == receipt['required_ci_handoff']
+    assert native._ci24(root, sid, Namespace(ci24_checks=1, interval=1))[0] == 0
+    assert len(downloads) == 50  # resume independently verifies all artifact bytes again
+
+
+@pytest.mark.parametrize('fault', ['attempt', 'run', 'source', 'event', 'policy', 'duplicate', 'unverified', 'wrong-pr'])
+def test_eor03_refuses_invalid_required_ci(exact_handoff, monkeypatch, fault):
+    from devtool.delivery_session import record_ci_observation
+    root, sid, ci, api, policy = exact_handoff
+    exact = ci['exact_run_evidence']['runs'][0]
+    if fault == 'attempt': api.attempt = 2
+    elif fault == 'run': exact['run_id'] = 999
+    elif fault == 'source': exact['source_sha'] = 'b' * 40
+    elif fault == 'event': exact['event'] = 'workflow_dispatch'
+    elif fault == 'policy': ci['policy_sha256'] = 'f' * 64
+    elif fault == 'duplicate': ci['exact_run_evidence']['runs'].append(dict(exact))
+    elif fault == 'unverified': ci['exact_run_evidence']['verified'] = False
+    elif fault == 'wrong-pr': api.pr_number = 10
+    record_ci_observation(sid, ci)
+    monkeypatch.setattr(api, 'exact_workflow_runs', lambda *a, **k: pytest.fail('no fallback on contradictory handoff'))
+    monkeypatch.setattr(q, 'verify_download', lambda *a, **k: pytest.fail('must refuse before archive read'))
+    expected = {'attempt': 'attempt conflict', 'run': 'unbound exact-run',
+        'source': 'run/attempt/source mismatch', 'event': 'run/attempt/source mismatch',
+        'policy': 'policy digest', 'duplicate': 'ambiguous run evidence',
+        'unverified': 'independently verified exact-run', 'wrong-pr': 'PR run provenance mismatch'}
+    with pytest.raises((GitHubActionsError, RuntimeError, ValueError), match=expected[fault]):
+        q.ci24_track(root, approved=False, pr_number=9, required_ci_session_id=sid, checks=1)
+    assert not q._state_path(root, ci['source_sha'], 'ci24').exists()
+
+
+@pytest.mark.parametrize('saved_run', [999, 1234])
+def test_eor03_existing_receipt_conflict_and_matching_upgrade(exact_handoff, monkeypatch, saved_run):
+    root, sid, ci, api, policy = exact_handoff
+    api.rows = [saved_run]
+    q.ci24_adopt_pr(root, pr_number=9, client=api, slug=SLUG)
+    path = q._state_path(root, ci['source_sha'], 'ci24')
+    saved = path.read_bytes()
+    if saved_run != 1234:
+        with pytest.raises(GitHubActionsError, match='no rebind'):
+            q.ci24_adopt_pr(root, pr_number=9, required_ci_session_id=sid, client=api, slug=SLUG)
+        assert path.read_bytes() == saved
+    else:
+        monkeypatch.setattr(api, 'exact_workflow_runs', lambda *a, **k: pytest.fail('redundant run search'))
+        result = q.ci24_track(root, approved=False, pr_number=9, required_ci_session_id=sid, checks=1)
+        assert result['ci_verified'] and result['required_ci_handoff']['run_id'] == saved_run
+
+
+def test_eor03_late_attempt_and_session_drift(exact_handoff, monkeypatch):
+    from devtool.delivery_session import record_ci_observation
+    root, sid, ci, api, policy = exact_handoff
+    q.ci24_adopt_pr(root, pr_number=9, required_ci_session_id=sid, client=api, slug=SLUG)
+    api.attempt = 2
+    with pytest.raises(GitHubActionsError, match='attempt conflict'):
+        q.ci24_resume(root, client=api, slug=SLUG)
+    record = q._load(root, ci['source_sha'], 'ci24')
+    assert record['run_id'] == 1234 and record['last_observation']['error_code'] == 'CI24_HANDOFF_ATTEMPT_CONFLICT'
+    api.attempt = 1
+    ci.update(state='CHECKS_RUNNING', checks_qualified=False)
+    record_ci_observation(sid, ci)
+    with pytest.raises(GitHubActionsError, match='current verified observation'):
+        q.ci24_resume(root, client=api, slug=SLUG)
+
+
+def test_eor03_independent_artifact_validation_remains_required(exact_handoff, monkeypatch):
+    root, sid, ci, api, policy = exact_handoff
+    monkeypatch.setattr(q, 'artifact_list', lambda *a: {'artifacts': []})
+    with pytest.raises(GitHubActionsError, match='artifact set'):
+        q.ci24_track(root, approved=False, pr_number=9, required_ci_session_id=sid, checks=1)
+    record = q._load(root, ci['source_sha'], 'ci24')
+    assert record['state'] == 'PR_RUN_ADOPTED' and 'verification' not in record
+
+
+
+def test_eor03_workflow_outside_required_ci_retains_normal_observation(exact_handoff, monkeypatch):
+    root, sid, ci, api, policy = exact_handoff
+    workflow = api.workflow
+    get_run = api.get_run
+    monkeypatch.setattr(api, 'workflow', lambda *a: {**workflow(*a), 'id': 43})
+    monkeypatch.setattr(api, 'get_run', lambda *a: {**get_run(*a), 'workflow_id': 43})
+    result = q.ci24_track(root, approved=False, pr_number=9, required_ci_session_id=sid, checks=1)
+    assert result['ci_verified'] and result['workflow_id'] == 43
+    assert 'required_ci_handoff' not in result
+
+
+def test_eor03_session_drift_during_artifact_verification(exact_handoff, monkeypatch):
+    from devtool.delivery_session import record_ci_observation
+    root, sid, ci, api, policy = exact_handoff
+    download = q.verify_download
+    def change_session(*args, **kwargs):
+        ci.update(state='CHECKS_RUNNING', checks_qualified=False)
+        record_ci_observation(sid, ci)
+        return download(*args, **kwargs)
+    monkeypatch.setattr(q, 'verify_download', change_session)
+    with pytest.raises(GitHubActionsError, match='current verified observation'):
+        q.ci24_track(root, approved=False, pr_number=9, required_ci_session_id=sid, checks=1)
+    record = q._load(root, ci['source_sha'], 'ci24')
+    assert record['state'] == 'PR_RUN_ADOPTED' and 'verification' not in record

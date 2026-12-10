@@ -80,3 +80,25 @@ blocks FS03. This is a concrete redundant-I/O repair **and** a diagnostic for th
 previous 850-second device run; it is **not** a proven end-to-end native speedup
 until the next real Termux seal reports timings. No network operation, digest
 validation, source manifest traversal or required FS03 check was removed.
+
+### CI24 receipt continuity (EOR04)
+
+Native CI24 receipts use a versioned repository/source/tree/workflow/event/PR
+context slot, independent of checkout path. Run and attempt identities become
+immutable when observed. Manual and PR observations for the same commit occupy
+separate slots. `qualify-status` lists all matching contexts as last-recorded
+observations; it is not a new qualification. If more than one context exists,
+resume with the exact PR (`ci24-resume --pr-number NUMBER`) or the existing
+explicit run-ID selection. No new dispatch is authorized by receipt discovery.
+
+Legacy receipts remain in place. Equal-byte duplicates can be reconciled after
+native verification; conflicting records, missing retained aliases, or unsafe
+paths refuse rather than choosing by timestamp. Moving a worktree does not
+change the versioned receipt identity. An existing required-CI handoff is still
+bound to its original verified native session; if that origin is unavailable,
+a new exact native session for the same PR/run/attempt must be verified.
+
+Repository/source operations share a native interprocess lock. A proven dead
+versioned compatibility-lock owner may be recovered after preserving its exact
+owner record. Unknown or active historical locks remain untouched and require
+inspection. Interruptions never authorize a second dispatch.

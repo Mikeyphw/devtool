@@ -43,9 +43,9 @@ def git_bytes(root: Path, *args: str) -> bytes:
             '-C', str(root), *args], env=preflight._git_env(),
             capture_output=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise preflight.NativePreflightError('Runtime Git inventory unavailable') from exc
+        raise preflight.NativePreflightError('Runtime Git inventory unavailable', code='RUNTIME_GIT_INVENTORY_UNAVAILABLE') from exc
     if result.returncode:
-        raise preflight.NativePreflightError('Runtime Git inventory refused')
+        raise preflight.NativePreflightError('Runtime Git inventory refused', code='RUNTIME_GIT_INVENTORY_REFUSED')
     return result.stdout
 
 
@@ -64,7 +64,7 @@ def runtime_inventory(root: Path, commit: str, *, mutation: bool = False) -> dic
     root = preflight._regular_root(root, 'runtime')
     preflight._sha(commit, 'runtime inventory commit')
     if preflight._git(root, 'rev-parse', 'HEAD') != commit:
-        raise preflight.NativePreflightError('Runtime source changed before inventory')
+        raise preflight.NativePreflightError('Runtime source changed before inventory', code='RUNTIME_INVENTORY_MISMATCH')
     cache = _CACHE.get()
     key = (str(root), commit)
     cached = cache.get(key) if cache is not None and not mutation else None
@@ -76,22 +76,22 @@ def runtime_inventory(root: Path, commit: str, *, mutation: bool = False) -> dic
         mode, kind, blob = meta.decode('ascii').split()
         rel = os.fsdecode(name)
         if kind != 'blob' or mode not in ('100644', '100755') or not rel.startswith('devtool/'):
-            raise preflight.NativePreflightError('Unsupported runtime inventory entry')
+            raise preflight.NativePreflightError('Unsupported runtime inventory entry', code='RUNTIME_UNSUPPORTED_RUNTIME_INVENTORY_ENTRY')
         blobs[rel] = preflight._sha(blob, 'runtime blob')
     if not blobs or len(blobs) > _MAX_FILES:
-        raise preflight.NativePreflightError('Runtime inventory exceeds file budget or is empty')
+        raise preflight.NativePreflightError('Runtime inventory exceeds file budget or is empty', code='RUNTIME_INVENTORY_EXCEEDS_FILE_BUDGET_OR_IS_EMPTY')
     signatures = {}
     total = 0
     def walk_error(exc: OSError) -> None:
-        raise preflight.NativePreflightError('Runtime inventory directory unavailable') from exc
+        raise preflight.NativePreflightError('Runtime inventory directory unavailable', code='RUNTIME_INVENTORY_DIRECTORY_UNAVAILABLE') from exc
     for directory, dirs, files in os.walk(root/'devtool', followlinks=False, onerror=walk_error):
         folder = Path(directory)
         if folder.is_symlink():
-            raise preflight.NativePreflightError('Runtime package contains symlink directory')
+            raise preflight.NativePreflightError('Runtime package contains symlink directory', code='RUNTIME_PACKAGE_CONTAINS_SYMLINK_DIRECTORY')
         for name in dirs:
             child = folder/name
             if child.is_symlink():
-                raise preflight.NativePreflightError('Runtime package contains symlink directory')
+                raise preflight.NativePreflightError('Runtime package contains symlink directory', code='RUNTIME_PACKAGE_CONTAINS_SYMLINK_DIRECTORY')
         # Cached bytecode is not part of the committed source inventory. Native
         # children use a fresh private cache prefix rather than reading it.
         if '__pycache__' in dirs:
@@ -100,16 +100,16 @@ def runtime_inventory(root: Path, commit: str, *, mutation: bool = False) -> dic
             path = folder/name
             rel = path.relative_to(root).as_posix()
             if rel not in blobs:
-                raise preflight.NativePreflightError('Untracked runtime package entry: '+rel)
+                raise preflight.NativePreflightError('Untracked runtime package entry: '+rel, code='RUNTIME_INVENTORY_MISMATCH')
             signature = _signature(path)
             if not stat.S_ISREG(signature[2]):
-                raise preflight.NativePreflightError('Nonregular runtime package entry: '+rel)
+                raise preflight.NativePreflightError('Nonregular runtime package entry: '+rel, code='RUNTIME_INVENTORY_MISMATCH')
             signatures[rel] = signature
             total += signature[3]
             if total > _MAX_BYTES:
-                raise preflight.NativePreflightError('Runtime inventory exceeds byte budget')
+                raise preflight.NativePreflightError('Runtime inventory exceeds byte budget', code='RUNTIME_INVENTORY_EXCEEDS_BYTE_BUDGET')
     if signatures.keys() != blobs.keys():
-        raise preflight.NativePreflightError('Runtime inventory missing committed entries')
+        raise preflight.NativePreflightError('Runtime inventory missing committed entries', code='RUNTIME_INVENTORY_MISSING_COMMITTED_ENTRIES')
     if cached != (blobs, signatures):
         for rel, blob in blobs.items():
             path = root/rel
@@ -124,9 +124,9 @@ def runtime_inventory(root: Path, commit: str, *, mutation: bool = False) -> dic
                 (end.st_dev,end.st_ino,end.st_size,end.st_mtime_ns,end.st_ctime_ns)
                 or _signature(path) != expected or len(data) != expected[3]
                 or hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest() != blob):
-                raise preflight.NativePreflightError('Runtime working bytes differ from committed blob: '+rel)
+                raise preflight.NativePreflightError('Runtime working bytes differ from committed blob: '+rel, code='RUNTIME_INVENTORY_MISMATCH')
     if preflight._git(root, 'rev-parse', 'HEAD') != commit:
-        raise preflight.NativePreflightError('Runtime source changed during inventory')
+        raise preflight.NativePreflightError('Runtime source changed during inventory', code='RUNTIME_INVENTORY_MISMATCH')
     if cache is not None:
         cache[key] = (blobs, signatures)
     return blobs

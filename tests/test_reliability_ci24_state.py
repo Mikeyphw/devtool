@@ -54,6 +54,7 @@ def test_legacy_receipt_prevents_another_ci24_post(tmp_path, monkeypatch):
     old = legacy/'qualification-workflows'/q._state_dirs(root)[0].name/f'{SHA}-ci24.json'
     q._durable_record(old,valid_record(root))
     monkeypatch.setattr(q,'_identity',lambda _: (SHA,'main'))
+    monkeypatch.setattr(q.tree_evidence,'tree',lambda *_: 'b'*40)
     monkeypatch.setattr(q,'dispatch_workflow',lambda *a,**kw:pytest.fail('DUPLICATE POST'))
     with pytest.raises(GitHubActionsError,match='NEVER dispatch twice'):
         q.ci24_start(root,client=object(),slug='Mikeyphw/devtool')

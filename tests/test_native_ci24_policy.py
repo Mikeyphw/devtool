@@ -67,7 +67,7 @@ def source(tmp_path,monkeypatch):
     monkeypatch.setattr(q.ci24_profiles,'bind',lambda *args:None)
     monkeypatch.setattr(q.ci24_profiles,'verify_devtool_roster',lambda *args:None)
     root=tmp_path/'repo';root.mkdir()
-    git(root,'init','-b','main');git(root,'config','user.email','test@example.invalid');git(root,'config','user.name','Fixture')
+    git(root,'init','-b','main');git(root,'remote','add','origin','https://github.com/Mikeyphw/devtool.git');git(root,'config','user.email','test@example.invalid');git(root,'config','user.name','Fixture')
     (root/'file').write_text('candidate\n');git(root,'add','file');git(root,'commit','-m','tested')
     tested=git(root,'rev-parse','HEAD');identity=tree.tree(root,tested)
     git(root,'commit','--allow-empty','-m','equivalent main');head=git(root,'rev-parse','HEAD')

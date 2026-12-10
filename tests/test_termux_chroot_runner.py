@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests._chroot_planning import chroot_planning_provider
+
 from devtool.clipboard import ClipboardResult
 from devtool.execution import build_chroot_exec_argv, wrap_specs_for_chroot
 from devtool.models import CommandSpec, ProjectConfig
@@ -13,6 +15,7 @@ from devtool.runners import run_specs
 
 
 class ChrootExecutionWrapperTests(unittest.TestCase):
+    @chroot_planning_provider()
     def test_wrap_specs_uses_termux_chrootctl_zsh_shape(self) -> None:
         spec = CommandSpec("build", ["dotnet", "build", "Demo.sln", "/p:DefineConstants=A B"])
         wrapped = wrap_specs_for_chroot([spec], "androidos")
@@ -26,6 +29,11 @@ class ChrootExecutionWrapperTests(unittest.TestCase):
         self.assertEqual(wrapped[0].metadata["execution_mode"], "chroot")
         self.assertEqual(wrapped[0].metadata["chroot"], "androidos")
         self.assertEqual(wrapped[0].metadata["progress_argv"], spec.argv)
+
+    def test_command_planning_refuses_denied_provider(self) -> None:
+        with chroot_planning_provider(ready=False):
+            with self.assertRaisesRegex(PermissionError, "No qualified privilege provider for host.chroot.enter"):
+                wrap_specs_for_chroot([CommandSpec("build", ["dotnet", "build"])], "androidos")
 
     def test_chroot_exec_can_skip_sudo_with_env(self) -> None:
         with patch.dict("os.environ", {"DEVTOOL_CHROOT_SUDO": ""}, clear=False):
@@ -168,6 +176,7 @@ class TermuxChrootRunnerTests(unittest.TestCase):
 
         self.assertEqual(copied, [("raw output", "termux")])
 
+    @chroot_planning_provider()
     def test_builds_exact_outer_command(self) -> None:
         env = {"HOME": "/data/data/com.termux/files/home", "DEVTOOL_TERMUX_CHROOT_HOME": "/home/mike"}
         config, forwarded = translate_devtool_args(
@@ -301,6 +310,7 @@ class TermuxChrootRunnerTests(unittest.TestCase):
         self.assertEqual(config.cwd, "/data/data/com.termux/files/home/Code/sims3tools")
         self.assertIn("/data/data/com.termux/files/home/Code/sims3tools", forwarded)
 
+    @chroot_planning_provider()
     def test_host_chroot_wrapper_cd_and_translates_absolute_paths(self) -> None:
         env = {"HOME": "/data/data/com.termux/files/home", "DEVTOOL_TERMUX_CHROOT_HOME": "/home/termux", "DEVTOOL_TERMUX_CHROOT_USER": "termux"}
         spec = CommandSpec("build", ["dotnet", "build", "/data/data/com.termux/files/home/Code/demo/Demo.sln"])
@@ -327,6 +337,7 @@ class TermuxChrootRunnerTests(unittest.TestCase):
         self.assertEqual(wrapped[0].metadata["progress_cwd"], "/data/data/com.termux/files/home/Code/demo")
 
 
+    @chroot_planning_provider()
     def test_host_chroot_wrapper_honors_custom_inner_path_prefix(self) -> None:
         env = {
             "HOME": "/data/data/com.termux/files/home",
@@ -356,6 +367,7 @@ class TermuxChrootRunnerTests(unittest.TestCase):
             command,
         )
 
+    @chroot_planning_provider()
     def test_wrapper_strips_termux_toolchain_paths_before_chroot_execution(self) -> None:
         spec = CommandSpec(
             "artifact-validator",
@@ -388,6 +400,7 @@ class TermuxChrootRunnerTests(unittest.TestCase):
         self.assertNotIn("/data/data/com.termux/", command)
 
 
+    @chroot_planning_provider()
     def test_host_chroot_wrapper_preserves_run_id_for_structured_gradle_events(self) -> None:
         spec = CommandSpec(
             "android-validation-explicit-tasks",
@@ -429,6 +442,7 @@ class TermuxChrootRunnerTests(unittest.TestCase):
         with patch.dict("os.environ", {"HOME": "/home/mike"}, clear=True):
             self.assertEqual(run_auto_chroot(["validate"]), 2)
 
+    @chroot_planning_provider()
     def test_run_specs_uses_original_dotnet_command_for_wrapped_progress(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)

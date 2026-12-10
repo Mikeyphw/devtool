@@ -10,7 +10,7 @@ from devtool.job_ui import styled_job_line, CompactLogBuffer, readable_job_line
 
 
 def test_trusted_rich_style_tags_render_as_text_not_raw_markup():
-    styled = styled_job_line('[bold green]✓ completed[/bold green]')
+    styled = styled_job_line('[bold green]✓ completed[/bold green]', no_color=False)
     assert isinstance(styled, Text)
     assert styled.plain == '✓ completed'
     assert styled.spans and 'green' in str(styled.spans[0].style)

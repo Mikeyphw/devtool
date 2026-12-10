@@ -10,7 +10,8 @@ import subprocess
 import sys
 from typing import Any, Iterable
 
-from .logstore import latest_log, logs_dir, state_dir
+from .logstore import configured_log_dir, state_dir
+from .log_index import (IndexRecord, MAX_SCAN, cross_layer_native_state, native_log_reference, read_log_index)
 from .single_run import active_run_lock_records
 
 
@@ -20,6 +21,7 @@ class LogEntry:
     date: str
     time: str
     size: int
+    reference: IndexRecord | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +71,7 @@ def _candidate_state_roots() -> list[Path]:
 
     explicit_xdg = bool(os.environ.get("DEVTOOL_XDG_DIR", "").strip())
     add(state_dir())
+    add(cross_layer_native_state())
     add(os.environ.get("DEVTOOL_TASKER_DIR"))
     add(os.environ.get("DEVTOOL_HUD_BRIDGE_DIR"))
     add(os.environ.get("DEVTOOL_ANDROID_HUD_STATE_DIR"))
@@ -101,6 +104,9 @@ def _is_android_shared_storage(path: Path) -> bool:
 
 def _explicit_state_root_keys() -> set[str]:
     values: list[str | Path] = [state_dir()]
+    cross = cross_layer_native_state()
+    if cross is not None and os.environ.get("DEVTOOL_LOG_INDEX_STATE_HOME", "").strip():
+        values.append(cross)
     for name in ("DEVTOOL_TASKER_DIR", "DEVTOOL_HUD_BRIDGE_DIR", "DEVTOOL_ANDROID_HUD_STATE_DIR"):
         value = os.environ.get(name, "").strip()
         if value:
@@ -120,11 +126,19 @@ def _partition_state_roots(roots: Iterable[Path]) -> tuple[list[Path], list[Path
     return fast, slow
 
 
-def _log_paths_in_dir(directory: Path) -> list[Path]:
+def _log_paths_in_dir(directory: Path, diagnostics: list[str] | None = None) -> list[Path]:
     paths: list[Path] = []
     try:
+        if directory.is_symlink():
+            if diagnostics is not None:
+                diagnostics.append("unsafe-native-log-directory")
+            return paths
         with os.scandir(directory) as entries:
-            for entry in entries:
+            for index, entry in enumerate(entries):
+                if index >= MAX_SCAN:
+                    if diagnostics is not None:
+                        diagnostics.append("native-directory-scan-limit")
+                    break
                 if entry.name.endswith(".log"):
                     try:
                         if entry.is_file(follow_symlinks=False):
@@ -136,7 +150,7 @@ def _log_paths_in_dir(directory: Path) -> list[Path]:
     return paths
 
 
-def _all_log_paths() -> list[Path]:
+def _all_log_paths(*, include_slow: bool = True, diagnostics: list[str] | None = None) -> list[Path]:
     # Local/XDG and explicitly configured roots are authoritative. Inferred
     # Android shared storage is fallback-only because it can block for seconds.
     paths: list[Path] = []
@@ -144,7 +158,7 @@ def _all_log_paths() -> list[Path]:
     roots = _candidate_state_roots()
     fast_roots, slow_roots = _partition_state_roots(roots)
 
-    fast_dirs: list[Path] = [logs_dir()]
+    fast_dirs: list[Path] = [configured_log_dir()]
     for root in fast_roots:
         candidate = root / "logs"
         if candidate not in fast_dirs:
@@ -152,26 +166,32 @@ def _all_log_paths() -> list[Path]:
 
     def collect(directories: Iterable[Path]) -> None:
         for directory in directories:
-            for path in _log_paths_in_dir(directory):
+            for path in _log_paths_in_dir(directory, diagnostics):
                 if path not in seen:
                     seen.add(path)
                     paths.append(path)
 
     collect(fast_dirs)
-    if not paths:
+    if not paths and include_slow:
         collect(root / "logs" for root in slow_roots)
     return sorted(paths, key=lambda item: (_safe_mtime(item), str(item)))
 
 
-def list_log_entries() -> list[LogEntry]:
+def list_log_entries(*, diagnostics: list[str] | None = None) -> list[LogEntry]:
+    """Read a fresh cross-layer index; no log migration or journal writes."""
+    notices: list[str] = []
+    snapshot = read_log_index(_all_log_paths(include_slow=False, diagnostics=notices))
+    if not snapshot.records:
+        snapshot = read_log_index(_all_log_paths(diagnostics=notices))
+    if diagnostics is not None:
+        diagnostics.extend(sorted(set(notices) | set(snapshot.diagnostics)))
     entries: list[LogEntry] = []
-    for path in _all_log_paths():
-        date, time = parse_log_filename(path)
-        try:
-            size = path.stat().st_size
-        except OSError:
-            size = 0
-        entries.append(LogEntry(path=path, date=date, time=time, size=size))
+    for record in snapshot.records:
+        date, time = parse_log_filename(record.path)
+        if not date:
+            stamp = datetime.fromtimestamp(record.mtime)
+            date, time = stamp.strftime("%Y-%m-%d"), stamp.strftime("%H:%M:%S")
+        entries.append(LogEntry(record.path, date, time, record.size, record))
     return entries
 
 
@@ -321,7 +341,21 @@ def list_active_runs() -> list[ActiveRun]:
 
 def _format_entry(entry: LogEntry, index: int) -> str:
     stamp = " ".join(part for part in (entry.date, entry.time) if part) or "unknown-time"
-    return f"{index:3d}  {stamp}  {entry.size:9d}  {entry.path}"
+    path = str(entry.path)
+    # Paths are data, not terminal controls or additional fzf rows.
+    path = "".join(ch if ch.isprintable() else ascii(ch)[1:-1] for ch in path)
+    if entry.reference is None:
+        return f"{index:3d}  {stamp}  {entry.size:9d}  {path}"
+    ref = entry.reference
+    identity = " ".join(f"{key}={value}" for key, value in ref.identities)
+    label = f"[{ref.layer}/{ref.kind} {ref.state}]"
+    if identity:
+        label += " " + identity
+    if ref.diagnostic_code is not None:
+        label += " refusal=" + ref.diagnostic_stage + "/" + ref.diagnostic_code
+    if ref.related_paths:
+        label += " related=" + ",".join(p.name for p in ref.related_paths)
+    return f"{index:3d}  {stamp}  {entry.size:9d}  {label}  {path}"
 
 
 def _format_run(run: ActiveRun, index: int, fallback_log: Path | None = None) -> str:
@@ -374,18 +408,24 @@ def choose_index(lines: list[str], *, use_fzf: bool = True) -> int | None:
 
 def resolve_log_path(selector: str = "", *, use_fzf: bool = True) -> Path | None:
     selector = selector.strip()
-    if selector and selector != "latest":
+    if selector and selector != "latest" and not selector.startswith("correlation:"):
         path = Path(selector).expanduser()
         return path if path.exists() else None
     if selector == "latest":
         paths = _all_log_paths()
-        return paths[-1] if paths else latest_log()
-    entries = list_log_entries()
+        return paths[-1] if paths else None
+    entries = [entry for entry in list_log_entries()
+               if entry.reference is None or entry.reference.selectable]
+    if selector.startswith("correlation:"):
+        correlation = selector.removeprefix("correlation:")
+        entries = [entry for entry in entries if entry.reference is not None
+                   and entry.reference.correlation_id == correlation and len(correlation) == 32]
     lines = [_format_entry(entry, index) for index, entry in enumerate(entries, start=1)]
     selected = choose_index(lines, use_fzf=use_fzf)
     if selected is None or selected < 1 or selected > len(entries):
         return None
-    return entries[selected - 1].path
+    chosen = entries[selected - 1].path
+    return chosen if chosen.is_file() and not chosen.is_symlink() else None
 
 
 def open_log(path: Path, *, pager: str = "auto") -> int:
@@ -411,17 +451,23 @@ def newest_logs(limit: int = 10) -> list[Path]:
     return _all_log_paths()[-max(1, int(limit)):]
 
 
-def _accessible_log_path(path: Path | None, fallbacks: Iterable[Path]) -> Path | None:
-    if path is not None and path.exists():
+def _accessible_log_path(path: Path | None, fallbacks: Iterable[Path], *, run_id: str = "") -> Path | None:
+    if path is not None and path.is_file() and not path.is_symlink():
         return path
     if path is not None:
         basename = path.name
-        for candidate in fallbacks:
-            if candidate.name == basename and candidate.exists():
-                return candidate
+        matches = {candidate for candidate in fallbacks
+                   if candidate.name == basename and candidate.is_file() and not candidate.is_symlink()}
         for root in _candidate_state_roots():
             candidate = root / "logs" / basename
-            if candidate.exists():
+            if candidate.is_file() and not candidate.is_symlink():
+                matches.add(candidate)
+        if len(matches) == 1 and run_id:
+            candidate = next(iter(matches))
+            # Relocation needs exact RUN header evidence, not basename alone.
+            record = native_log_reference(candidate)
+            if (record is not None and record.path == candidate
+                    and dict(record.identities).get("run_id") == run_id):
                 return candidate
     return None
 
@@ -438,7 +484,7 @@ def choose_active_log(*, use_fzf: bool = True) -> Path | None:
         # run that lacks log_path evidence with an arbitrary recent log merely
         # because timestamps happen to be close; concurrent operations can make
         # that association wrong.
-        resolved = _accessible_log_path(run.log_path, recent_logs)
+        resolved = _accessible_log_path(run.log_path, recent_logs, run_id=run.run_id)
         log_by_index[index] = resolved
         lines.append(_format_run(run, index, resolved))
     selected = choose_index(lines, use_fzf=use_fzf)

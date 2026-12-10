@@ -41,7 +41,7 @@ def put(root,path,value):
 
 
 def make(tmp_path,monkeypatch,repo='unknown/consumer',*,integrated=False,active=True):
-    root=tmp_path/'repo';init(root);monkeypatch.setenv('DEVTOOL_XDG_DIR',str(tmp_path/'operator-state'))
+    root=tmp_path/'repo';init(root);git(root,'remote','add','origin','https://github.com/'+repo+'.git');monkeypatch.setenv('DEVTOOL_XDG_DIR',str(tmp_path/'operator-state'))
     roster={f'tests/test_{i:02}.py':[f'module{i:02}::test_case'] for i in range(24)}
     for path in roster:put(root,path,b'def test_case():\n    assert True\n')
     put(root,'config/tests.json',roster);put(root,'config/components.json',{'web':'active' if active else 'planned'})

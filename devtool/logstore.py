@@ -34,11 +34,17 @@ def get_log_dir_override() -> Path | None:
     return _RUNTIME_LOG_DIR
 
 
-def logs_dir() -> Path:
+def configured_log_dir() -> Path:
+    """Resolve the existing log location without creating storage."""
     env_override = os.environ.get("DEVTOOL_LOG_DIR", "").strip()
     path = _RUNTIME_LOG_DIR or (Path(env_override).expanduser() if env_override else state_dir() / "logs")
     if not path.is_absolute():
         path = (Path.cwd() / path).resolve()
+    return path
+
+
+def logs_dir() -> Path:
+    path = configured_log_dir()
     path.mkdir(parents=True, exist_ok=True)
     return path
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -80,15 +81,37 @@ def test_cli_status_tty_uses_screen_but_json_and_non_tty_never_launch(monkeypatc
     monkeypatch.setattr(screen,'run_pipeline_app',lambda data:called.append(data))
     monkeypatch.delenv('CI',raising=False)
     monkeypatch.delenv('DEVTOOL_EXECUTION_PRESENTATION',raising=False)
+    monkeypatch.delenv('DEVTOOL_JOB_UI',raising=False)
+    monkeypatch.setenv('TERM','xterm-256color')
+    monkeypatch.setenv('CLICOLOR','1')
+    monkeypatch.setenv('COLUMNS','100')
+    monkeypatch.delenv('NO_COLOR',raising=False)
     args=SimpleNamespace(repo='/repo',json=False,_devtool_json=False,actions_command='pipeline',pipeline_command='status')
     # Native terminal view is authoritative; Textual/full-screen
     # must never launch implicitly even on interactive TTY hosts.
     assert run_actions_command(args)==0 and not called
-    assert 'PIPELINE DAG' in capsys.readouterr().out
+    rich_terminal = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', capsys.readouterr().out)
+    assert 'DEVTOOL  ·  PIPELINE DAG' in rich_terminal
+    assert 'Mikeyphw/devtool' in rich_terminal
+    assert SOURCE_SHA in rich_terminal
+    assert 'n0' in rich_terminal and 'waiting' in rich_terminal
+    assert 'needs: unavailable in older journal' in rich_terminal
+
+    # Explicitly select the plain fallback on the same interactive terminal.
+    monkeypatch.setenv('NO_COLOR','1')
+    assert run_actions_command(args)==0 and not called
+    terminal = capsys.readouterr().out
+    assert 'Pipeline: g3-pipeline [waiting]' in terminal
+    assert f'ID: {PIPELINE_ID}' in terminal
+    assert f'Source: {SOURCE_SHA}' in terminal
+    assert 'WAITING   n0 (github-result)' in terminal
+    assert 'Release qualification: NOT QUALIFIED' in terminal
+    assert 'Resume requires explicit --yes' in terminal
     called.clear();args.json=True
     assert run_actions_command(args)==0 and not called
     assert json.loads(capsys.readouterr().out)['phase']=='ACTIONS-06'
     args.json=False
+    monkeypatch.delenv('NO_COLOR',raising=False)
     monkeypatch.setattr('sys.stdin.isatty',lambda:False)
     assert run_actions_command(args)==0 and not called
     assert 'Pipeline: g3-pipeline' in capsys.readouterr().out

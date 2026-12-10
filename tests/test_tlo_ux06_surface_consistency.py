@@ -86,6 +86,7 @@ def test_launcher_exit_palette_keeps_native_gates_separate():
 
 
 def test_textual_stage_rows_not_green_without_conclusion_and_clear_stale():
+    pytest.importorskip("textual", reason="optional Textual execution backend unavailable")
     from textual.widgets import Static
     source = Source()
     app = build_compact_execution_app(source)

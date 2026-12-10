@@ -48,7 +48,7 @@ def _affected(root: Path, post: str, changed: set[str], test_paths: set[str], pr
     for path in sorted(production|test_paths):
         try:deps[path]=_imports(ci.blob(root,post,path),path)
         except (SyntaxError,UnicodeError) as exc:
-            raise package.PackageError('unreviewed Python discovery shape: '+path) from exc
+            raise package.PackageError('unreviewed Python discovery shape: '+path, code='VALIDATION_UNREVIEWED_PYTHON_DISCOVERY_SHAPE') from exc
     # Transitive production importers are affected, not just direct test imports.
     seen=set(changed_modules)
     while True:
@@ -68,21 +68,21 @@ def _review_node(root: Path, post: str, selector: str, tests: set[str]) -> None:
     """
     package.require(isinstance(selector,str) and len(selector)<=220
                     and package.TEST_NODE.fullmatch(selector) and '::' in selector,
-                    'targeted placement requires exact pytest function or method selectors')
+                    'targeted placement requires exact pytest function or method selectors', code='VALIDATION_TARGETED_PLACEMENT_REQUIRES_EXACT_PYTEST_FUNCTION_OR_METHOD_SELECTORS')
     path,*parts=selector.split('::')
-    package.require(path in tests,'mandatory test module missing or unsupported')
+    package.require(path in tests,'mandatory test module missing or unsupported', code='VALIDATION_MANDATORY_TEST_MODULE_MISSING_OR_UNSUPPORTED')
     try:
         tree=ast.parse(ci.blob(root,post,path),filename=path)
     except (SyntaxError,UnicodeError) as exc:
-        raise package.PackageError('unreviewed targeted discovery shape: '+path) from exc
+        raise package.PackageError('unreviewed targeted discovery shape: '+path, code='VALIDATION_UNREVIEWED_TARGETED_DISCOVERY_SHAPE') from exc
     body=tree.body
     if len(parts)==2:
         classes=[node for node in body if isinstance(node,ast.ClassDef) and node.name==parts[0]]
-        package.require(len(classes)==1,'targeted test class missing or ambiguous')
+        package.require(len(classes)==1,'targeted test class missing or ambiguous', code='VALIDATION_TARGETED_TEST_CLASS_MISSING_OR_AMBIGUOUS')
         body=classes[0].body
     functions=[node for node in body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name==parts[-1]]
     package.require(parts[-1].startswith('test_') and len(functions)==1,
-                    'targeted test function missing or ambiguous')
+                    'targeted test function missing or ambiguous', code='VALIDATION_TARGETED_TEST_FUNCTION_MISSING_OR_AMBIGUOUS')
 
 
 def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget: int,
@@ -91,36 +91,36 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
     package.token(base,package.GIT,'base');package.token(post,package.GIT,'post')
     actual=identity(root,clean=True)
     package.require(actual['source_sha']==post and _git(root,'rev-list','--parents','-n','1',post)==post+' '+base,
-                    'planner needs one reviewed clean direct-child postimage')
+                    'planner needs one reviewed clean direct-child postimage', code='VALIDATION_PLANNER_NEEDS_ONE_REVIEWED_CLEAN_DIRECT_CHILD_POSTIMAGE')
     provider=ci.profile_for(actual['repository'])
-    package.require(provider.id==ci.DEVTOOL.id,'no reviewed pytest placement provider; explicit local validation needed')
+    package.require(provider.id==ci.DEVTOOL.id,'no reviewed pytest placement provider; explicit local validation needed', code='VALIDATION_NO_REVIEWED_PYTEST_PLACEMENT_PROVIDER_EXPLICIT_LOCAL_VALIDATION_NEEDED')
     ci.bind(root,base,provider);ci.bind(root,post,provider)
-    package.require(type(local_budget) is int and 1<=local_budget<=128,'local budget outside finite contract')
+    package.require(type(local_budget) is int and 1<=local_budget<=128,'local budget outside finite contract', code='VALIDATION_LOCAL_BUDGET_OUTSIDE_FINITE_CONTRACT')
     package.require(isinstance(mandatory,list) and mandatory and len(mandatory)==len(set(mandatory)),
-                    'explicit reviewed mandatory regression roster required')
+                    'explicit reviewed mandatory regression roster required', code='VALIDATION_EXPLICIT_REVIEWED_MANDATORY_REGRESSION_ROSTER_REQUIRED')
     rows=ci.tree_entries(root,post,'devtool','tests')
     tests={p for p,r in rows.items() if p.startswith('tests/') and Path(p).name.startswith('test_') and p.endswith('.py') and r[0] in ('100644','100755') and r[1]=='blob'}
     prod={p for p,r in rows.items() if p.startswith('devtool/') and p.endswith('.py') and r[0] in ('100644','100755') and r[1]=='blob'}
     changed=set(x.decode('utf-8') for x in git_bytes(root,'diff-tree','--no-commit-id','--no-renames','--name-only','-r','-z',base,post).split(b'\0') if x)
-    package.require(bool(changed),'empty changed scope')
+    package.require(bool(changed),'empty changed scope', code='VALIDATION_EMPTY_CHANGED_SCOPE')
     if targeted:
         package.require(isinstance(reasons,dict) and set(reasons)==set(mandatory)
                         and all(isinstance(v,str) and 0<len(v.strip())<=240
                                 and all(c.isprintable() for c in v) for v in reasons.values()),
-                        'every targeted selector requires an explicit bounded local reason')
+                        'every targeted selector requires an explicit bounded local reason', code='VALIDATION_EVERY_TARGETED_SELECTOR_REQUIRES_AN_EXPLICIT_BOUNDED_LOCAL_REASON')
         for selector in mandatory:
             _review_node(root,post,selector,tests)
         local=set(mandatory)
-        package.require(len(local)<=local_budget,'mandatory selectors exceed local budget; review, never drop them')
+        package.require(len(local)<=local_budget,'mandatory selectors exceed local budget; review, never drop them', code='VALIDATION_MANDATORY_SELECTORS_EXCEED_LOCAL_BUDGET_REVIEW_NEVER_DROP_THEM')
         # CI24 owns the complete module roster, including modules from which
         # a safety-critical node is selected locally. Budget is a ceiling, not
         # a quota. Never promote a whole module just because it changed.
         hosted=tests
     else:
-        package.require(reasons is None,'local reasons require targeted placement')
-        package.require(all(p in tests for p in mandatory),'mandatory module missing or unsupported')
+        package.require(reasons is None,'local reasons require targeted placement', code='VALIDATION_LOCAL_REASONS_REQUIRE_TARGETED_PLACEMENT')
+        package.require(all(p in tests for p in mandatory),'mandatory module missing or unsupported', code='VALIDATION_MANDATORY_MODULE_MISSING_OR_UNSUPPORTED')
         local=set(mandatory)|(changed&tests)
-        package.require(len(local)<=local_budget,'mandatory changed tests exceed local budget; review, never drop them')
+        package.require(len(local)<=local_budget,'mandatory changed tests exceed local budget; review, never drop them', code='VALIDATION_MANDATORY_CHANGED_TESTS_EXCEED_LOCAL_BUDGET_REVIEW_NEVER_DROP_THEM')
         # Legacy module-budget mode retains the existing scheduling policy.
         affected=_affected(root,post,changed,tests,prod)
         ordered=sorted(affected-local,key=lambda p:(rows[p][3],p))
@@ -128,7 +128,7 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
         hosted=tests-local
     if targeted:
         affected=_affected(root,post,changed,tests,prod)
-    package.require(hosted and len(hosted)<=1024,'hosted roster outside reviewed package capacity')
+    package.require(hosted and len(hosted)<=1024,'hosted roster outside reviewed package capacity', code='VALIDATION_HOSTED_ROSTER_OUTSIDE_REVIEWED_PACKAGE_CAPACITY')
     profile={'schema':package.PROFILE_SCHEMA,'dependencies':dependencies or ['pytest'],
              'local_pytest':sorted(local),'hosted_pytest':sorted(hosted),'hosted_provider':provider.id}
     # The existing native package validator remains the owner of exact argv.
@@ -160,7 +160,7 @@ def main(argv=None):
     a=p.parse_args(argv)
     try:
         reasons=dict(a.local_reason) if a.local_reason is not None else None
-        package.require(a.local_reason is None or len(reasons)==len(a.local_reason),'duplicate local selector reason')
+        package.require(a.local_reason is None or len(reasons)==len(a.local_reason),'duplicate local selector reason', code='VALIDATION_DUPLICATE_LOCAL_SELECTOR_REASON')
         print(json.dumps(plan(a.repo,a.base,a.post,mandatory=a.mandatory,local_budget=a.local_budget,dependencies=a.dependency,targeted=a.targeted,reasons=reasons),sort_keys=True))
         return 0
     except (OSError,ValueError,RuntimeError,KeyError,TypeError) as e:

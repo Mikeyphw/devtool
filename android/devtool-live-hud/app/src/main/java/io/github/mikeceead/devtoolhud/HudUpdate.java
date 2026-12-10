@@ -502,8 +502,7 @@ final class HudUpdate {
     boolean rollbackState() { return phase.toLowerCase(Locale.ROOT).contains("rollback"); }
 
     boolean isApplyOperation() {
-        String haystack = (task + " " + phase + " " + artifact + " " + summary).toLowerCase(Locale.ROOT);
-        return haystack.contains("overlay") || haystack.contains("snapshot");
+        return TerminalOwnership.applyTask(task) || TerminalOwnership.applyTask(ui.operationTitle(""));
     }
 
     String applyToastText() {

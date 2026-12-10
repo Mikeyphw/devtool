@@ -82,18 +82,27 @@ class GenericProgressTracker:
         parser_text = project_live_output_line(text, limit=16384)
         self.last_line = live_text
         self.detail = live_text
-        self._update_pytest_counters(parser_text)
-        if self._test_counts.feed(parser_text):
+        if self._test_counts.framework != "unittest":
+            self._update_pytest_counters(parser_text)
+        if self._test_counts.feed(line if self._test_counts.framework == "unittest" else parser_text):
             counts = self._test_counts.counts
             self.tests_passed, self.tests_failed = counts.passed, counts.failed
             self.tests_skipped, self.tests_total = counts.skipped, counts.total
             self.completed, self.total, self.unit_label = counts.passed + counts.failed + counts.skipped, counts.total, "tests"
             self.percent = min(100.0, self.completed * 100.0 / counts.total) if counts.total else None
-        self._update_counters(parser_text)
+        if self._test_counts.framework != "unittest":
+            self._update_counters(parser_text)
         self._publish()
 
     def finish(self, returncode: int) -> None:
         self.returncode = returncode
+        if self._test_counts.framework == "unittest":
+            known = self._test_counts.finish(returncode)
+            counts = self._test_counts.counts
+            self.tests_passed, self.tests_failed = counts.passed, counts.failed
+            self.tests_skipped, self.tests_total = counts.skipped, counts.total
+            self.completed = self.total = counts.total if known else None
+            self.percent = 100.0 if known and counts.total else None
         status = f"{self.command_name} ok" if returncode == 0 else f"{self.command_name} failed rc={returncode}"
         if self.detail and self.detail != status:
             self.detail = f"{status} • {self.detail}"

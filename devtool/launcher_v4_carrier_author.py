@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from . import launcher_v4_package as p
 from .launcher_contract_v3 import exclusive_write
 from .launcher_runtime_compat import require_version
-from .launcher_v4_install import verify_build, MAX_LAUNCHER
+from .launcher_v4_install import build as build_shared, verify_build, MAX_LAUNCHER
 from .native_runtime_preflight import attest_runtime, _git
 from .native_source_identity import separate
 
@@ -79,6 +79,8 @@ class Authority:
     delete_shared_sha256: str | None = None
     delete_shared_size: int = 0
     default_lifecycle_approvals: bool = False
+    eor_shared_sha256: str | None = None
+    eor_shared_size: int = 0
 
 
 def authority(baseline: Path, expected: str, showcase: Path, *, _lineage=()) -> Authority:
@@ -129,6 +131,11 @@ def authority(baseline: Path, expected: str, showcase: Path, *, _lineage=()) -> 
                   'reviewed carrier successor version or approval semantics differ')
         replaced = {'builder', 'foundation', 'runner', 'runner_version', 'qualification',
                     'runner_qualification', 'successor_compatibility'}
+        # A new EOR reader may only be added by its separately pinned common
+        # qualification. Once enrolled, its historical identity is immutable.
+        new_eor = 'eor_compatibility' in doc and 'eor_compatibility' not in previous_doc
+        if new_eor:
+            replaced.add('eor_compatibility')
         p.require({k: v for k, v in doc.items() if k not in replaced} ==
                   {k: v for k, v in previous_doc.items() if k not in replaced},
                   'historical carrier authority changed')
@@ -149,10 +156,36 @@ def authority(baseline: Path, expected: str, showcase: Path, *, _lineage=()) -> 
                   and review['qualification_archive'] == successor['qualification_archive'] == doc['runner_qualification']
                   and successor['qualification'] == doc['qualification'], 'reviewed carrier successor evidence differs')
         asset(successor['qualification_archive'])
+        eor_hash, eor_size = prior.eor_shared_sha256, prior.eor_shared_size
+        if new_eor:
+            profile = p.obj(doc['eor_compatibility'], {'schema', 'shared_file', 'runtime_commit',
+                                                     'runtime_tree', 'qualification'}, 'EOR common compatibility')
+            p.require(profile['schema'] == 'agent.ordenator.eor-carrier.v1', 'unsupported EOR common compatibility')
+            shared = asset(profile['shared_file'], MAX_LAUNCHER)
+            eor_hash, eor_size = p.sha(shared), len(shared)
+            p.require(eor_hash not in (prior.shared_sha256, prior.historical_shared_sha256,
+                                       prior.merge_shared_sha256, prior.delete_shared_sha256) and
+                      verify_build(shared)['version'] == '4.5.0', 'EOR shared reader differs')
+            members = p.zip_members(shared)
+            p.require({'devtool/execution_identity.py', 'devtool/native_refusal.py',
+                       'devtool/notification_broker.py', 'devtool/android_live_hud.py'} <= set(members),
+                      'EOR reader missing required forward modules')
+            p.token(profile['runtime_commit'], p.GIT, 'EOR producer commit')
+            p.token(profile['runtime_tree'], p.GIT, 'EOR producer tree')
+            qualification = p.strict_json(asset(profile['qualification'], MAX_SMALL))
+            p.require(qualification == {
+                'schema': 'agent.ordenator.eor-carrier-qualification.v1', 'status': 'PASS',
+                'previous_baseline': prev, 'assets': review['assets'], 'shared': _pin(shared),
+                'runtime_commit': profile['runtime_commit'], 'runtime_tree': profile['runtime_tree'],
+                'qualification_archive': successor['qualification_archive'],
+                'historical_profiles_unchanged': True, 'outer_protocol_unchanged': True,
+                'routes': ['standard', 'deletion', 'reviewed-merge'],
+            }, 'EOR common qualification differs')
         return Authority(expected, builder, foundation, p.sha(runner), prior.shared_sha256,
                          prior.shared_size, prior.historical_shared_sha256, prior.merge_shared_sha256,
                          prior.merge_shared_size, prior.delete_shared_sha256, prior.delete_shared_size,
-                         prior.default_lifecycle_approvals)
+                         prior.default_lifecycle_approvals, eor_hash, eor_size)
+    p.require('eor_compatibility' not in doc, 'EOR profile requires reviewed common successor')
     p.require(runner_version in (None, '4.1.0', '4.1.1', '4.1.2', '4.1.3', '4.1.4', '4.1.5'),
               'unreviewed runner approval semantics')
     defaults = runner_version in ('4.1.2', '4.1.3', '4.1.4', '4.1.5')
@@ -226,30 +259,34 @@ def _package(data: bytes, shared: bytes, auth: Authority, runtime: Path) -> tupl
     package = p.load_bytes(data, p.sha(data))
     p.require(package.protocol in (p.PROJECT_SCHEMA,p.MERGE_SCHEMA) and package.kind == 'standalone'
               and len(package.entries) == 1 and package.previous is None, 'standalone data v2 required')
+    shared_hash = p.sha(shared)
+    eor = auth.eor_shared_sha256 is not None and shared_hash == auth.eor_shared_sha256
+    p.require(not eor or len(shared) == auth.eor_shared_size, 'EOR shared size differs')
     deletes = False
     if package.protocol==p.MERGE_SCHEMA:
         descriptor,bundle=package.merge()
         manifest={**descriptor,'source':p.merge_source(descriptor['binding'])}
         payload={}
-        p.require(auth.merge_shared_sha256 is not None and p.sha(shared)==auth.merge_shared_sha256 and len(shared)==auth.merge_shared_size and verify_build(shared)['version']=='4.5.0','reviewed merge shared pair not admitted')
+        p.require(eor or (auth.merge_shared_sha256 is not None and shared_hash==auth.merge_shared_sha256 and len(shared)==auth.merge_shared_size and verify_build(shared)['version']=='4.5.0'),'reviewed merge shared pair not admitted')
     else:
         manifest, payload = package.native()
         deletes = manifest.get('deletion_contract') == p.DELETE_CONTRACT
         if deletes:
-            p.require(auth.delete_shared_sha256 is not None and p.sha(shared)==auth.delete_shared_sha256
-                      and len(shared)==auth.delete_shared_size, 'deletion-capable shared carrier requires separate common admission')
+            p.require(eor or (auth.delete_shared_sha256 is not None and shared_hash==auth.delete_shared_sha256
+                      and len(shared)==auth.delete_shared_size), 'deletion-capable shared carrier requires separate common admission')
     pin = manifest['devtool']
-    shared_hash = p.sha(shared)
-    if package.protocol!=p.MERGE_SCHEMA and not deletes:
+    if package.protocol!=p.MERGE_SCHEMA and not deletes and not eor:
         p.require(shared_hash in (auth.shared_sha256, auth.historical_shared_sha256), 'unreviewed shared Launcher')
     expanded = shared_hash == auth.shared_sha256
     p.require(not expanded or len(shared) == auth.shared_size, 'shared size differs')
     build = verify_build(shared)
-    p.require(build['version'] == ('4.5.0' if package.protocol==p.MERGE_SCHEMA or deletes else '4.4.3' if expanded else '4.4.0'), 'shared version/pair mismatch')
+    p.require(build['version'] == ('4.5.0' if eor or package.protocol==p.MERGE_SCHEMA or deletes else '4.4.3' if expanded else '4.4.0'), 'shared version/pair mismatch')
     rt = attest_runtime(runtime, pin['runtime_compatibility'])
     p.require((rt.commit, rt.tree, rt.module_blob, rt.schema_blob) ==
               (pin['source_sha'], pin['source_tree'], pin['module_blob'], pin['schema_blob']),
               'exact carrier runtime differs')
+    if eor:
+        p.require(build_shared(runtime) == shared, 'EOR shared reader differs from attested runtime source')
     source = _git(runtime, 'show', rt.commit + ':devtool/launcher_v4_package.py')
     versions = re.findall(r"^VERSION = '([0-9]+\.[0-9]+\.[0-9]+)'$", source, re.M)
     p.require(len(versions) == 1, 'native Launcher version marker missing')
@@ -261,7 +298,7 @@ def _package(data: bytes, shared: bytes, auth: Authority, runtime: Path) -> tupl
     payload_bytes = sum(map(len, payload.values()))
     if deletes:
         p.require_deletion_runtime(source)
-    if not expanded and not deletes:
+    if not expanded and not deletes and not eor:
         p.require(count <= 48 and payload_bytes <= 6 * 1024 * 1024, 'historical shared capacity exceeded')
     p.require_inventory_runtime(source, count, payload_bytes)
     if package.profile().get('schema') == p.FORWARD_SCHEMA:
@@ -272,9 +309,12 @@ def _package(data: bytes, shared: bytes, auth: Authority, runtime: Path) -> tupl
 def _inner(raw: bytes, data: bytes, shared: bytes, auth: Authority, package: p.Package, manifest: dict) -> None:
     members = _member_bytes(raw, INNER_ROSTER)
     p.require(members['payload.zip'] == data and members['launcher.pyz'] == shared, 'embedded data/shared bytes differ')
+    eor = auth.eor_shared_sha256 is not None and p.sha(shared) == auth.eor_shared_sha256
     with zipfile.ZipFile(io.BytesIO(auth.builder)) as z:
-        expected_code = z.read('ordenator/native_carrier.py')
-    if package.protocol==p.MERGE_SCHEMA:
+        expected_code = z.read('ordenator/native_carrier_eor.py' if eor else 'ordenator/native_carrier.py')
+    if eor:
+        pass  # the separately reviewed entrypoint is exact, not a substituted historical adapter
+    elif package.protocol==p.MERGE_SCHEMA:
         expected_code = expected_code.replace(auth.shared_sha256.encode(), auth.merge_shared_sha256.encode())
     elif manifest.get('deletion_contract') == p.DELETE_CONTRACT:
         p.require(auth.delete_shared_sha256 is not None, 'deletion shared pair not admitted')
@@ -485,7 +525,10 @@ def guarded_invocation(artifact: Path, expected_sha256: str, auth: Authority, *,
                        action: str, approve_prepare: bool = False, approve_apply: bool = False,
                        approve_remote: bool = False, approve_recovery: bool = False, ci24: bool = False,
                        session_id: str | None = None, copy_output: bool = False,
-                       json_mode: bool = False, downloads_dir: Path | None = None) -> str:
+                       json_mode: bool = False, downloads_dir: Path | None = None,
+                       merge_after_ci: bool = False, approve_merge: bool = False,
+                       expected_plan: str | None = None, acknowledge_base_race: bool = False,
+                       notify: bool = False) -> str:
     """Render a private candidate command, not an approval or qualification.
 
     Only the reviewed runner's actual standard apply/continuation/inspection
@@ -503,7 +546,8 @@ def guarded_invocation(artifact: Path, expected_sha256: str, auth: Authority, *,
               'non-delivery or changed outer foundation')
     p.require(action in ('run', 'deliver', 'status', 'doctor', 'inspect'), 'unsupported standard guard action')
     p.require(all(type(flag) is bool for flag in (approve_prepare, approve_apply, approve_remote, approve_recovery,
-                                                  ci24, copy_output, json_mode)), 'explicit boolean selectors required')
+                                                  ci24, copy_output, json_mode, merge_after_ci, approve_merge,
+                                                  acknowledge_base_race, notify)), 'explicit boolean selectors required')
     p.require(not (approve_prepare or approve_apply or approve_recovery) or action == 'run', 'apply/recovery approval not applicable')
     p.require(not approve_prepare or approve_apply, 'preparation requires apply approval')
     p.require(not approve_remote or action in ('run', 'deliver'), 'remote approval not applicable')
@@ -514,6 +558,18 @@ def guarded_invocation(artifact: Path, expected_sha256: str, auth: Authority, *,
                   'exact session identity required')
     else:
         p.require(session_id is None, 'session selector not applicable')
+    if merge_after_ci or approve_merge or expected_plan is not None or acknowledge_base_race or notify:
+        binding = p.strict_json(actual['manifest.json'])['binding']
+        inner = _member_bytes(actual['payload/native.pyz'], INNER_ROSTER)
+        p.require(auth.eor_shared_sha256 is not None and binding.get('eor_profile') == 'eor-v1'
+                  and p.sha(inner['launcher.pyz']) == auth.eor_shared_sha256
+                  and len(inner['launcher.pyz']) == auth.eor_shared_size, 'EOR common carrier not admitted')
+        p.require(action in ('run', 'deliver'), 'EOR selectors not applicable')
+        if merge_after_ci or approve_merge or expected_plan is not None or acknowledge_base_race:
+            p.require(merge_after_ci and approve_remote and ci24, 'merge requires separate remote and CI24 selectors')
+            p.require(not (approve_merge or expected_plan is not None or acknowledge_base_race) or
+                      (approve_merge and acknowledge_base_race and isinstance(expected_plan, str) and
+                       p.SHA.fullmatch(expected_plan)), 'exact independent merge approval required')
     # The pinned final shim admission accepts this exact short selector.
     args = [action, '--name', artifact.name, '--sha256', expected_sha256]
     if session_id is not None:
@@ -532,6 +588,12 @@ def guarded_invocation(artifact: Path, expected_sha256: str, auth: Authority, *,
     for flag, selected in (('--ci24', ci24), ('--json', json_mode), ('--copy-output', copy_output)):
         if selected:
             args.append(flag)
+    for flag, selected in (('--merge-after-ci', merge_after_ci), ('--approve-merge', approve_merge),
+                           ('--acknowledge-base-race', acknowledge_base_race), ('--notify', notify)):
+        if selected:
+            args.append(flag)
+    if expected_plan is not None:
+        args += ['--expected-plan', expected_plan]
     if downloads_dir is not None:
         p.require(downloads_dir.is_absolute() and not any(ord(c) < 32 for c in str(downloads_dir)),
                   'explicit absolute Downloads directory required')

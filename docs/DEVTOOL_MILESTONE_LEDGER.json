@@ -1,0 +1,1193 @@
+{
+  "schema": "devtool.milestone-ledger.v1",
+  "records": [
+    {
+      "milestone": "EOR14",
+      "base": "ca5d701f43cae87d26fdbad4cab745b89c4b94e1",
+      "scope": "Private cumulative source inventory only. Source test references do not establish native, hosted, device or release acceptance. Reviewed cumulative delivery preimage; private intermediate commits need not exist on the owner host.",
+      "issues": [
+        {
+          "id": "DT-20261121-08",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Native milestone inventory gate and append-only roadmap ledger",
+          "next": "Verify installed native gate and final operator"
+        },
+        {
+          "id": "DT-20261209-03",
+          "state": "OPEN",
+          "reason": "Interrupted observation RUN recovery proof missing",
+          "next": "EOR15"
+        },
+        {
+          "id": "DT-20261209-02",
+          "state": "DEFERRED",
+          "reason": "Legacy subprocess diagnostic transport and carrier projection incomplete",
+          "next": "EOR16 and EOR18"
+        },
+        {
+          "id": "DT-20261208-07",
+          "state": "DEFERRED",
+          "reason": "Legacy unbound companion terminal notifications may coexist with fallback",
+          "next": "EOR17"
+        },
+        {
+          "id": "EOR07-carrier",
+          "state": "DEFERRED",
+          "reason": "Compatible identity-bearing receipt carrier admission pending",
+          "next": "EOR18"
+        },
+        {
+          "id": "EOR13-hosted",
+          "state": "DEFERRED",
+          "reason": "Actual hosted OCI and consumer enrollment unverified",
+          "next": "EOR19 and separate consumer review"
+        }
+      ],
+      "no_new_defects": true,
+      "regression": [
+        {
+          "path": "tests/test_eor14_milestone_ledger.py",
+          "sha256": "e375a0ad1bc3f8bc248a466c1b73e979ee3613d5fcfa0e452630994babd6410a",
+          "scope": "Append-only record, source binding, negative path and native commit-gate regressions"
+        }
+      ],
+      "roadmap": [
+        {
+          "id": "EOR01",
+          "name": "Unittest root repair",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR02",
+          "name": "Structured counters",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR03",
+          "name": "Exact-run CI24 handoff",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR04",
+          "name": "Receipt identity and recovery",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR05",
+          "name": "Unified CI observation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR06",
+          "name": "Automatic guarded merge",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR07",
+          "name": "Execution identity",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Carrier admission pending"
+        },
+        {
+          "id": "EOR08",
+          "name": "Centralized log indexing",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR09",
+          "name": "Complete transcript coverage",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR10",
+          "name": "Native refusal diagnostics",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Legacy subprocess transport and carrier admission pending"
+        },
+        {
+          "id": "EOR11",
+          "name": "Centralized notification broker",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR12",
+          "name": "Android notification isolation and fallback",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Legacy ownership, hosted Android and device acceptance pending"
+        },
+        {
+          "id": "EOR13",
+          "name": "Consolidated hosted CI efficiency",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Hosted OCI and consumer enrollment pending"
+        },
+        {
+          "id": "EOR14",
+          "name": "Native ledger and roadmap integration",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR15",
+          "name": "Interrupted CI observation RUN recovery",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        },
+        {
+          "id": "EOR16",
+          "name": "Complete legacy subprocess diagnostic propagation",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        },
+        {
+          "id": "EOR17",
+          "name": "Legacy companion notification ownership and deduplication",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        },
+        {
+          "id": "EOR18",
+          "name": "Compatible Ordenator successor integration",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        },
+        {
+          "id": "EOR19",
+          "name": "Cumulative integration and operator qualification",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        }
+      ],
+      "next": "EOR15",
+      "improvements": {
+        "state": "UPDATED",
+        "reason": "Append scoped source dispositions and explicit pending work; preserve historical ledger."
+      }
+    },
+    {
+      "milestone": "EOR15",
+      "base": "ca5d701f43cae87d26fdbad4cab745b89c4b94e1",
+      "scope": "Scoped forward observer recovery and reviewed legacy producers with retained native identity; historical pre-EOR07 producer evidence and owner acceptance remain unproven. No replay or release acceptance.",
+      "issues": [
+        {
+          "id": "DT-20261121-08",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Native milestone inventory gate and append-only roadmap ledger",
+          "next": "Verify installed native gate and final operator"
+        },
+        {
+          "id": "DT-20261209-03",
+          "state": "OPEN",
+          "reason": "Forward typed dispatch proof and exact reviewed legacy producer recovery implemented; original historical dispatch provenance unavailable",
+          "next": "Retain historical RUN; independent owner evidence required before any native retirement. EOR18 carrier admission and EOR19 integration."
+        },
+        {
+          "id": "DT-20261209-02",
+          "state": "DEFERRED",
+          "reason": "Legacy subprocess diagnostic transport and carrier projection incomplete",
+          "next": "EOR16 and EOR18"
+        },
+        {
+          "id": "DT-20261208-07",
+          "state": "DEFERRED",
+          "reason": "Legacy unbound companion terminal notifications may coexist with fallback",
+          "next": "EOR17"
+        },
+        {
+          "id": "EOR07-carrier",
+          "state": "DEFERRED",
+          "reason": "Compatible identity-bearing receipt carrier admission pending",
+          "next": "EOR18"
+        },
+        {
+          "id": "EOR13-hosted",
+          "state": "DEFERRED",
+          "reason": "Actual hosted OCI and consumer enrollment unverified",
+          "next": "EOR19 and separate consumer review"
+        }
+      ],
+      "no_new_defects": true,
+      "regression": [
+        {
+          "path": "tests/test_eor15_observer_recovery.py",
+          "sha256": "2e4bd10025389921b6dacc7d851365db999b2b257bd77122fa3fb7e4dd4154ed",
+          "scope": "Native observer interruption, exact plan, owner/producer/session identity, lock/CAS, successor recovery and negative paths"
+        }
+      ],
+      "roadmap": [
+        {
+          "id": "EOR01",
+          "name": "Unittest root repair",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR02",
+          "name": "Structured counters",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR03",
+          "name": "Exact-run CI24 handoff",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR04",
+          "name": "Receipt identity and recovery",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR05",
+          "name": "Unified CI observation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR06",
+          "name": "Automatic guarded merge",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR07",
+          "name": "Execution identity",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Carrier admission pending"
+        },
+        {
+          "id": "EOR08",
+          "name": "Centralized log indexing",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR09",
+          "name": "Complete transcript coverage",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR10",
+          "name": "Native refusal diagnostics",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Legacy subprocess transport and carrier admission pending"
+        },
+        {
+          "id": "EOR11",
+          "name": "Centralized notification broker",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR12",
+          "name": "Android notification isolation and fallback",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Legacy ownership, hosted Android and device acceptance pending"
+        },
+        {
+          "id": "EOR13",
+          "name": "Consolidated hosted CI efficiency",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Hosted OCI and consumer enrollment pending"
+        },
+        {
+          "id": "EOR14",
+          "name": "Native ledger and roadmap integration",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR15",
+          "name": "Interrupted CI observation RUN recovery",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward proof and reviewed legacy producer route; original pre-EOR07 incident cannot be proven from available historical records; owner acceptance pending"
+        },
+        {
+          "id": "EOR16",
+          "name": "Complete legacy subprocess diagnostic propagation",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        },
+        {
+          "id": "EOR17",
+          "name": "Legacy companion notification ownership and deduplication",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        },
+        {
+          "id": "EOR18",
+          "name": "Compatible Ordenator successor integration",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        },
+        {
+          "id": "EOR19",
+          "name": "Cumulative integration and operator qualification",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        }
+      ],
+      "next": "EOR16",
+      "improvements": {
+        "state": "UPDATED",
+        "reason": "Append observer recovery proof scope, historical limitations and explicit pending work"
+      }
+    },
+    {
+      "milestone": "EOR16",
+      "base": "ca5d701f43cae87d26fdbad4cab745b89c4b94e1",
+      "scope": "Forward legacy CLI subprocess diagnostic transport with invocation-bound typed results, terminal and nested failure coverage, no retroactive claims for immutable non-emitting runtimes, no recovery authority.",
+      "issues": [
+        {
+          "id": "DT-20261121-08",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Native milestone inventory gate and append-only roadmap ledger",
+          "next": "Verify installed native gate and final operator"
+        },
+        {
+          "id": "DT-20261209-03",
+          "state": "OPEN",
+          "reason": "Forward typed dispatch proof and exact reviewed legacy producer recovery implemented; original historical dispatch provenance unavailable",
+          "next": "Retain historical RUN; independent owner evidence required before any native retirement. EOR18 carrier admission and EOR19 integration."
+        },
+        {
+          "id": "DT-20261209-02",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Forward legacy subprocess paths transport verified typed diagnostics; immutable non-emitting runtimes cannot reconstruct unavailable reasons; carrier admission and owner acceptance pending",
+          "next": "EOR18 and EOR19"
+        },
+        {
+          "id": "DT-20261208-07",
+          "state": "DEFERRED",
+          "reason": "Legacy unbound companion terminal notifications may coexist with fallback",
+          "next": "EOR17"
+        },
+        {
+          "id": "EOR07-carrier",
+          "state": "DEFERRED",
+          "reason": "Compatible identity-bearing receipt carrier admission pending",
+          "next": "EOR18"
+        },
+        {
+          "id": "EOR13-hosted",
+          "state": "DEFERRED",
+          "reason": "Actual hosted OCI and consumer enrollment unverified",
+          "next": "EOR19 and separate consumer review"
+        }
+      ],
+      "no_new_defects": true,
+      "regression": [
+        {
+          "path": "tests/test_eor16_legacy_diagnostics.py",
+          "sha256": "e816ef1c6370f850ddc5b7cccf4245c596256335effcc4dad233f2f2614ddf23",
+          "scope": "Real CLI captured/live/relay/PTY diagnostics, native receipt, M5 nesting, malformed binding and historical compatibility controls"
+        }
+      ],
+      "roadmap": [
+        {
+          "id": "EOR01",
+          "name": "Unittest root repair",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR02",
+          "name": "Structured counters",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR03",
+          "name": "Exact-run CI24 handoff",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR04",
+          "name": "Receipt identity and recovery",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR05",
+          "name": "Unified CI observation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR06",
+          "name": "Automatic guarded merge",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR07",
+          "name": "Execution identity",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Carrier admission pending"
+        },
+        {
+          "id": "EOR08",
+          "name": "Centralized log indexing",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR09",
+          "name": "Complete transcript coverage",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR10",
+          "name": "Native refusal diagnostics",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward legacy diagnostic transport implemented in EOR16; compatible carrier admission pending"
+        },
+        {
+          "id": "EOR11",
+          "name": "Centralized notification broker",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR12",
+          "name": "Android notification isolation and fallback",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Legacy ownership, hosted Android and device acceptance pending"
+        },
+        {
+          "id": "EOR13",
+          "name": "Consolidated hosted CI efficiency",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Hosted OCI and consumer enrollment pending"
+        },
+        {
+          "id": "EOR14",
+          "name": "Native ledger and roadmap integration",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR15",
+          "name": "Interrupted CI observation RUN recovery",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward proof and reviewed legacy producer route; original pre-EOR07 incident cannot be proven from available historical records; owner acceptance pending"
+        },
+        {
+          "id": "EOR16",
+          "name": "Complete legacy subprocess diagnostic propagation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Forward typed diagnostic transport qualified; immutable non-emitting runtimes retain generic refusal; independent carrier and operator acceptance pending"
+        },
+        {
+          "id": "EOR17",
+          "name": "Legacy companion notification ownership and deduplication",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        },
+        {
+          "id": "EOR18",
+          "name": "Compatible Ordenator successor integration",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        },
+        {
+          "id": "EOR19",
+          "name": "Cumulative integration and operator qualification",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        }
+      ],
+      "next": "EOR17",
+      "improvements": {
+        "state": "UPDATED",
+        "reason": "Record legacy subprocess transport, historical evidence boundary and explicit pending work"
+      }
+    },
+    {
+      "milestone": "EOR17",
+      "base": "ca5d701f43cae87d26fdbad4cab745b89c4b94e1",
+      "scope": "Private cumulative source implementation and targeted regression; exact event ownership for compatible companion including legacy HUD inputs. Immutable old APKs and unbound independent launch identities cannot prove shared ownership. Android build/device and carrier acceptance pending.",
+      "issues": [
+        {
+          "id": "DT-20261121-08",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Native milestone inventory gate and append-only roadmap ledger",
+          "next": "Verify installed native gate and final operator"
+        },
+        {
+          "id": "DT-20261209-03",
+          "state": "OPEN",
+          "reason": "Forward typed dispatch proof and exact reviewed legacy producer recovery implemented; original historical dispatch provenance unavailable",
+          "next": "Retain historical RUN; independent owner evidence required before any native retirement. EOR18 carrier admission and EOR19 integration."
+        },
+        {
+          "id": "DT-20261209-02",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Forward legacy subprocess paths transport verified typed diagnostics; immutable non-emitting runtimes cannot reconstruct unavailable reasons; carrier admission and owner acceptance pending",
+          "next": "EOR18 and EOR19"
+        },
+        {
+          "id": "DT-20261208-07",
+          "state": "DEFERRED",
+          "reason": "Compatible companion reserves native terminal ownership and imports exact legacy claim evidence. Immutable older APKs without the reservation protocol and independent unbound HUD identities may still coexist with native fallback; no suppression based on package presence.",
+          "next": "EOR18 carrier integration, EOR19 cumulative and hosted Android/device acceptance; upgrade compatible companion before claiming cross-layer deduplication"
+        },
+        {
+          "id": "EOR07-carrier",
+          "state": "DEFERRED",
+          "reason": "Compatible identity-bearing receipt carrier admission pending",
+          "next": "EOR18"
+        },
+        {
+          "id": "EOR13-hosted",
+          "state": "DEFERRED",
+          "reason": "Actual hosted OCI and consumer enrollment unverified",
+          "next": "EOR19 and separate consumer review"
+        }
+      ],
+      "no_new_defects": true,
+      "regression": [
+        {
+          "path": "tests/test_eor17_notification_ownership.py",
+          "sha256": "aa1418d5691f7d3a9cd23751c39adfaf6281289b354ec2ac7e15ca86a46e70b8",
+          "scope": "Exact native reservation and return, old receiver fallback, independent channel and run isolation, actual Java controller with platform doubles"
+        },
+        {
+          "path": "android/devtool-live-hud/app/src/androidTest/java/io/github/mikeceead/devtoolhud/TerminalOwnershipProtocolTest.java",
+          "sha256": "0423d1a9bdc703db5a0bb72afe839b6ae0fb887400aa762a5747c23da1242d2f",
+          "scope": "Hosted Android instrumentation source; execution pending"
+        }
+      ],
+      "roadmap": [
+        {
+          "id": "EOR01",
+          "name": "Unittest root repair",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR02",
+          "name": "Structured counters",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR03",
+          "name": "Exact-run CI24 handoff",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR04",
+          "name": "Receipt identity and recovery",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR05",
+          "name": "Unified CI observation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR06",
+          "name": "Automatic guarded merge",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR07",
+          "name": "Execution identity",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Carrier admission pending"
+        },
+        {
+          "id": "EOR08",
+          "name": "Centralized log indexing",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR09",
+          "name": "Complete transcript coverage",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR10",
+          "name": "Native refusal diagnostics",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward legacy diagnostic transport implemented in EOR16; compatible carrier admission pending"
+        },
+        {
+          "id": "EOR11",
+          "name": "Centralized notification broker",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR12",
+          "name": "Android notification isolation and fallback",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Compatible legacy HUD input ownership implemented in EOR17; immutable old APK and hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR13",
+          "name": "Consolidated hosted CI efficiency",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Hosted OCI and consumer enrollment pending"
+        },
+        {
+          "id": "EOR14",
+          "name": "Native ledger and roadmap integration",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR15",
+          "name": "Interrupted CI observation RUN recovery",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward proof and reviewed legacy producer route; original pre-EOR07 incident cannot be proven from available historical records; owner acceptance pending"
+        },
+        {
+          "id": "EOR16",
+          "name": "Complete legacy subprocess diagnostic propagation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Forward typed diagnostic transport qualified; immutable non-emitting runtimes retain generic refusal; independent carrier and operator acceptance pending"
+        },
+        {
+          "id": "EOR17",
+          "name": "Legacy companion notification ownership and deduplication",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward exact ownership, legacy markers and delayed HUD inputs qualified; immutable legacy APK/unbound identity and hosted Android/device acceptance pending"
+        },
+        {
+          "id": "EOR18",
+          "name": "Compatible Ordenator successor integration",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        },
+        {
+          "id": "EOR19",
+          "name": "Cumulative integration and operator qualification",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        }
+      ],
+      "next": "EOR18",
+      "improvements": {
+        "state": "UPDATED",
+        "reason": "Record cross-layer terminal ownership, legacy compatibility and outstanding acceptance"
+      }
+    },
+    {
+      "milestone": "EOR18",
+      "base": "ca5d701f43cae87d26fdbad4cab745b89c4b94e1",
+      "scope": "Private cumulative source and reproducible common successor candidate only. Actual local native apply/continuation, exact refusal and tmux receipt correlation verified. Current committed common authority remains unchanged; no production carrier admission, owner installation, hosted/device or release claim.",
+      "issues": [
+        {
+          "id": "DT-20261121-08",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Native milestone inventory gate and append-only roadmap ledger",
+          "next": "Verify installed native gate and final operator"
+        },
+        {
+          "id": "DT-20261209-03",
+          "state": "OPEN",
+          "reason": "Forward typed dispatch proof and exact reviewed legacy producer recovery implemented; original historical dispatch provenance unavailable",
+          "next": "Retain original historical RUN; independent owner provenance required; EOR19 integration cannot fabricate historical producer proof"
+        },
+        {
+          "id": "DT-20261209-02",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Forward native and legacy subprocess diagnostics and strict common candidate projection verified; immutable historical non-emitting runtimes unchanged; committed common admission remains pending.",
+          "next": "EOR19 independent common admission and final exact-byte operator qualification"
+        },
+        {
+          "id": "DT-20261208-07",
+          "state": "DEFERRED",
+          "reason": "Compatible companion reserves native terminal ownership and imports exact legacy claim evidence. Immutable older APKs without the reservation protocol and independent unbound HUD identities may still coexist with native fallback; no suppression based on package presence.",
+          "next": "EOR19 common admission, compatible companion and actual hosted Android/device acceptance; immutable old APK/unbound limitations remain"
+        },
+        {
+          "id": "EOR07-carrier",
+          "state": "DEFERRED",
+          "reason": "Common v4.1.10 candidate uses exact immediate-parent handoffs, tmux job binding, verified durable identity and diagnostic projections; current committed profile remains v4.1.9.",
+          "next": "EOR19 independently qualify and admit common successor before operator delivery"
+        },
+        {
+          "id": "EOR13-hosted",
+          "state": "DEFERRED",
+          "reason": "Actual hosted OCI and consumer enrollment unverified",
+          "next": "EOR19 and separate consumer review"
+        }
+      ],
+      "no_new_defects": true,
+      "regression": [
+        {
+          "path": "tests/test_eor18_carrier_successor.py",
+          "sha256": "fe2db250ee9ddda353c1089bab53b4b6dd4b02cef0d6470efa1d0e804d5d8052",
+          "scope": "Pinned successor source, exact private candidate, actual local apply/continuation, real detached tmux refusal, guarded Zsh, source and historical compatibility checks; profile fixture review is not governance admission"
+        },
+        {
+          "path": "tools/ordenator_eor18/private_profile.json",
+          "sha256": "c2328e8b463e783330c3cd4f8eb838a50c90195db80ecf83a440e38f8a990085",
+          "scope": "Reproducible candidate byte identity, explicitly PENDING admission"
+        },
+        {
+          "path": "tools/ordenator_eor18/common.patch",
+          "sha256": "4dc074b3c5ca6e9bc52c9fb696fb2782d03a51c0ea50ed008c592d7212fd8d0d",
+          "scope": "Exact common patch on pinned predecessors; preserved immutable historical readers and reference payload"
+        }
+      ],
+      "roadmap": [
+        {
+          "id": "EOR01",
+          "name": "Unittest root repair",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR02",
+          "name": "Structured counters",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR03",
+          "name": "Exact-run CI24 handoff",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR04",
+          "name": "Receipt identity and recovery",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR05",
+          "name": "Unified CI observation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR06",
+          "name": "Automatic guarded merge",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR07",
+          "name": "Execution identity",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Exact identity handoff and private common carrier verified; committed common admission and owner acceptance pending"
+        },
+        {
+          "id": "EOR08",
+          "name": "Centralized log indexing",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR09",
+          "name": "Complete transcript coverage",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR10",
+          "name": "Native refusal diagnostics",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward and legacy structured diagnostics and private common carrier projection verified; committed common admission pending"
+        },
+        {
+          "id": "EOR11",
+          "name": "Centralized notification broker",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR12",
+          "name": "Android notification isolation and fallback",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Compatible legacy HUD input ownership implemented in EOR17; immutable old APK and hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR13",
+          "name": "Consolidated hosted CI efficiency",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Hosted OCI and consumer enrollment pending"
+        },
+        {
+          "id": "EOR14",
+          "name": "Native ledger and roadmap integration",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR15",
+          "name": "Interrupted CI observation RUN recovery",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward proof and reviewed legacy producer route; original pre-EOR07 incident cannot be proven from available historical records; owner acceptance pending"
+        },
+        {
+          "id": "EOR16",
+          "name": "Complete legacy subprocess diagnostic propagation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Forward typed diagnostic transport qualified; immutable non-emitting runtimes retain generic refusal; independent carrier and operator acceptance pending"
+        },
+        {
+          "id": "EOR17",
+          "name": "Legacy companion notification ownership and deduplication",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward exact ownership, legacy markers and delayed HUD inputs qualified; immutable legacy APK/unbound identity and hosted Android/device acceptance pending"
+        },
+        {
+          "id": "EOR18",
+          "name": "Compatible Ordenator successor integration",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Common v4.1.10 candidate and native author integration locally qualified; independent full common compatibility qualification and committed admission remain pending before delivery"
+        },
+        {
+          "id": "EOR19",
+          "name": "Cumulative integration and operator qualification",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Prior cumulative milestone and independent qualification"
+        }
+      ],
+      "next": "EOR19",
+      "improvements": {
+        "state": "UPDATED",
+        "reason": "Retain reproducible common carrier candidate, exact cross-layer proof, historical compatibility, and separate admission obligation"
+      }
+    },
+    {
+      "milestone": "EOR19",
+      "base": "ca5d701f43cae87d26fdbad4cab745b89c4b94e1",
+      "scope": "Cumulative private integration and portability remediation. Exact local route and regression evidence retained separately. Common successor admission and final operator qualification remain independent; no owner or external acceptance.",
+      "issues": [
+        {
+          "id": "DT-20261121-08",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Native milestone inventory gate and append-only roadmap ledger",
+          "next": "Verify installed native gate and final operator"
+        },
+        {
+          "id": "DT-20261209-03",
+          "state": "OPEN",
+          "reason": "Forward typed dispatch proof and exact reviewed legacy producer recovery implemented; original historical dispatch provenance unavailable",
+          "next": "Retain original historical RUN; independent owner provenance required; EOR19 integration cannot fabricate historical producer proof"
+        },
+        {
+          "id": "DT-20261209-02",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Forward native and legacy subprocess diagnostics and strict common candidate projection verified; immutable historical non-emitting runtimes unchanged; committed common admission remains pending.",
+          "next": "EOR19 independent common admission and final exact-byte operator qualification"
+        },
+        {
+          "id": "DT-20261208-07",
+          "state": "DEFERRED",
+          "reason": "Compatible companion reserves native terminal ownership and imports exact legacy claim evidence. Immutable older APKs without the reservation protocol and independent unbound HUD identities may still coexist with native fallback; no suppression based on package presence.",
+          "next": "EOR19 common admission, compatible companion and actual hosted Android/device acceptance; immutable old APK/unbound limitations remain"
+        },
+        {
+          "id": "EOR07-carrier",
+          "state": "DEFERRED",
+          "reason": "Portable common successor rebuilt deterministically, historical candidate reproduced; local route and upgrade tests added; committed common admission still pending.",
+          "next": "Independent common qualification and committed admission before operator use"
+        },
+        {
+          "id": "EOR13-hosted",
+          "state": "DEFERRED",
+          "reason": "Actual hosted OCI and consumer enrollment unverified",
+          "next": "EOR19 and separate consumer review"
+        },
+        {
+          "id": "DT-20261209-RECEIPT-HARDLINK",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Transcript and legacy refusal writers depended unconditionally on os.link, which Android Python may omit. Atomic native no-replace rename with exclusive link fallback preserves the primary result and refuses unsupported publication.",
+          "next": "Exact package qualification and actual Android publication capability acceptance"
+        },
+        {
+          "id": "DT-20261209-PORTABLE-CARRIER-PIN",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Portable shared pin changed inner bootstrap bytes but runner kept predecessor bootstrap digest, losing tmux job identity. Exact derived bootstrap hash now pinned; real detached regression passes.",
+          "next": "Final exact portable carrier and independent admission"
+        }
+      ],
+      "no_new_defects": false,
+      "regression": [
+        {
+          "path": "tests/test_eor19_common_qualification.py",
+          "sha256": "a0566b5c54f88046929ab42b2f96458d02adce769c386d5cb0ea289bb47b4dc8",
+          "scope": "Real common deletion and rollback, two-parent import, installation/upgrade and missing hardlink publication regression"
+        },
+        {
+          "path": "tests/test_eor07_execution_identity.py",
+          "sha256": "e66f317f042c2c2d89a2b99c2959e4b2e08d93f6925084f89f087f8def9b9288",
+          "scope": "Exact historical inventory rather than impossible mixed module fixture"
+        },
+        {
+          "path": "tools/ordenator_eor18/portable_profile.json",
+          "sha256": "93209e47da797b1ef6bf6d9e78c798fa0d97ee1b2417b5a7fd3cac201d511209",
+          "scope": "Exact portable common candidate byte pins; admission PENDING"
+        },
+        {
+          "path": "tests/test_launcher_v4_declarative.py",
+          "sha256": "905eccfd2c3f542f7d0a5cde556082dc276a0ecc7f51a911c30b8152b44d7519",
+          "scope": "Runtime fixture includes exact EOR additions during native precommit validation before paths enter the index. Original local test roster preserved."
+        }
+      ],
+      "roadmap": [
+        {
+          "id": "EOR01",
+          "name": "Unittest root repair",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR02",
+          "name": "Structured counters",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR03",
+          "name": "Exact-run CI24 handoff",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR04",
+          "name": "Receipt identity and recovery",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR05",
+          "name": "Unified CI observation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR06",
+          "name": "Automatic guarded merge",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR07",
+          "name": "Execution identity",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Exact identity handoff and private common carrier verified; committed common admission and owner acceptance pending"
+        },
+        {
+          "id": "EOR08",
+          "name": "Centralized log indexing",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR09",
+          "name": "Complete transcript coverage",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR10",
+          "name": "Native refusal diagnostics",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward and legacy structured diagnostics and private common carrier projection verified; committed common admission pending"
+        },
+        {
+          "id": "EOR11",
+          "name": "Centralized notification broker",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR12",
+          "name": "Android notification isolation and fallback",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Compatible legacy HUD input ownership implemented in EOR17; immutable old APK and hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR13",
+          "name": "Consolidated hosted CI efficiency",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Hosted OCI and consumer enrollment pending"
+        },
+        {
+          "id": "EOR14",
+          "name": "Native ledger and roadmap integration",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR15",
+          "name": "Interrupted CI observation RUN recovery",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward proof and reviewed legacy producer route; original pre-EOR07 incident cannot be proven from available historical records; owner acceptance pending"
+        },
+        {
+          "id": "EOR16",
+          "name": "Complete legacy subprocess diagnostic propagation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Forward typed diagnostic transport qualified; immutable non-emitting runtimes retain generic refusal; independent carrier and operator acceptance pending"
+        },
+        {
+          "id": "EOR17",
+          "name": "Legacy companion notification ownership and deduplication",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward exact ownership, legacy markers and delayed HUD inputs qualified; immutable legacy APK/unbound identity and hosted Android/device acceptance pending"
+        },
+        {
+          "id": "EOR18",
+          "name": "Compatible Ordenator successor integration",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Common v4.1.10 candidate and native author integration locally qualified; independent full common compatibility qualification and committed admission remain pending before delivery"
+        },
+        {
+          "id": "EOR19",
+          "name": "Cumulative integration and operator qualification",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Cumulative route and regression qualification; final native package and committed common admission still required. Separate owner, hosted and device acceptance."
+        }
+      ],
+      "next": null,
+      "improvements": {
+        "state": "UPDATED",
+        "reason": "Recorded portability defect and cumulative qualification boundaries without promoting pending acceptance"
+      }
+    }
+  ]
+}

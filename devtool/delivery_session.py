@@ -30,7 +30,10 @@ _M8_CONFIRM_OPERATIONS = frozenset({"pr_comment", "pr_labels", "commit_status",
                                     "pr_body_set", "pr_labels_replace"})
 
 
-class DeliverySessionError(RuntimeError):
+from .native_refusal import ClassifiedRefusal
+
+
+class DeliverySessionError(ClassifiedRefusal, RuntimeError):
     """Cannot prove the identity or safety of a delivery operation."""
 
 
@@ -50,11 +53,11 @@ def _state_root(state_root: Path | None = None, *, identity: str | None = None) 
     candidates = tuple(root / "delivery" / "sessions" for root in state_roots())
     if identity is not None:
         if not _HEX32.fullmatch(identity):
-            raise DeliverySessionError("Invalid delivery session identity")
+            raise DeliverySessionError("Invalid delivery session identity", code='DELIVERY_INVALID_DELIVERY_SESSION_IDENTITY')
         found = [path for path in candidates if (path / (identity + ".json")).exists()
                  or (path / (identity + ".json")).is_symlink()]
         if len(found) > 1:
-            raise DeliverySessionError("Conflicting canonical and legacy delivery journals; inspect before migration")
+            raise DeliverySessionError("Conflicting canonical and legacy delivery journals; inspect before migration", code='DELIVERY_CONFLICTING_CANONICAL_AND_LEGACY_DELIVERY_JOURNALS_INSPECT_BEFORE_MIGRATION')
         if found:
             _directory(found[0], create=False)
             return found[0]  # Read/update the verified existing journal in place.
@@ -66,33 +69,37 @@ def _directory(path: Path, *, create: bool) -> None:
     # ancestors: Termux commonly reaches HOME through /data/data -> /data/user/0.
     for component in (path, path.parent, path.parent.parent):
         if component.is_symlink():
-            raise DeliverySessionError("Delivery state path contains a symlink")
+            raise DeliverySessionError("Delivery state path contains a symlink", code='DELIVERY_DELIVERY_STATE_PATH_CONTAINS_A_SYMLINK')
     if create:
         path.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not path.is_dir():
-        raise DeliverySessionError("Delivery state directory is unavailable")
+        raise DeliverySessionError("Delivery state directory is unavailable", code='DELIVERY_DELIVERY_STATE_DIRECTORY_IS_UNAVAILABLE')
     if os.name == "posix" and path.stat().st_mode & 0o077:
         # Refuse rather than silently altering a shared state directory.
-        raise DeliverySessionError("Delivery state directory must be private (0700)")
+        raise DeliverySessionError("Delivery state directory must be private (0700)", code='DELIVERY_DELIVERY_STATE_DIRECTORY_MUST_BE_PRIVATE_0700')
 
 
 @contextmanager
-def _locked(path: Path) -> Iterator[None]:
-    _directory(path, create=True)
+def _locked(path: Path, *, create: bool = True, blocking: bool = True) -> Iterator[None]:
+    _directory(path, create=create)
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
     lock_path = path / ".delivery.lock"
     if lock_path.is_symlink():
-        raise DeliverySessionError("Delivery lock is a symlink")
+        raise DeliverySessionError("Delivery lock is a symlink", code='DELIVERY_DELIVERY_LOCK_IS_A_SYMLINK')
     fd = os.open(lock_path, flags, 0o600)
     try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or (os.name == "posix" and
+                (info.st_uid != os.geteuid() or info.st_nlink != 1 or info.st_mode & 0o077)):
+            raise DeliverySessionError("Delivery lock is not a private regular file", code="DELIVERY_PRIVATE_LOCK_UNPROVEN")
         if os.name == "nt":
             import msvcrt
             os.write(fd, b"0")
             os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            msvcrt.locking(fd, msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
-            fcntl.flock(fd, fcntl.LOCK_EX)
+            fcntl.flock(fd, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
         try:
             yield
         finally:
@@ -107,19 +114,19 @@ def _locked(path: Path) -> Iterator[None]:
 
 def _path(state_root: Path, identity: str) -> Path:
     if not isinstance(identity, str) or not _HEX32.fullmatch(identity):
-        raise DeliverySessionError("Delivery ID must contain exactly 32 lowercase hex characters")
+        raise DeliverySessionError("Delivery ID must contain exactly 32 lowercase hex characters", code='DELIVERY_DELIVERY_ID_MUST_CONTAIN_EXACTLY_32_LOWERCASE_HEX_CHARACTERS')
     return state_root / (identity + ".json")
 
 
 def _write(path: Path, record: dict[str, Any]) -> None:
     if path.is_symlink():
-        raise DeliverySessionError("Delivery journal is a symlink")
+        raise DeliverySessionError("Delivery journal is a symlink", code='DELIVERY_DELIVERY_JOURNAL_IS_A_SYMLINK')
     document = dict(record)
     document.pop("integrity_sha256", None)
     document["integrity_sha256"] = _digest(document)
     raw = (json.dumps(document, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     if len(raw) > _MAX_RECORD:
-        raise DeliverySessionError("Delivery journal exceeds the maximum size")
+        raise DeliverySessionError("Delivery journal exceeds the maximum size", code='DELIVERY_DELIVERY_JOURNAL_EXCEEDS_THE_MAXIMUM_SIZE')
     fd, temp = tempfile.mkstemp(prefix=".delivery-", suffix=".tmp", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
@@ -142,30 +149,43 @@ def _write(path: Path, record: dict[str, Any]) -> None:
 
 def _read(path: Path) -> dict[str, Any]:
     if path.is_symlink():
-        raise DeliverySessionError("Delivery journal is a symlink")
+        raise DeliverySessionError("Delivery journal is a symlink", code='DELIVERY_DELIVERY_JOURNAL_IS_A_SYMLINK')
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         fd = os.open(path, flags)
         with os.fdopen(fd, "rb") as stream:
             meta = os.fstat(stream.fileno())
             if not stat.S_ISREG(meta.st_mode) or meta.st_size > _MAX_RECORD:
-                raise DeliverySessionError("Delivery journal is not a bounded regular file")
-            if os.name == "posix" and meta.st_mode & 0o077:
-                raise DeliverySessionError("Delivery journal permissions are not private")
-            raw = json.loads(stream.read(_MAX_RECORD + 1).decode("utf-8"))
+                raise DeliverySessionError("Delivery journal is not a bounded regular file", code='DELIVERY_DELIVERY_JOURNAL_IS_NOT_A_BOUNDED_REGULAR_FILE')
+            if os.name == "posix" and (meta.st_mode & 0o077 or meta.st_uid != os.geteuid() or meta.st_nlink != 1):
+                raise DeliverySessionError("Delivery journal permissions are not private", code='DELIVERY_DELIVERY_JOURNAL_PERMISSIONS_ARE_NOT_PRIVATE')
+            data = stream.read(_MAX_RECORD + 1)
+            after = os.fstat(stream.fileno())
+            if len(data) != meta.st_size or (meta.st_size, meta.st_mtime_ns, meta.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise ValueError("Delivery journal changed during read")
+            def unique(items):
+                result = {}
+                for key, value in items:
+                    if key in result:
+                        raise ValueError("Duplicate delivery journal key")
+                    result[key] = value
+                return result
+            def nonfinite(_):
+                raise ValueError("Nonfinite delivery journal value")
+            raw = json.loads(data.decode("utf-8"), object_pairs_hook=unique, parse_constant=nonfinite)
     except (OSError, UnicodeError, ValueError) as exc:
-        raise DeliverySessionError("Delivery journal missing or corrupted") from exc
+        raise DeliverySessionError("Delivery journal missing or corrupted", code='DELIVERY_DELIVERY_JOURNAL_MISSING_OR_CORRUPTED') from exc
     if not isinstance(raw, dict) or raw.get("schema") != _SCHEMA or raw.get("id") != path.stem:
-        raise DeliverySessionError("Delivery journal schema or identity mismatch")
+        raise DeliverySessionError("Delivery journal schema or identity mismatch", code='DELIVERY_DELIVERY_JOURNAL_SCHEMA_OR_IDENTITY_MISMATCH')
     checksum = raw.get("integrity_sha256")
     body = dict(raw)
     body.pop("integrity_sha256", None)
     if not isinstance(checksum, str) or checksum != _digest(body):
-        raise DeliverySessionError("Delivery journal integrity mismatch")
+        raise DeliverySessionError("Delivery journal integrity mismatch", code='DELIVERY_DELIVERY_JOURNAL_INTEGRITY_MISMATCH')
     if not _SHA.fullmatch(str(raw.get("head_sha") or "")):
-        raise DeliverySessionError("Delivery journal has invalid source SHA")
+        raise DeliverySessionError("Delivery journal has invalid source SHA", code='DELIVERY_DELIVERY_JOURNAL_HAS_INVALID_SOURCE_SHA')
     if not isinstance(raw.get("intents"), list) or not isinstance(raw.get("events"), list):
-        raise DeliverySessionError("Delivery journal contains invalid event collections")
+        raise DeliverySessionError("Delivery journal contains invalid event collections", code='DELIVERY_DELIVERY_JOURNAL_CONTAINS_INVALID_EVENT_COLLECTIONS')
     publications = raw.get("check_publications", [])
     if not isinstance(publications, list) or len(publications) > 48 or any(
         not isinstance(item, dict) or item.get("phase") not in ("create_intent", "created", "complete_intent", "confirmed")
@@ -173,7 +193,7 @@ def _read(path: Path) -> dict[str, Any]:
         or type(item.get("attempt")) is not int or not 1 <= item["attempt"] <= 16
         for item in publications
     ):
-        raise DeliverySessionError("Invalid Check publication journal")
+        raise DeliverySessionError("Invalid Check publication journal", code='DELIVERY_INVALID_CHECK_PUBLICATION_JOURNAL')
     return raw
 
 
@@ -182,11 +202,11 @@ def _git(root: Path, *args: str, optional: bool = False) -> str:
         result = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
                                 text=True, timeout=15, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
-        raise DeliverySessionError("Cannot inspect Git repository") from exc
+        raise DeliverySessionError("Cannot inspect Git repository", code='DELIVERY_CANNOT_INSPECT_GIT_REPOSITORY') from exc
     if result.returncode:
         if optional:
             return ""
-        raise DeliverySessionError(f"Cannot inspect Git repository ({' '.join(args)})")
+        raise DeliverySessionError(f"Cannot inspect Git repository ({' '.join(args)})", code='DELIVERY_CANNOT_INSPECT_GIT_REPOSITORY')
     return result.stdout.strip()
 
 
@@ -196,20 +216,20 @@ def _identity(repo: Path, *, head: str | None, base: str,
               base_sha: str | None = None) -> dict[str, Any]:
     root = Path(repo).expanduser().resolve(strict=True)
     if not root.is_dir():
-        raise DeliverySessionError("Repository path is not a directory")
+        raise DeliverySessionError("Repository path is not a directory", code='DELIVERY_REPOSITORY_PATH_IS_NOT_A_DIRECTORY')
     actual = Path(_git(root, "rev-parse", "--show-toplevel")).resolve(strict=True)
     if actual != root:
-        raise DeliverySessionError("Select the Git worktree root (not a nested directory)")
+        raise DeliverySessionError("Select the Git worktree root (not a nested directory)", code='DELIVERY_SELECT_THE_GIT_WORKTREE_ROOT_NOT_A_NESTED_DIRECTORY')
     source = _git(root, "rev-parse", "HEAD").lower()
     if not _SHA.fullmatch(source):
-        raise DeliverySessionError("Current Git commit is not a full SHA-1 identity")
+        raise DeliverySessionError("Current Git commit is not a full SHA-1 identity", code='DELIVERY_CURRENT_GIT_COMMIT_IS_NOT_A_FULL_SHA_1_IDENTITY')
     selected = head or _git(root, "symbolic-ref", "--quiet", "--short", "HEAD")
     if not selected or _git(root, "check-ref-format", "--branch", selected, optional=True) != selected:
-        raise DeliverySessionError("Head must be the current named Git branch")
+        raise DeliverySessionError("Head must be the current named Git branch", code='DELIVERY_HEAD_MUST_BE_THE_CURRENT_NAMED_GIT_BRANCH')
     if _git(root, "symbolic-ref", "--quiet", "--short", "HEAD", optional=True) != selected:
-        raise DeliverySessionError("Selected head differs from checked out branch")
+        raise DeliverySessionError("Selected head differs from checked out branch", code='DELIVERY_SELECTED_HEAD_DIFFERS_FROM_CHECKED_OUT_BRANCH')
     if not base or _git(root, "check-ref-format", "--branch", base, optional=True) != base:
-        raise DeliverySessionError("Invalid target base branch")
+        raise DeliverySessionError("Invalid target base branch", code='DELIVERY_INVALID_TARGET_BASE_BRANCH')
     remote = _git(root, "remote", "get-url", "origin", optional=True)
     slug = None
     if remote:
@@ -222,14 +242,14 @@ def _identity(repo: Path, *, head: str | None, base: str,
     h_repo = head_repository or slug
     b_repo = base_repository or slug
     if not slug or not _REPO.fullmatch(slug):
-        raise DeliverySessionError("Delivery requires a verified GitHub origin")
+        raise DeliverySessionError("Delivery requires a verified GitHub origin", code='DELIVERY_DELIVERY_REQUIRES_A_VERIFIED_GITHUB_ORIGIN')
     if (not isinstance(h_repo, str) or not _REPO.fullmatch(h_repo) or
             h_repo.casefold() != slug.casefold()):
-        raise DeliverySessionError("Head repository must match the checked-out Git origin")
+        raise DeliverySessionError("Head repository must match the checked-out Git origin", code='DELIVERY_HEAD_REPOSITORY_MUST_MATCH_THE_CHECKED_OUT_GIT_ORIGIN')
     if not isinstance(b_repo, str) or not _REPO.fullmatch(b_repo):
-        raise DeliverySessionError("Base repository must be an explicit valid GitHub slug")
+        raise DeliverySessionError("Base repository must be an explicit valid GitHub slug", code='DELIVERY_BASE_REPOSITORY_MUST_BE_AN_EXPLICIT_VALID_GITHUB_SLUG')
     if base_sha is not None and (not isinstance(base_sha,str) or not _SHA.fullmatch(base_sha)):
-        raise DeliverySessionError("Pinned base commit must be a full SHA-1 identity")
+        raise DeliverySessionError("Pinned base commit must be a full SHA-1 identity", code='DELIVERY_PINNED_BASE_COMMIT_MUST_BE_A_FULL_SHA_1_IDENTITY')
     return {"repo_root": str(root), "git_dir": _git(root, "rev-parse", "--absolute-git-dir"),
             "repository": slug, "head_repository": h_repo, "base_repository": b_repo,
             "base_sha": base_sha, "head": selected, "base": base, "head_sha": source}
@@ -255,7 +275,7 @@ def plan(repo: Path, *, base: str = "main", head: str | None = None,
             head_branch=result["head"], base_branch=result["base"],
             head_sha=result["head_sha"], base_sha=result["base_sha"])
     except RelationshipRefused as exc:
-        raise DeliverySessionError(str(exc)) from None
+        raise DeliverySessionError(str(exc), code='DELIVERY_UNDERLYING_NATIVE_BINDING_REFUSED') from None
     if ga02_guard is not None:
         result["ga02_relationship_guard"] = ga02_guard
 
@@ -267,16 +287,16 @@ def plan(repo: Path, *, base: str = "main", head: str | None = None,
                 or result['base_repository'].casefold() != binding['repository'].casefold()
                 or result['head_repository'].casefold() != binding['repository'].casefold()
                 or result['head_sha'] != binding['merge_commit']):
-            raise DeliverySessionError('Reviewed merge session binding differs')
+            raise DeliverySessionError('Reviewed merge session binding differs', code='DELIVERY_REVIEWED_MERGE_SESSION_BINDING_DIFFERS')
         verify_checkout(Path(result['repo_root']), binding)
         result['reviewed_merge'] = binding
     if overlay is not None:
         supplied = Path(overlay).expanduser()
         if supplied.is_symlink():
-            raise DeliverySessionError("Overlay must not be a symlink")
+            raise DeliverySessionError("Overlay must not be a symlink", code='DELIVERY_OVERLAY_MUST_NOT_BE_A_SYMLINK')
         path = supplied.resolve(strict=True)
         if not path.is_file():
-            raise DeliverySessionError("Overlay must be a regular file")
+            raise DeliverySessionError("Overlay must be a regular file", code='DELIVERY_OVERLAY_MUST_BE_A_REGULAR_FILE')
         digest = hashlib.sha256()
         with path.open("rb") as stream:
             for part in iter(lambda: stream.read(1024 * 1024), b""):
@@ -309,7 +329,7 @@ def start(repo: Path, *, base: str = "main", head: str | None = None,
         identity = uuid.uuid4().hex
         path = _path(folder, identity)
         if path.exists() or path.is_symlink():
-            raise DeliverySessionError("Delivery session ID collision")
+            raise DeliverySessionError("Delivery session ID collision", code='DELIVERY_DELIVERY_SESSION_ID_COLLISION')
         now = _utc()
         record = {"schema": _SCHEMA, "id": identity, "created_at": now, "updated_at": now,
                   "stage": "PLANNED", "repo_root": inspected["repo_root"],
@@ -345,7 +365,7 @@ def _reviewed_merge_session(folder: Path, inspected: Mapping[str, Any], *, state
         for path in sorted(root.glob('*.json')):
             scanned += 1
             if scanned > 1024:
-                raise DeliverySessionError('Reviewed merge session inventory exceeds bound')
+                raise DeliverySessionError('Reviewed merge session inventory exceeds bound', code='DELIVERY_REVIEWED_MERGE_SESSION_INVENTORY_EXCEEDS_BOUND')
             # Preserve existing ordinary session behavior; only examine all
             # journal identities when merge admission is requested or present.
             record = _read(path)
@@ -360,7 +380,7 @@ def _reviewed_merge_session(folder: Path, inspected: Mapping[str, Any], *, state
             or matches[0].get('reviewed_merge') != inspected['reviewed_merge']
             or any(matches[0].get(k) != inspected.get(k) for k in
                    ('repo_root', 'git_dir', 'head_sha', 'base', 'base_sha', 'head_repository', 'base_repository'))):
-        raise DeliverySessionError('Existing merge delivery session requires reconciliation; no new journal')
+        raise DeliverySessionError('Existing merge delivery session requires reconciliation; no new journal', code='DELIVERY_EXISTING_MERGE_DELIVERY_SESSION_REQUIRES_RECONCILIATION_NO_NEW_JOURNAL')
     return matches[0]
 
 
@@ -437,7 +457,7 @@ def _pr_absence_observations_valid(rows: Any, source: Any, base: Any) -> bool:
 
 def _pr_intent_group(record: Mapping[str,Any], key: str) -> list[dict[str,Any]]:
     exact=hashlib.sha256(f"{record.get('base_repository',record['repository'])}:{record['base']}:{record.get('head_repository',record['repository'])}:{record['head']}:{record['head_sha']}".encode()).hexdigest()
-    if key!=exact: raise DeliverySessionError('PR recovery request identity differs')
+    if key!=exact: raise DeliverySessionError('PR recovery request identity differs', code='DELIVERY_PR_RECOVERY_REQUEST_IDENTITY_DIFFERS')
     digest=hashlib.sha256(key.encode()).hexdigest()
     return [x for x in record['intents'] if x.get('operation')=='pr_create' and x.get('key_sha256')==digest]
 
@@ -452,7 +472,7 @@ def pr_intent_status(identity: str, key: str, *, state_root: Path | None=None) -
         active=matches[-1]
         return {'id':active['id'],'state':active['state'],'attempt':2,'request_sha256':active['request_sha256']}
     if len(matches)!=1 or matches[0].get('state') not in ('unresolved','confirmed'):
-        raise DeliverySessionError('Malformed PR recovery chain; no replay')
+        raise DeliverySessionError('Malformed PR recovery chain; no replay', code='DELIVERY_MALFORMED_PR_RECOVERY_CHAIN_NO_REPLAY')
     item=matches[0]
     return {'id':item['id'],'state':item['state'],'attempt':1,'request_sha256':item.get('request_sha256')}
 
@@ -464,29 +484,29 @@ def recover_pr_intent(identity: str, key: str, prior_intent_id: str, *, approved
     """Atomically journal one explicit successor after observed absence (not permanent proof)."""
     if (approved is not True or prior_process_finished is not True or not _HEX32.fullmatch(prior_intent_id or '')
             or not re.fullmatch(r'[0-9a-f]{64}',request_sha256 or '')):
-        raise DeliverySessionError('PR recovery requires explicit approval, original intent and completed prior process')
+        raise DeliverySessionError('PR recovery requires explicit approval, original intent and completed prior process', code='DELIVERY_PR_RECOVERY_REQUIRES_EXPLICIT_APPROVAL_ORIGINAL_INTENT_AND_COMPLETED_PRIOR_PROCESS')
     folder=_state_root(state_root,identity=identity)
     with _locked(folder):
         path=_path(folder,identity);record=_read(path)
         matches=_pr_intent_group(record,key)
         if len(matches)!=1 or matches[0].get('id')!=prior_intent_id or matches[0].get('state')!='unresolved':
-            raise DeliverySessionError('Original unresolved PR intent missing or successor already recorded; no further POST')
+            raise DeliverySessionError('Original unresolved PR intent missing or successor already recorded; no further POST', code='DELIVERY_ORIGINAL_UNRESOLVED_PR_INTENT_MISSING_OR_SUCCESSOR_ALREADY_RECORDED_NO_FURTHER_POST')
         old=matches[0]
         current=_identity(Path(record['repo_root']),head=record['head'],base=record['base'])
         if any(current[k]!=record[k] for k in ('head_sha','git_dir','repository')) or record.get('pr'):
-            raise DeliverySessionError('PR recovery source drift or historical PR already journaled')
+            raise DeliverySessionError('PR recovery source drift or historical PR already journaled', code='DELIVERY_PR_RECOVERY_SOURCE_DRIFT_OR_HISTORICAL_PR_ALREADY_JOURNALED')
         if _git(Path(record['repo_root']),'status','--porcelain'):
-            raise DeliverySessionError('PR recovery requires clean source')
+            raise DeliverySessionError('PR recovery requires clean source', code='DELIVERY_PR_RECOVERY_REQUIRES_CLEAN_SOURCE')
         if (not _intents_terminal_and_valid([x for x in record['intents'] if x is not old]) or
                 any(c.get('phase')!='confirmed' for c in record.get('check_publications',[]))):
-            raise DeliverySessionError('Other unresolved mutation prohibits PR recovery')
+            raise DeliverySessionError('Other unresolved mutation prohibits PR recovery', code='DELIVERY_OTHER_UNRESOLVED_MUTATION_PROHIBITS_PR_RECOVERY')
         saved=old.get('request_sha256')
         if saved is None and acknowledge_original_request is not True:
-            raise DeliverySessionError('Legacy PR intent requires explicit original request acknowledgement')
+            raise DeliverySessionError('Legacy PR intent requires explicit original request acknowledgement', code='DELIVERY_LEGACY_PR_INTENT_REQUIRES_EXPLICIT_ORIGINAL_REQUEST_ACKNOWLEDGEMENT')
         if saved is not None and saved!=request_sha256:
-            raise DeliverySessionError('PR recovery request digest differs from original')
+            raise DeliverySessionError('PR recovery request digest differs from original', code='DELIVERY_PR_RECOVERY_REQUEST_DIGEST_DIFFERS_FROM_ORIGINAL')
         if not _pr_absence_observations_valid(observations,record['head_sha'],record.get('base_sha')):
-            raise DeliverySessionError('PR recovery requires three complete spaced exact-source all-state absence observations')
+            raise DeliverySessionError('PR recovery requires three complete spaced exact-source all-state absence observations', code='DELIVERY_PR_RECOVERY_REQUIRES_THREE_COMPLETE_SPACED_EXACT_SOURCE_ALL_STATE_ABSENCE_OBSERVATIONS')
         stamp=_utc();old['state']='reconciled_no_remote_change';old['reconciled_at']=stamp
         old['reconciliation']={'result':'NOT_APPLIED_AT_RECONCILIATION','remote_observation':'ALL_STATE_PR_ABSENT',
             'source_head_sha':record['head_sha'],'base_sha':record['base_sha'],'request_sha256':request_sha256,
@@ -508,13 +528,13 @@ def _status_record(record: dict[str, Any], *, inspect_git: bool = True) -> dict[
     merge_intents = [x for x in record['intents'] if x.get('operation') == 'pr_merge']
     if merge_intents:
         if len(merge_intents) != 1:
-            raise DeliverySessionError('Ambiguous merge intent journal')
+            raise DeliverySessionError('Ambiguous merge intent journal', code='DELIVERY_AMBIGUOUS_MERGE_INTENT_JOURNAL')
         item = merge_intents[0]
         if (type(item.get('merge_repository_id')) is not int or item['merge_repository_id'] < 1
                 or not re.fullmatch(r'[0-9a-f]{64}', str(item.get('request_sha256') or ''))
                 or item.get('key_sha256') != hashlib.sha256(pr_merge_key(record).encode()).hexdigest()
                 or item.get('state') not in ('unresolved','confirmed')):
-            raise DeliverySessionError('Missing exact merge provider identity')
+            raise DeliverySessionError('Missing exact merge provider identity', code='DELIVERY_MISSING_EXACT_MERGE_PROVIDER_IDENTITY')
         result['pr_merge_intent'] = {'id': item['id'], 'state': item['state'],
             'repository_id': item['merge_repository_id'], 'plan_sha256': item.get('request_sha256')}
         if item['state'] == 'confirmed':
@@ -533,7 +553,7 @@ def _status_record(record: dict[str, Any], *, inspect_git: bool = True) -> dict[
                 verify_checkout(Path(record['repo_root']), record['reviewed_merge'])
                 if (record['base_sha'] != record['reviewed_merge']['base_commit']
                         or record['base'] != record['reviewed_merge']['base_branch']):
-                    raise DeliverySessionError('Reviewed merge base binding drifted')
+                    raise DeliverySessionError('Reviewed merge base binding drifted', code='DELIVERY_REVIEWED_MERGE_BASE_BINDING_DRIFTED')
         except (RuntimeError, ValueError, OSError):
             result["source_binding"] = "unavailable"
         result["resumable"] = bool(result["resumable"] and result["source_binding"] == "matching")
@@ -541,7 +561,7 @@ def _status_record(record: dict[str, Any], *, inspect_git: bool = True) -> dict[
     try:
         result["event_stream"] = build_stream(record)
     except ValueError as exc:
-        raise DeliverySessionError("Delivery event stream invalid") from exc
+        raise DeliverySessionError("Delivery event stream invalid", code='DELIVERY_DELIVERY_EVENT_STREAM_INVALID') from exc
     return result
 
 
@@ -570,14 +590,14 @@ def inventory(repo: Path, *, limit: int = 1024) -> list[dict[str, Any]]:
         for path in sorted(directory.glob('*.json')):
             scanned += 1
             if scanned > limit:
-                raise DeliverySessionError('Delivery inventory exceeds bounded session count')
+                raise DeliverySessionError('Delivery inventory exceeds bounded session count', code='DELIVERY_DELIVERY_INVENTORY_EXCEEDS_BOUNDED_SESSION_COUNT')
             if not _HEX32.fullmatch(path.stem):
-                raise DeliverySessionError('Unexpected native session identity')
+                raise DeliverySessionError('Unexpected native session identity', code='DELIVERY_UNEXPECTED_NATIVE_SESSION_IDENTITY')
             record = _read(path)
             if record.get('repository','').casefold()!=identity['repository'].casefold() or record.get('head')!=identity['head']:
                 continue
             if path.stem in seen:
-                raise DeliverySessionError('Conflicting canonical and legacy delivery journals')
+                raise DeliverySessionError('Conflicting canonical and legacy delivery journals', code='DELIVERY_CONFLICTING_CANONICAL_AND_LEGACY_DELIVERY_JOURNALS')
             seen.add(path.stem)
             row = _status_record(record)
             if record.get('repo_root')!=identity['repo_root'] or record.get('git_dir')!=identity['git_dir']:
@@ -595,26 +615,26 @@ def _m8_pending(record: Mapping[str, Any], operation: str, key: str,
     if (operation not in _M8_CONFIRM_OPERATIONS or not isinstance(key, str)
             or not 1 <= len(key) <= 160 or (intent_id is not None and
             (not isinstance(intent_id, str) or not _HEX32.fullmatch(intent_id)))):
-        raise DeliverySessionError('Invalid M8 confirmation identity')
+        raise DeliverySessionError('Invalid M8 confirmation identity', code='DELIVERY_INVALID_M8_CONFIRMATION_IDENTITY')
     intents = record['intents']
     if (not isinstance(intents, list) or not 1 <= len(intents) <= 128
             or not all(isinstance(x, dict) for x in intents)):
-        raise DeliverySessionError('Invalid M8 confirmation journal')
+        raise DeliverySessionError('Invalid M8 confirmation journal', code='DELIVERY_INVALID_M8_CONFIRMATION_JOURNAL')
     digest = hashlib.sha256(key.encode('utf-8')).hexdigest()
     matches = [x for x in intents if x.get('operation') == operation
                and x.get('key_sha256') == digest]
     if len(matches) != 1 or matches[0].get('state') != 'unresolved':
-        raise DeliverySessionError('Exact unresolved M8 intent is unavailable')
+        raise DeliverySessionError('Exact unresolved M8 intent is unavailable', code='DELIVERY_EXACT_UNRESOLVED_M8_INTENT_IS_UNAVAILABLE')
     pending = matches[0]
     found = pending.get('id')
     if (not isinstance(found, str) or not _HEX32.fullmatch(found)
             or (intent_id is not None and found != intent_id)
             or sum(x.get('id') == found for x in intents) != 1
             or not _intents_terminal_and_valid([x for x in intents if x is not pending])):
-        raise DeliverySessionError('M8 confirmation intent or other journal state differs')
+        raise DeliverySessionError('M8 confirmation intent or other journal state differs', code='DELIVERY_M8_CONFIRMATION_INTENT_OR_OTHER_JOURNAL_STATE_DIFFERS')
     current = _identity(Path(record['repo_root']), head=record['head'], base=record['base'])
     if any(current[k] != record[k] for k in ('head_sha', 'git_dir', 'repository')):
-        raise DeliverySessionError('M8 confirmation source binding changed')
+        raise DeliverySessionError('M8 confirmation source binding changed', code='DELIVERY_M8_CONFIRMATION_SOURCE_BINDING_CHANGED')
     return found
 
 
@@ -628,7 +648,7 @@ def m8_confirmation_status(identity: str, operation: str, key: str, *,
     pending = _m8_pending(record, operation, key, intent_id)
     result = _status_record(record)
     if result['source_binding'] != 'matching' or result['resumable'] is not False:
-        raise DeliverySessionError('M8 confirmation source or session state differs')
+        raise DeliverySessionError('M8 confirmation source or session state differs', code='DELIVERY_M8_CONFIRMATION_SOURCE_OR_SESSION_STATE_DIFFERS')
     result['confirmation_intent_id'] = pending
     return result
 
@@ -658,7 +678,7 @@ def pr_merge_key(record: Mapping[str, Any]) -> str:
             or pr.get('base_repository') != record.get('repository')
             or pr.get('head_repository') != record.get('repository')
             or record.get('base_sha') not in (None, base)):
-        raise DeliverySessionError('Merge intent requires exact saved PR identity')
+        raise DeliverySessionError('Merge intent requires exact saved PR identity', code='DELIVERY_MERGE_INTENT_REQUIRES_EXACT_SAVED_PR_IDENTITY')
     return _digest({'repository': record['repository'], 'number': number, 'head': head, 'base': base, 'method': 'merge'})
 
 
@@ -672,11 +692,11 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
     A repeat returns the unresolved original, never a new permission to retry.
     """
     if operation not in _OPERATIONS or not isinstance(key, str) or not 1 <= len(key) <= 160:
-        raise DeliverySessionError("Invalid delivery operation identity")
+        raise DeliverySessionError("Invalid delivery operation identity", code='DELIVERY_INVALID_DELIVERY_OPERATION_IDENTITY')
     # Persist a digest, not a possibly sensitive API request or URL.
     key_hash = hashlib.sha256(key.encode("utf-8")).hexdigest()
     if not approved:
-        raise DeliverySessionError("Explicit authorization required before remote mutation intent")
+        raise DeliverySessionError("Explicit authorization required before remote mutation intent", code='DELIVERY_EXPLICIT_AUTHORIZATION_REQUIRED_BEFORE_REMOTE_MUTATION_INTENT')
     folder = _state_root(state_root, identity=identity)
     with _locked(folder):
         path = _path(folder, identity)
@@ -685,34 +705,34 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
         if (current["head_sha"] != record["head_sha"] or
             current["git_dir"] != record["git_dir"] or
             current["repository"] != record["repository"]):
-            raise DeliverySessionError("Source drift: refusing to create a mutation intent")
+            raise DeliverySessionError("Source drift: refusing to create a mutation intent", code='DELIVERY_SOURCE_DRIFT_REFUSING_TO_CREATE_A_MUTATION_INTENT')
         if 'reviewed_merge' in record:
             from .native_merge_delivery import verify_checkout
             verify_checkout(Path(record['repo_root']), record['reviewed_merge'])
             if record['base_sha'] != record['reviewed_merge']['base_commit']:
-                raise DeliverySessionError('Reviewed merge base binding drifted')
+                raise DeliverySessionError('Reviewed merge base binding drifted', code='DELIVERY_REVIEWED_MERGE_BASE_BINDING_DRIFTED')
         if any(c.get("phase") != "confirmed" for c in record.get("check_publications", [])):
-            raise DeliverySessionError("Unresolved GA03 check publication requires reconciliation")
+            raise DeliverySessionError("Unresolved GA03 check publication requires reconciliation", code='DELIVERY_UNRESOLVED_GA03_CHECK_PUBLICATION_REQUIRES_RECONCILIATION')
         if operation == 'pr_merge':
             if (key != pr_merge_key(record) or request_sha256 is None
                     or type(merge_repository_id) is not int or merge_repository_id < 1):
-                raise DeliverySessionError('Merge intent requires exact reviewed plan digest')
+                raise DeliverySessionError('Merge intent requires exact reviewed plan digest', code='DELIVERY_MERGE_INTENT_REQUIRES_EXACT_REVIEWED_PLAN_DIGEST')
             if any(x['operation'] == 'pr_merge' and x['key_sha256'] != key_hash for x in record['intents']):
-                raise DeliverySessionError('Existing merge intent requires reconciliation')
+                raise DeliverySessionError('Existing merge intent requires reconciliation', code='DELIVERY_EXISTING_MERGE_INTENT_REQUIRES_RECONCILIATION')
         elif merge_repository_id is not None:
-            raise DeliverySessionError('Unexpected merge provider identity')
+            raise DeliverySessionError('Unexpected merge provider identity', code='DELIVERY_UNEXPECTED_MERGE_PROVIDER_IDENTITY')
         for item in record["intents"]:
             if item["operation"] == operation and item["key_sha256"] == key_hash:
                 return {"intent_id": item["id"], "state": item["state"], "new": False,
                         "safe_to_replay": False}
             if item["state"] != "confirmed" and not _intents_terminal_and_valid(record["intents"]):
-                raise DeliverySessionError("Unresolved mutation intent requires reconciliation before another mutation")
+                raise DeliverySessionError("Unresolved mutation intent requires reconciliation before another mutation", code='DELIVERY_UNRESOLVED_MUTATION_INTENT_REQUIRES_RECONCILIATION_BEFORE_ANOTHER_MUTATION')
         at = _utc()
         intent = {"id": uuid.uuid4().hex, "operation": operation, "key_sha256": key_hash,
                   "state": "unresolved", "created_at": at}
         if request_sha256 is not None:
             if operation not in ("pr_create", "pr_merge") or not re.fullmatch(r"[0-9a-f]{64}",request_sha256):
-                raise DeliverySessionError("Invalid PR request digest")
+                raise DeliverySessionError("Invalid PR request digest", code='DELIVERY_INVALID_PR_REQUEST_DIGEST')
             intent["request_sha256"]=request_sha256
         if operation == "pr_merge":
             intent["merge_repository_id"] = merge_repository_id
@@ -720,7 +740,7 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
             remote = push_observation.get('remote_head_sha')
             if (operation != 'push' or set(push_observation) != {'remote_head_sha'}
                     or (remote is not None and (not isinstance(remote,str) or not _SHA.fullmatch(remote)))):
-                raise DeliverySessionError('Invalid initial push remote observation')
+                raise DeliverySessionError('Invalid initial push remote observation', code='DELIVERY_INVALID_INITIAL_PUSH_REMOTE_OBSERVATION')
             intent['observed_remote_before'] = remote
             intent['remote_observation'] = 'VERIFIED_ABSENT' if remote is None else 'VERIFIED_PRESENT'
         record["intents"].append(intent)
@@ -744,29 +764,29 @@ def recover_push_intent(identity: str, key: str, prior_intent_id: str, *,
     The subsequent normal non-force push is protected by GitHub's own FF gate.
     """
     if not approved or not _HEX32.fullmatch(prior_intent_id or ''):
-        raise DeliverySessionError('Push recovery requires explicit approval and original intent ID')
+        raise DeliverySessionError('Push recovery requires explicit approval and original intent ID', code='DELIVERY_PUSH_RECOVERY_REQUIRES_EXPLICIT_APPROVAL_AND_ORIGINAL_INTENT_ID')
     if remote_old_sha is not None and not _SHA.fullmatch(remote_old_sha):
-        raise DeliverySessionError('Cannot recover without an exact remote observation')
+        raise DeliverySessionError('Cannot recover without an exact remote observation', code='DELIVERY_CANNOT_RECOVER_WITHOUT_AN_EXACT_REMOTE_OBSERVATION')
     folder = _state_root(state_root, identity=identity)
     with _locked(folder):
         path = _path(folder, identity)
         record = _read(path)
         exact = f"{record['repository']}:refs/heads/{record['head']}:{record['head_sha']}"
         if key != exact or record.get('remote_verified') is True:
-            raise DeliverySessionError('Push recovery source/key already verified or changed')
+            raise DeliverySessionError('Push recovery source/key already verified or changed', code='DELIVERY_PUSH_RECOVERY_SOURCE_KEY_ALREADY_VERIFIED_OR_CHANGED')
         current = _identity(Path(record['repo_root']), head=record['head'], base=record['base'])
         if any(current[k] != record[k] for k in ('head_sha','git_dir','repository')):
-            raise DeliverySessionError('Push recovery source binding changed')
+            raise DeliverySessionError('Push recovery source binding changed', code='DELIVERY_PUSH_RECOVERY_SOURCE_BINDING_CHANGED')
         # Single-parent remediation is deliberately narrow: remote is exactly
         # the previous source, not an arbitrary ancestor or different PR.
         parents = _git(Path(record['repo_root']), 'rev-list', '--parents', '-n', '1', 'HEAD').split()
         if len(parents) != 2 or parents[0] != record['head_sha']:
-            raise DeliverySessionError('Push recovery requires a single-parent committed source')
+            raise DeliverySessionError('Push recovery requires a single-parent committed source', code='DELIVERY_PUSH_RECOVERY_REQUIRES_A_SINGLE_PARENT_COMMITTED_SOURCE')
         if remote_old_sha is not None and parents[1] != remote_old_sha:
-            raise DeliverySessionError('Push recovery requires exact parent as remote head')
+            raise DeliverySessionError('Push recovery requires exact parent as remote head', code='DELIVERY_PUSH_RECOVERY_REQUIRES_EXACT_PARENT_AS_REMOTE_HEAD')
         if remote_old_sha is None:
             if not prior_branch_absent:
-                raise DeliverySessionError('Prior branch absence acknowledgement required')
+                raise DeliverySessionError('Prior branch absence acknowledgement required', code='DELIVERY_PRIOR_BRANCH_ABSENCE_ACKNOWLEDGEMENT_REQUIRED')
             native = record.get('native_apply') or {}
             if (native.get('state') != 'COMMITTED' or native.get('result_commit') != record['head_sha']
                     or native.get('result_parent') != parents[1] or native.get('validation_status') != 'ok'
@@ -775,25 +795,25 @@ def recover_push_intent(identity: str, key: str, prior_intent_id: str, *,
                     or native.get('transaction_status') != 'completed'
                     or not native.get('transaction_id') or not native.get('history_id')
                     or _git(Path(record['repo_root']), 'status', '--porcelain')):
-                raise DeliverySessionError('Absent-branch recovery requires exact validated native single-parent commit and base')
+                raise DeliverySessionError('Absent-branch recovery requires exact validated native single-parent commit and base', code='DELIVERY_ABSENT_BRANCH_RECOVERY_REQUIRES_EXACT_VALIDATED_NATIVE_SINGLE_PARENT_COMMIT_AND_BASE')
         key_hash = hashlib.sha256(key.encode('utf-8')).hexdigest()
         matches = [x for x in record['intents'] if x.get('operation') == 'push'
                    and x.get('key_sha256') == key_hash]
         if len(matches) != 1 or matches[0].get('id') != prior_intent_id or matches[0].get('state') != 'unresolved':
-            raise DeliverySessionError('Original unresolved push intent missing or already recovered')
+            raise DeliverySessionError('Original unresolved push intent missing or already recovered', code='DELIVERY_ORIGINAL_UNRESOLVED_PUSH_INTENT_MISSING_OR_ALREADY_RECOVERED')
         if not _intents_terminal_and_valid([x for x in record['intents'] if x is not matches[0]]):
-            raise DeliverySessionError('Other unresolved mutation prohibits push recovery')
+            raise DeliverySessionError('Other unresolved mutation prohibits push recovery', code='DELIVERY_OTHER_UNRESOLVED_MUTATION_PROHIBITS_PUSH_RECOVERY')
         if any(c.get('phase') != 'confirmed' for c in record.get('check_publications', [])):
-            raise DeliverySessionError('Unresolved GA03 check publication requires reconciliation')
+            raise DeliverySessionError('Unresolved GA03 check publication requires reconciliation', code='DELIVERY_UNRESOLVED_GA03_CHECK_PUBLICATION_REQUIRES_RECONCILIATION')
         if remote_old_sha is None:
             original_observation = matches[0].get('remote_observation')
             if original_observation not in (None, 'VERIFIED_ABSENT') or (original_observation == 'VERIFIED_ABSENT' and matches[0].get('observed_remote_before') is not None):
-                raise DeliverySessionError('Initial push did not observe an absent remote branch')
+                raise DeliverySessionError('Initial push did not observe an absent remote branch', code='DELIVERY_INITIAL_PUSH_DID_NOT_OBSERVE_AN_ABSENT_REMOTE_BRANCH')
             completed = [e for e in record['events'] if e.get('kind') == 'push_attempt_result'
                          and e.get('intent_id') == prior_intent_id and type(e.get('exit_code')) is int
                          and e['exit_code'] > 0]
             if len(completed) != 1:
-                raise DeliverySessionError('Absent-branch recovery requires recorded nonzero completed Git attempt')
+                raise DeliverySessionError('Absent-branch recovery requires recorded nonzero completed Git attempt', code='DELIVERY_ABSENT_BRANCH_RECOVERY_REQUIRES_RECORDED_NONZERO_COMPLETED_GIT_ATTEMPT')
         stamp = _utc()
         prior = matches[0]
         prior['state'] = 'reconciled_no_remote_change'
@@ -830,7 +850,7 @@ def record_push_diagnostic(identity: str, intent_id: str, code: str, exit_code: 
                'GIT_TLS_CERTIFICATE_FAILURE', 'GIT_DNS_FAILURE', 'GIT_REF_MISSING',
                'GIT_PROCESS_SIGNAL', 'GIT_HTTP_403', 'GIT_REPOSITORY_UNAVAILABLE'}
     if code not in allowed or type(exit_code) is not int or not -128 <= exit_code <= 255:
-        raise DeliverySessionError('Unsafe Git push diagnostic')
+        raise DeliverySessionError('Unsafe Git push diagnostic', code='DELIVERY_UNSAFE_GIT_PUSH_DIAGNOSTIC')
     folder = _state_root(state_root, identity=identity)
     with _locked(folder):
         path = _path(folder, identity)
@@ -838,10 +858,10 @@ def record_push_diagnostic(identity: str, intent_id: str, code: str, exit_code: 
         selected = [x for x in record['intents'] if x['id'] == intent_id
                     and x['operation'] == 'push' and x['state'] == 'unresolved']
         if len(selected) != 1:
-            raise DeliverySessionError('Push diagnostic not bound to an unresolved intent')
+            raise DeliverySessionError('Push diagnostic not bound to an unresolved intent', code='DELIVERY_PUSH_DIAGNOSTIC_NOT_BOUND_TO_AN_UNRESOLVED_INTENT')
         if any(e.get('kind') == 'push_attempt_result' and e.get('intent_id') == intent_id
                for e in record['events']):
-            raise DeliverySessionError('Push attempt diagnostic was already recorded')
+            raise DeliverySessionError('Push attempt diagnostic was already recorded', code='DELIVERY_PUSH_ATTEMPT_DIAGNOSTIC_WAS_ALREADY_RECORDED')
         entry = {'kind':'push_attempt_result','at':_utc(), 'intent_id':intent_id,
                  'classification':code, 'exit_code':exit_code}
         record['events'].append(entry)
@@ -874,7 +894,7 @@ def confirm_intent(identity: str, operation: str, key: str,
     replay. An absent intent is acceptable only for pure read-only discovery.
     """
     if operation not in _OPERATIONS or not isinstance(key, str):
-        raise DeliverySessionError('Invalid mutation intent reconciliation')
+        raise DeliverySessionError('Invalid mutation intent reconciliation', code='DELIVERY_INVALID_MUTATION_INTENT_RECONCILIATION')
     proof = dict(evidence)
     folder = _state_root(state_root, identity=identity)
     with _locked(folder):
@@ -885,11 +905,11 @@ def confirm_intent(identity: str, operation: str, key: str,
                 matching = [x for x in record['intents'] if x.get('operation') == operation
                             and x.get('key_sha256') == hashlib.sha256(key.encode()).hexdigest()]
                 if len(matching) != 1 or matching[0].get('id') != expected_intent_id:
-                    raise DeliverySessionError('Exact merge intent identity differs')
+                    raise DeliverySessionError('Exact merge intent identity differs', code='DELIVERY_EXACT_MERGE_INTENT_IDENTITY_DIFFERS')
             else:
                 _m8_pending(record, operation, key, expected_intent_id)
         if proof.get('head_sha') != record['head_sha']:
-            raise DeliverySessionError('Mutation evidence source SHA does not match session')
+            raise DeliverySessionError('Mutation evidence source SHA does not match session', code='DELIVERY_MUTATION_EVIDENCE_SOURCE_SHA_DOES_NOT_MATCH_SESSION')
         if operation == 'pr_merge':
             pr = record.get('pr') or {}
             root = Path(record['repo_root'])
@@ -898,39 +918,39 @@ def confirm_intent(identity: str, operation: str, key: str,
                     or proof.get('base_sha') != pr.get('base_sha') or proof.get('pr_number') != pr.get('number')
                     or not _SHA.fullmatch(str(proof.get('merge_commit') or ''))
                     or proof.get('source_tree') != _git(root, 'rev-parse', 'HEAD^{tree}')):
-                raise DeliverySessionError('Merge evidence differs from exact saved source/PR')
+                raise DeliverySessionError('Merge evidence differs from exact saved source/PR', code='DELIVERY_MERGE_EVIDENCE_DIFFERS_FROM_EXACT_SAVED_SOURCE_PR')
             live = _identity(root, head=record['head'], base=record['base'])
             if any(live[k] != record[k] for k in ('head_sha','git_dir','repository')):
-                raise DeliverySessionError('Merge confirmation source drift')
+                raise DeliverySessionError('Merge confirmation source drift', code='DELIVERY_MERGE_CONFIRMATION_SOURCE_DRIFT')
         if operation == 'pr_create':
             _pr_intent_group(record,key)
             live=_identity(Path(record['repo_root']),head=record['head'],base=record['base'])
             if any(live[k]!=record[k] for k in ('head_sha','git_dir','repository')):
-                raise DeliverySessionError('PR confirmation source binding changed')
+                raise DeliverySessionError('PR confirmation source binding changed', code='DELIVERY_PR_CONFIRMATION_SOURCE_BINDING_CHANGED')
             value = proof.get('pr_number')
             if type(value) is not int or value < 1:
-                raise DeliverySessionError('PR evidence requires an exact PR number')
+                raise DeliverySessionError('PR evidence requires an exact PR number', code='DELIVERY_PR_EVIDENCE_REQUIRES_AN_EXACT_PR_NUMBER')
         if operation == 'push':
             # This records ONLY an independently observed exact native push.
             # Never equate an arbitrary confirmed intent with remote verification.
             exact = f"{record['repository']}:refs/heads/{record['head']}:{record['head_sha']}"
             if key != exact or set(proof) != {'head_sha'}:
-                raise DeliverySessionError('Push verification must bind exact origin/ref/HEAD')
+                raise DeliverySessionError('Push verification must bind exact origin/ref/HEAD', code='DELIVERY_PUSH_VERIFICATION_MUST_BIND_EXACT_ORIGIN_REF_HEAD')
             live = _identity(Path(record['repo_root']), head=record['head'], base=record['base'])
             if (live['head_sha'] != record['head_sha'] or
                     live['git_dir'] != record['git_dir'] or
                     live['repository'].casefold() != record['repository'].casefold()):
-                raise DeliverySessionError('Push verification source identity changed')
+                raise DeliverySessionError('Push verification source identity changed', code='DELIVERY_PUSH_VERIFICATION_SOURCE_IDENTITY_CHANGED')
         if operation in ('pr_comment', 'pr_labels', 'commit_status',
                           'pr_body_set', 'pr_labels_replace'):
             pr_number = (record.get('pr') or {}).get('number')
             if type(pr_number) is not int or pr_number < 1:
-                raise DeliverySessionError('M8 mutation requires exact saved PR identity')
+                raise DeliverySessionError('M8 mutation requires exact saved PR identity', code='DELIVERY_M8_MUTATION_REQUIRES_EXACT_SAVED_PR_IDENTITY')
             if operation == 'pr_comment':
                 if (set(proof) != {'head_sha', 'pr_number', 'comment_id'} or
                         proof.get('pr_number') != pr_number or
                         type(proof.get('comment_id')) is not int or proof['comment_id'] < 1):
-                    raise DeliverySessionError('M8 comment proof must bind saved PR and comment ID')
+                    raise DeliverySessionError('M8 comment proof must bind saved PR and comment ID', code='DELIVERY_M8_COMMENT_PROOF_MUST_BIND_SAVED_PR_AND_COMMENT_ID')
             elif operation == 'pr_labels':
                 labels = proof.get('labels')
                 if (set(proof) != {'head_sha', 'pr_number', 'labels'} or
@@ -938,13 +958,13 @@ def confirm_intent(identity: str, operation: str, key: str,
                         not isinstance(labels, list) or not 1 <= len(labels) <= 8 or
                         len(set(str(v) for v in labels)) != len(labels) or
                         any(not isinstance(v, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,48}', v) for v in labels)):
-                    raise DeliverySessionError('M8 labels proof is not exact and bounded')
+                    raise DeliverySessionError('M8 labels proof is not exact and bounded', code='DELIVERY_M8_LABELS_PROOF_IS_NOT_EXACT_AND_BOUNDED')
             elif operation == 'pr_body_set':
                 if (set(proof) != {'head_sha', 'pr_number', 'body_sha256'} or
                         proof.get('pr_number') != pr_number or
                         type(proof.get('body_sha256')) is not str or
                         not re.fullmatch(r'[a-f0-9]{64}', proof['body_sha256'])):
-                    raise DeliverySessionError('GA01 PR body proof requires bound PR and SHA256')
+                    raise DeliverySessionError('GA01 PR body proof requires bound PR and SHA256', code='DELIVERY_GA01_PR_BODY_PROOF_REQUIRES_BOUND_PR_AND_SHA256')
             elif operation == 'pr_labels_replace':
                 labels = proof.get('labels')
                 if (set(proof) != {'head_sha', 'pr_number', 'labels'} or
@@ -954,30 +974,30 @@ def confirm_intent(identity: str, operation: str, key: str,
                         any(type(v) is not str or
                             not re.fullmatch(r'[A-Za-z0-9_.-]{1,48}', v)
                             for v in labels)):
-                    raise DeliverySessionError('GA01 replacement labels proof invalid')
+                    raise DeliverySessionError('GA01 replacement labels proof invalid', code='DELIVERY_GA01_REPLACEMENT_LABELS_PROOF_INVALID')
             else:
                 if (set(proof) != {'head_sha', 'status_id', 'context'} or
                         type(proof.get('status_id')) is not int or proof['status_id'] < 1 or
                         not isinstance(proof.get('context'), str) or
                         not re.fullmatch(r'devtool/m8/[A-Za-z0-9_.-]{1,60}', proof['context'])):
-                    raise DeliverySessionError('M8 commit status proof invalid')
+                    raise DeliverySessionError('M8 commit status proof invalid', code='DELIVERY_M8_COMMIT_STATUS_PROOF_INVALID')
         key_hash = hashlib.sha256(key.encode('utf-8')).hexdigest()
         items = [x for x in record['intents'] if x['operation'] == operation and x['key_sha256'] == key_hash]
         if not items:
             if optional:
                 return {'state':'not-recorded','confirmed':False}
-            raise DeliverySessionError('Mutation intent was never recorded')
+            raise DeliverySessionError('Mutation intent was never recorded', code='DELIVERY_MUTATION_INTENT_WAS_NEVER_RECORDED')
         if len(items) != 1:
             if len(items)!=2 or not _recovery_pair_valid(*items,terminal=False):
-                raise DeliverySessionError('Duplicate or malformed mutation journal entries')
+                raise DeliverySessionError('Duplicate or malformed mutation journal entries', code='DELIVERY_DUPLICATE_OR_MALFORMED_MUTATION_JOURNAL_ENTRIES')
             found = items[-1]
         else:
             found = items[0]
         if operation == 'pr_merge' and found.get('merge_repository_id') != proof.get('repository_id'):
-            raise DeliverySessionError('Merge confirmation provider repository differs')
+            raise DeliverySessionError('Merge confirmation provider repository differs', code='DELIVERY_MERGE_CONFIRMATION_PROVIDER_REPOSITORY_DIFFERS')
         if found['state'] == 'confirmed':
             if found.get('evidence') != proof:
-                raise DeliverySessionError('Conflicting mutation reconciliation evidence')
+                raise DeliverySessionError('Conflicting mutation reconciliation evidence', code='DELIVERY_CONFLICTING_MUTATION_RECONCILIATION_EVIDENCE')
             if operation == 'push' and record.get('remote_verified') is not True:
                 # Idempotent migration for previously confirmed native push
                 # intents: caller has just read the same HEAD from origin.
@@ -988,7 +1008,7 @@ def confirm_intent(identity: str, operation: str, key: str,
                 _write(path, record)
             return {'state':'confirmed','confirmed':True,'reconciled':False}
         if found['state'] != 'unresolved':
-            raise DeliverySessionError('Mutation intent state is invalid')
+            raise DeliverySessionError('Mutation intent state is invalid', code='DELIVERY_MUTATION_INTENT_STATE_IS_INVALID')
         found['state'] = 'confirmed'
         found['evidence'] = proof
         found['confirmed_at'] = _utc()
@@ -1008,31 +1028,31 @@ def record_pr_observation(identity: str, observation: Mapping[str, Any], *,
     """Persist independently verified PR identity; never a POST intent."""
     pr = dict(observation)
     if type(pr.get('number')) is not int or pr['number'] <= 0:
-        raise DeliverySessionError('Invalid PR observation identity')
+        raise DeliverySessionError('Invalid PR observation identity', code='DELIVERY_INVALID_PR_OBSERVATION_IDENTITY')
     if not isinstance(pr.get('url'), str) or len(pr['url']) > 300:
-        raise DeliverySessionError('Invalid PR observation URL')
+        raise DeliverySessionError('Invalid PR observation URL', code='DELIVERY_INVALID_PR_OBSERVATION_URL')
     folder = _state_root(state_root, identity=identity)
     with _locked(folder):
         path = _path(folder, identity)
         record = _read(path)
         if any(pr.get(field) != record[field] for field in ('head_sha','head','base')):
-            raise DeliverySessionError('PR observation source, head or base differs from session')
+            raise DeliverySessionError('PR observation source, head or base differs from session', code='DELIVERY_PR_OBSERVATION_SOURCE_HEAD_OR_BASE_DIFFERS_FROM_SESSION')
         base_repo = record.get('base_repository', record['repository'])
         head_repo = record.get('head_repository', record['repository'])
         if (pr.get('base_repository', base_repo).casefold() != base_repo.casefold() or
                 pr.get('head_repository', head_repo).casefold() != head_repo.casefold()):
-            raise DeliverySessionError('PR observation belongs to an unexpected fork or base')
+            raise DeliverySessionError('PR observation belongs to an unexpected fork or base', code='DELIVERY_PR_OBSERVATION_BELONGS_TO_AN_UNEXPECTED_FORK_OR_BASE')
         if record.get('base_sha') and pr.get('base_sha') != record['base_sha']:
-            raise DeliverySessionError('PR base branch has drifted from pinned SHA')
+            raise DeliverySessionError('PR base branch has drifted from pinned SHA', code='DELIVERY_PR_BASE_BRANCH_HAS_DRIFTED_FROM_PINNED_SHA')
         expected = f"https://github.com/{base_repo}/pull/{pr['number']}"
         if pr['url'] != expected:
-            raise DeliverySessionError('PR URL does not belong to session repository')
+            raise DeliverySessionError('PR URL does not belong to session repository', code='DELIVERY_PR_URL_DOES_NOT_BELONG_TO_SESSION_REPOSITORY')
         prior = record.get('pr')
         if prior is not None and any(x.get('operation') == 'pr_merge' for x in record['intents']):
             if prior.get('base_sha') != pr.get('base_sha'):
-                raise DeliverySessionError('Original merge intent base binding cannot be replaced')
+                raise DeliverySessionError('Original merge intent base binding cannot be replaced', code='DELIVERY_ORIGINAL_MERGE_INTENT_BASE_BINDING_CANNOT_BE_REPLACED')
         if prior is not None and prior['number'] != pr['number']:
-            raise DeliverySessionError('PR observation conflicts with bound PR number')
+            raise DeliverySessionError('PR observation conflicts with bound PR number', code='DELIVERY_PR_OBSERVATION_CONFLICTS_WITH_BOUND_PR_NUMBER')
         record['pr'] = {k:pr.get(k) for k in ('number','head','base','head_sha','url','merge_commit_sha')}
         record['pr']['head_repository'] = head_repo
         record['pr']['base_repository'] = base_repo
@@ -1054,21 +1074,21 @@ def record_ci_observation(identity: str, observation: Mapping[str, Any], *,
                                      'CHECKS_EVIDENCE_PENDING','REGISTRATION_TIMED_OUT',
                                      'BLOCKED_CONDITIONAL','BLOCKED_TRIGGER','DISPATCH_UNCORRELATED',
                                      'BRANCH_RULES_UNVERIFIED','REGISTRATION_PROVIDER_UNAVAILABLE'}:
-        raise DeliverySessionError('Unknown CI observation state')
+        raise DeliverySessionError('Unknown CI observation state', code='DELIVERY_UNKNOWN_CI_OBSERVATION_STATE')
     if not isinstance(obs.get('runs'), list) or len(obs['runs']) > 100:
-        raise DeliverySessionError('Invalid bounded CI run inventory')
+        raise DeliverySessionError('Invalid bounded CI run inventory', code='DELIVERY_INVALID_BOUNDED_CI_RUN_INVENTORY')
     if not isinstance(obs.get('required'), list) or len(obs['required']) > 25:
-        raise DeliverySessionError('Invalid required check declaration')
+        raise DeliverySessionError('Invalid required check declaration', code='DELIVERY_INVALID_REQUIRED_CHECK_DECLARATION')
     if bool(obs.get('checks_qualified')) != (obs['state'] == 'REQUIRED_CHECKS_PASSED'):
-        raise DeliverySessionError('CI qualification state is inconsistent')
+        raise DeliverySessionError('CI qualification state is inconsistent', code='DELIVERY_CI_QUALIFICATION_STATE_IS_INCONSISTENT')
     if len(json.dumps(obs, ensure_ascii=False)) > 140_000:
-        raise DeliverySessionError('CI observation exceeds allowed budget')
+        raise DeliverySessionError('CI observation exceeds allowed budget', code='DELIVERY_CI_OBSERVATION_EXCEEDS_ALLOWED_BUDGET')
     folder = _state_root(state_root, identity=identity)
     with _locked(folder):
         path = _path(folder, identity)
         record = _read(path)
         if obs.get('source_sha') != record['head_sha']:
-            raise DeliverySessionError('CI observation source SHA differs from session')
+            raise DeliverySessionError('CI observation source SHA differs from session', code='DELIVERY_CI_OBSERVATION_SOURCE_SHA_DIFFERS_FROM_SESSION')
         if 'credential_health' in obs:
             from .m6_credential_evidence import bound as bound_health
             public_health = bound_health(obs['credential_health'],
@@ -1193,13 +1213,13 @@ def _committed_safe_path(value: str) -> str:
     if (not isinstance(value, str) or not value or value.startswith('/')
             or "\\" in value or "\x00" in value
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
-        raise DeliverySessionError('Unsafe committed path or hook declaration')
+        raise DeliverySessionError('Unsafe committed path or hook declaration', code='DELIVERY_UNSAFE_COMMITTED_PATH_OR_HOOK_DECLARATION')
     rel = PurePosixPath(value)
     parts = value.split('/')
     if (rel.is_absolute() or rel.as_posix() != value or
             any(part in ('', '.', '..') for part in parts) or
             parts[0] == '.git' or ':' in parts[0]):
-        raise DeliverySessionError('Unsafe committed path or hook declaration')
+        raise DeliverySessionError('Unsafe committed path or hook declaration', code='DELIVERY_UNSAFE_COMMITTED_PATH_OR_HOOK_DECLARATION')
     return value
 
 
@@ -1213,7 +1233,7 @@ def _committed_git_mode(root: Path, revision: str, rel: str) -> str:
         if separator and path == rel:
             modes.append(metadata.split(' ', 1)[0])
     if len(modes) > 1:
-        raise DeliverySessionError('Ambiguous committed Git path mode')
+        raise DeliverySessionError('Ambiguous committed Git path mode', code='DELIVERY_AMBIGUOUS_COMMITTED_GIT_PATH_MODE')
     return modes[0] if modes else ''
 
 
@@ -1223,10 +1243,10 @@ def _committed_guard_symlinks(root: Path, rel: str) -> None:
     for index in range(1, len(pieces) + 1):
         prefix = '/'.join(pieces[:index])
         if (root / prefix).is_symlink():
-            raise DeliverySessionError('Committed hook output symlink escape refused')
+            raise DeliverySessionError('Committed hook output symlink escape refused', code='DELIVERY_COMMITTED_HOOK_OUTPUT_SYMLINK_ESCAPE_REFUSED')
         for revision in ('HEAD', 'HEAD^'):
             if _committed_git_mode(root, revision, prefix) == '120000':
-                raise DeliverySessionError('Committed hook output symlink escape refused')
+                raise DeliverySessionError('Committed hook output symlink escape refused', code='DELIVERY_COMMITTED_HOOK_OUTPUT_SYMLINK_ESCAPE_REFUSED')
 
 
 def _committed_hook_output_scopes(root: Path, manifest: Mapping[str, Any],
@@ -1267,7 +1287,7 @@ def _committed_hook_output_scopes(root: Path, manifest: Mapping[str, Any],
                 event.removeprefix('artifact-').removesuffix('-script'))
         policy = manifest.get(kind)
         if policy is not None and not isinstance(policy, dict):
-            raise DeliverySessionError('Invalid committed hook policy')
+            raise DeliverySessionError('Invalid committed hook policy', code='DELIVERY_INVALID_COMMITTED_HOOK_POLICY')
         raw_values = (policy or {}).get('write_paths')
         raw_values = ([raw_values] if isinstance(raw_values, str)
                       else raw_values if isinstance(raw_values, list) else [])
@@ -1275,7 +1295,7 @@ def _committed_hook_output_scopes(root: Path, manifest: Mapping[str, Any],
         # normalization of backslashes, dot segments or empty roots widen it.
         for raw in raw_values:
             if not isinstance(raw, str):
-                raise DeliverySessionError('Invalid committed hook declaration')
+                raise DeliverySessionError('Invalid committed hook declaration', code='DELIVERY_INVALID_COMMITTED_HOOK_DECLARATION')
             candidate = raw[:-1] if raw.endswith('/') else raw
             _committed_safe_path(candidate)
         paths = get_paths(dict(manifest))
@@ -1318,12 +1338,12 @@ def adopt_applied(repo: Path, overlay: Path, *, base: str = 'main',
     root = Path(inspected['repo_root'])
     supplied = Path(overlay).expanduser()
     if supplied.is_symlink():
-        raise DeliverySessionError('Applied artifact path is a symlink')
+        raise DeliverySessionError('Applied artifact path is a symlink', code='DELIVERY_APPLIED_ARTIFACT_PATH_IS_A_SYMLINK')
     artifact_path = str(supplied.resolve(strict=False))
     if not inspected['repository']:
-        raise DeliverySessionError('Applied overlay adoption requires a verified GitHub origin')
+        raise DeliverySessionError('Applied overlay adoption requires a verified GitHub origin', code='DELIVERY_APPLIED_OVERLAY_ADOPTION_REQUIRES_A_VERIFIED_GITHUB_ORIGIN')
     if _git(root, 'status', '--porcelain'):
-        raise DeliverySessionError('Applied overlay adoption requires a clean checkout')
+        raise DeliverySessionError('Applied overlay adoption requires a clean checkout', code='DELIVERY_APPLIED_OVERLAY_ADOPTION_REQUIRES_A_CLEAN_CHECKOUT')
 
     historical = [item for item in load_history(root)
                   if item.get('commit_hash') == inspected['head_sha']
@@ -1336,13 +1356,13 @@ def adopt_applied(repo: Path, overlay: Path, *, base: str = 'main',
                  and isinstance(item.get('sha256'), str)
                  and re.fullmatch(r'[0-9a-f]{64}', item['sha256'])]
     if len(historical) != 1 or len(qualified) != 1:
-        raise DeliverySessionError('Unique qualified native applied-commit history receipt not found')
+        raise DeliverySessionError('Unique qualified native applied-commit history receipt not found', code='DELIVERY_UNIQUE_QUALIFIED_NATIVE_APPLIED_COMMIT_HISTORY_RECEIPT_NOT_FOUND')
     receipt = qualified[0]
     manifest = receipt['manifest']
     digest = receipt['sha256']
     tx = receipt.get('transaction')
     if not isinstance(tx, dict) or tx.get('status') != 'completed' or not tx.get('id'):
-        raise DeliverySessionError('Applied native history lacks completed transaction proof')
+        raise DeliverySessionError('Applied native history lacks completed transaction proof', code='DELIVERY_APPLIED_NATIVE_HISTORY_LACKS_COMPLETED_TRANSACTION_PROOF')
     validation = manifest.get('validation') if isinstance(manifest.get('validation'), dict) else {}
     outcomes = (receipt.get('validation_plan') or {}).get('validation_step_outcomes')
     legacy_static = _legacy_static_validation_outcomes(receipt, manifest)
@@ -1359,7 +1379,7 @@ def adopt_applied(repo: Path, overlay: Path, *, base: str = 'main',
             not isinstance(item, dict) or item.get('skipped') is not False
             or item.get('outcome') != 'passed' or type(item.get('returncode')) is not int
             or item['returncode'] != 0 for item in outcomes)):
-            raise DeliverySessionError('Required native validation must have passing, unskipped step evidence')
+            raise DeliverySessionError('Required native validation must have passing, unskipped step evidence', code='DELIVERY_REQUIRED_NATIVE_VALIDATION_MUST_HAVE_PASSING_UNSKIPPED_STEP_EVIDENCE')
     native_apply = {
         'state': 'COMMITTED', 'commit': inspected['head_sha'],
         'history_id': str(receipt.get('history_id') or ''),
@@ -1378,31 +1398,31 @@ def adopt_applied(repo: Path, overlay: Path, *, base: str = 'main',
         native_apply['validation_steps'] = outcomes
     if supplied.exists():
         if not supplied.is_file():
-            raise DeliverySessionError('Applied artifact is not a regular file')
+            raise DeliverySessionError('Applied artifact is not a regular file', code='DELIVERY_APPLIED_ARTIFACT_IS_NOT_A_REGULAR_FILE')
         stored = hashlib.sha256(supplied.read_bytes()).hexdigest()
         if stored != digest:
-            raise DeliverySessionError('Remaining artifact does not match committed native history')
+            raise DeliverySessionError('Remaining artifact does not match committed native history', code='DELIVERY_REMAINING_ARTIFACT_DOES_NOT_MATCH_COMMITTED_NATIVE_HISTORY')
     inspected['overlay'] = {'path': artifact_path, 'sha256': digest,
                             'size': (receipt.get('content_identity') or {}).get('size')}
     old_commit = str(manifest.get('base_commit') or '').lower()
     if not _SHA.fullmatch(old_commit):
-        raise DeliverySessionError('Applied overlay requires a source-bound base commit')
+        raise DeliverySessionError('Applied overlay requires a source-bound base commit', code='DELIVERY_APPLIED_OVERLAY_REQUIRES_A_SOURCE_BOUND_BASE_COMMIT')
     if _git(root, 'rev-parse', 'HEAD^').lower() != old_commit:
-        raise DeliverySessionError('Applied overlay commit parent does not match source binding')
+        raise DeliverySessionError('Applied overlay commit parent does not match source binding', code='DELIVERY_APPLIED_OVERLAY_COMMIT_PARENT_DOES_NOT_MATCH_SOURCE_BINDING')
     old_tree = str(manifest.get('base_tree') or '').lower()
     if _SHA.fullmatch(old_tree) and _git(root, 'rev-parse', 'HEAD~1^{tree}') != old_tree:
-        raise DeliverySessionError('Applied overlay base tree mismatch')
+        raise DeliverySessionError('Applied overlay base tree mismatch', code='DELIVERY_APPLIED_OVERLAY_BASE_TREE_MISMATCH')
     expected = manifest.get('expected_post_sha256')
     entries = artifact_inventory_entries(manifest)
     if not isinstance(expected, dict) or not entries:
-        raise DeliverySessionError('Applied overlay requires exact committed payload inventory')
+        raise DeliverySessionError('Applied overlay requires exact committed payload inventory', code='DELIVERY_APPLIED_OVERLAY_REQUIRES_EXACT_COMMITTED_PAYLOAD_INVENTORY')
     # Exact payload paths stay exact; only genuine, native-validated hook
     # output *directories* may authorize committed descendant files. With
     # --no-renames, both sides of a move are independently scope-checked.
     exact_payload = {_committed_safe_path(str(item.get('path') or ''))
                      for item in entries if isinstance(item, dict)}
     if len(exact_payload) != len(entries):
-        raise DeliverySessionError('Applied overlay inventory paths are not unique')
+        raise DeliverySessionError('Applied overlay inventory paths are not unique', code='DELIVERY_APPLIED_OVERLAY_INVENTORY_PATHS_ARE_NOT_UNIQUE')
     hook_files, hook_dirs = _committed_hook_output_scopes(root, manifest, receipt)
     raw_changes = _git(root, 'diff-tree', '--no-commit-id', '--name-only',
                        '-r', '--no-renames', '-z', 'HEAD')
@@ -1412,33 +1432,33 @@ def adopt_applied(repo: Path, overlay: Path, *, base: str = 'main',
                   if p not in exact_payload and p not in hook_files
                   and not path_is_declared(p, hook_dirs)}
     if not actual_mutations or unverified:
-        raise DeliverySessionError('Applied commit contains unverified or empty mutation inventory')
+        raise DeliverySessionError('Applied commit contains unverified or empty mutation inventory', code='DELIVERY_APPLIED_COMMIT_CONTAINS_UNVERIFIED_OR_EMPTY_MUTATION_INVENTORY')
     # A symlink introduced as hook output, or symlinked ancestor in either
     # revision, must never gain directory scope through string-prefix matching.
     for path in sorted(actual_mutations - exact_payload):
         _committed_guard_symlinks(root, path)
     for row in entries:
         if not isinstance(row, dict):
-            raise DeliverySessionError('Applied overlay inventory shape invalid')
+            raise DeliverySessionError('Applied overlay inventory shape invalid', code='DELIVERY_APPLIED_OVERLAY_INVENTORY_SHAPE_INVALID')
         path = str(row.get('path') or '')
         action = str(row.get('action') or '').lower()
         if not path or path.startswith('/') or '..' in path.split('/') or '\\' in path:
-            raise DeliverySessionError('Applied overlay inventory path invalid')
+            raise DeliverySessionError('Applied overlay inventory path invalid', code='DELIVERY_APPLIED_OVERLAY_INVENTORY_PATH_INVALID')
         if action == 'delete':
             if manifest.get('schema_version') == 3 and (path not in expected or expected[path] is not None):
-                raise DeliverySessionError('Applied deletion must have an explicit null postimage')
+                raise DeliverySessionError('Applied deletion must have an explicit null postimage', code='DELIVERY_APPLIED_DELETION_MUST_HAVE_AN_EXPLICIT_NULL_POSTIMAGE')
             present = subprocess.run(['git', '-C', str(root), 'cat-file', '-e', f'HEAD:{path}'],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
             if present.returncode == 0:
-                raise DeliverySessionError(f'Applied deletion not present in committed tree: {path}')
+                raise DeliverySessionError(f'Applied deletion not present in committed tree: {path}', code='DELIVERY_APPLIED_DELETION_NOT_PRESENT_IN_COMMITTED_TREE')
             continue
         digest_post = expected.get(path)
         if not isinstance(digest_post, str) or not re.fullmatch(r'[0-9a-f]{64}', digest_post):
-            raise DeliverySessionError(f'Applied expected payload hash missing: {path}')
+            raise DeliverySessionError(f'Applied expected payload hash missing: {path}', code='DELIVERY_APPLIED_EXPECTED_PAYLOAD_HASH_MISSING')
         blob = subprocess.run(['git', '-C', str(root), 'show', f'HEAD:{path}'],
                               capture_output=True, timeout=15)
         if blob.returncode != 0 or hashlib.sha256(blob.stdout).hexdigest() != digest_post:
-            raise DeliverySessionError(f'Applied committed payload does not match overlay: {path}')
+            raise DeliverySessionError(f'Applied committed payload does not match overlay: {path}', code='DELIVERY_APPLIED_COMMITTED_PAYLOAD_DOES_NOT_MATCH_OVERLAY')
 
     # M3 extends *only* v3 receipts with exact committed Git evidence;
     # existing v1/v2 durable records remain byte-for-byte compatible.
@@ -1446,16 +1466,16 @@ def adopt_applied(repo: Path, overlay: Path, *, base: str = 'main',
         from .native_delivery_contract_v3 import normalize_delivery_contract
         normalize_delivery_contract(manifest)
         if not native_apply['history_id'] or not native_apply['operation_id']:
-            raise DeliverySessionError('M3 requires durable native history and operation identities')
+            raise DeliverySessionError('M3 requires durable native history and operation identities', code='DELIVERY_M3_REQUIRES_DURABLE_NATIVE_HISTORY_AND_OPERATION_IDENTITIES')
         if not {str(item['path']) for item in entries}.issubset(actual_mutations):
-            raise DeliverySessionError('M3 committed path inventory omits a declared mutation')
+            raise DeliverySessionError('M3 committed path inventory omits a declared mutation', code='DELIVERY_M3_COMMITTED_PATH_INVENTORY_OMITS_A_DECLARED_MUTATION')
         if not 1 <= len(actual_mutations) <= 256 or not 1 <= len(outcomes or []) <= 64:
-            raise DeliverySessionError('M3 committed paths/validation evidence exceeds bounded contract')
+            raise DeliverySessionError('M3 committed paths/validation evidence exceeds bounded contract', code='DELIVERY_M3_COMMITTED_PATHS_VALIDATION_EVIDENCE_EXCEEDS_BOUNDED_CONTRACT')
         committed_blobs = {}
         for path in sorted(actual_mutations):
             ref = _git(root, 'rev-parse', 'HEAD:' + path, optional=True)
             if ref and not _SHA.fullmatch(ref):
-                raise DeliverySessionError('M3 invalid committed Git blob identity: ' + path)
+                raise DeliverySessionError('M3 invalid committed Git blob identity: ' + path, code='DELIVERY_M3_INVALID_COMMITTED_GIT_BLOB_IDENTITY')
             committed_blobs[path] = ref or None
         native_apply.update({
             'source_commit': old_commit,
@@ -1499,7 +1519,7 @@ def adopt_applied(repo: Path, overlay: Path, *, base: str = 'main',
                         and existing['base'] == inspected['base']):
                     same_commit.append((existing, journal_root))
         if len(same_commit) > 1:
-            raise DeliverySessionError('Ambiguous native sessions already bound to applied commit')
+            raise DeliverySessionError('Ambiguous native sessions already bound to applied commit', code='DELIVERY_AMBIGUOUS_NATIVE_SESSIONS_ALREADY_BOUND_TO_APPLIED_COMMIT')
         if same_commit:
             existing, existing_root = same_commit[0]
             if (existing.get('base_repository',existing['repository']).casefold() !=
@@ -1507,12 +1527,12 @@ def adopt_applied(repo: Path, overlay: Path, *, base: str = 'main',
                     existing.get('head_repository',existing['repository']).casefold() !=
                     inspected['head_repository'].casefold() or
                     existing.get('base_sha') != inspected['base_sha']):
-                raise DeliverySessionError('Existing native delivery session has conflicting fork/base identity')
+                raise DeliverySessionError('Existing native delivery session has conflicting fork/base identity', code='DELIVERY_EXISTING_NATIVE_DELIVERY_SESSION_HAS_CONFLICTING_FORK_BASE_IDENTITY')
             prior = existing.get('overlay')
             if existing.get('native_apply') not in (None, native_apply):
-                raise DeliverySessionError('Existing native transaction proof differs from applied history')
+                raise DeliverySessionError('Existing native transaction proof differs from applied history', code='DELIVERY_EXISTING_NATIVE_TRANSACTION_PROOF_DIFFERS_FROM_APPLIED_HISTORY')
             if prior is not None and prior != inspected['overlay']:
-                raise DeliverySessionError('Existing native session binds another overlay for this commit')
+                raise DeliverySessionError('Existing native session binds another overlay for this commit', code='DELIVERY_EXISTING_NATIVE_SESSION_BINDS_ANOTHER_OVERLAY_FOR_THIS_COMMIT')
             # An earlier launcher can start a PLANNED session with the exact
             # artifact already bound, but without the postcommit native receipt.
             # Reconcile that case through the SAME verified history and atomic
@@ -1520,7 +1540,7 @@ def adopt_applied(repo: Path, overlay: Path, *, base: str = 'main',
             if prior is None or existing.get('native_apply') is None:
                 if (existing.get('intents') or existing.get('pr') or existing.get('ci')
                         or existing.get('stage') != 'PLANNED'):
-                    raise DeliverySessionError('Existing remote-mutated or progressed session cannot be rebound')
+                    raise DeliverySessionError('Existing remote-mutated or progressed session cannot be rebound', code='DELIVERY_EXISTING_REMOTE_MUTATED_OR_PROGRESSED_SESSION_CANNOT_BE_REBOUND')
                 now = _utc()
                 existing['overlay'] = inspected['overlay']
                 existing['native_apply'] = native_apply

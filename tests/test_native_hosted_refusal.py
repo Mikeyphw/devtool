@@ -101,6 +101,9 @@ def test_native_main_refusal_never_advances_to_ci24(monkeypatch, tmp_path):
                         '--result',str(out)]) == 2
     receipt = json.loads(out.read_text())
     assert not receipt['ok'] and not receipt['release_qualified']
-    assert receipt['data']['refusal_code'] == 'NATIVE_CHILD_FAILED'
+    assert receipt['data']['refusal_code'] == 'REQUIRED_CI_OBSERVATION_PENDING'
+    assert receipt['data']['diagnostic']['causes'] == ['NATIVE_CHILD_FAILED']
+    assert receipt['data']['native_exit'] == 2
+    assert receipt['data']['observation']['checks_qualified'] is False
     assert receipt['data']['observation']['ci']['state'] == 'CHECKS_RUNNING'
     assert receipt['data']['session']['id'] == SID

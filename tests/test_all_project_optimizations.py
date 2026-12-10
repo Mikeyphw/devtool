@@ -94,10 +94,52 @@ class ResourcePolicyTests(unittest.TestCase):
             ["cargo", "build"],
             env={"CARGO_BUILD_JOBS": "2", "DEVTOOL_BUILD_CACHE_ROOT": "/home/mike/.cache/devtool"},
         )
-        wrapped = wrap_specs_for_chroot([spec], "androidos")[0]
+        # This is command construction, not a real privileged chroot entry.
+        # Keep the broker request and real PrivilegePlan wrapping, supplying
+        # only a deterministic qualification fixture at the provider boundary.
+        from devtool.privilege import (
+            HOST_CHROOT_ENTER, PrivilegePlan, PrivilegePolicy,
+            PrivilegeProviderQualification,
+        )
+
+        def qualified(request, **kwargs):
+            self.assertEqual(request.capability_id, HOST_CHROOT_ENTER)
+            self.assertEqual(request.scope, "host")
+            self.assertFalse(request.mutation)
+            self.assertTrue(kwargs["probe"])
+            return PrivilegePlan(
+                request=request,
+                policy=PrivilegePolicy(),
+                selected_provider="sudo",
+                qualification=PrivilegeProviderQualification(
+                    provider="sudo", state="ready", detail="test-only provider fixture",
+                    capability_id=HOST_CHROOT_ENTER,
+                ),
+                provider_argv_prefix=("sudo", "-n"),
+            )
+
+        with (
+            patch.dict(os.environ, {"DEVTOOL_CHROOTCTL": "chrootctl"}, clear=False),
+            patch("devtool.execution.resolve_privilege_plan", side_effect=qualified) as broker,
+        ):
+            os.environ.pop("DEVTOOL_CHROOT_SUDO", None)
+            wrapped = wrap_specs_for_chroot([spec], "androidos")[0]
+        broker.assert_called_once()
+        self.assertEqual(wrapped.argv[:8], [
+            "sudo", "-n", "chrootctl", "--name", "androidos", "exec", "--", "zsh",
+        ])
+        self.assertEqual(wrapped.argv[-2], "-lc")
         inner = wrapped.argv[-1]
         self.assertIn("CARGO_BUILD_JOBS=2", inner)
         self.assertIn("DEVTOOL_BUILD_CACHE_ROOT=/home/mike/.cache/devtool", inner)
+
+        with (
+            patch.dict(os.environ, {}, clear=False),
+            patch("devtool.execution.resolve_privilege_plan", side_effect=PermissionError("provider denied")),
+        ):
+            os.environ.pop("DEVTOOL_CHROOT_SUDO", None)
+            with self.assertRaisesRegex(PermissionError, "provider denied"):
+                wrap_specs_for_chroot([spec], "androidos")
 
 
     def test_android_validation_defaults_to_phone_safe_profile_in_termux(self) -> None:

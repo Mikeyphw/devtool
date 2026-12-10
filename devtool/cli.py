@@ -6959,6 +6959,11 @@ def _record_apply_history(config: ProjectConfig, args: argparse.Namespace, resul
             }
             for result in results
         ]
+        milestone_observations = [r.metadata["milestone_ledger"] for r in results
+                                  if r.name in {"milestone-ledger", "milestone-ledger-commit"}
+                                  and r.returncode == 0 and isinstance(r.metadata.get("milestone_ledger"), dict)]
+        if milestone_observations:
+            entry["milestone_ledger_observations"] = milestone_observations
         hook_events = collect_hook_events(results)
         if hook_events:
             entry["hook_events"] = hook_events
@@ -7501,6 +7506,30 @@ def _maybe_commit_after_apply(
             if finalize_result.returncode != 0:
                 return results, raw_output
 
+    # Native acceptance inventory is read-only and is checked after the last
+    # precommit hook. An enrolled repository cannot silently omit its ledger.
+    milestone_observation = None
+    if manifest and not bool(getattr(args, "dry_run", False)):
+        from .milestone_ledger import check as check_milestone_ledger
+        try:
+            milestone_observation = check_milestone_ledger(commit_repo_root, commit_paths=commit_paths or None)
+        except (ValueError, OSError, RuntimeError) as exc:
+            # Do not emit arbitrary path or subprocess content from a refusal.
+            from .milestone_ledger import LedgerError
+            message = str(exc) if isinstance(exc, LedgerError) else "Milestone ledger unavailable"
+            failure = OperationResult(
+                "milestone-ledger", [], 2, 0.0, message,
+                [Issue("error", "milestone-ledger", "validation", "MILESTONE_LEDGER_REFUSED", message)],
+                failure_kind="milestone_ledger_refused", metadata={"required": True},
+            )
+            results.append(failure)
+            return results, raw_output + ("\n\n" if raw_output else "") + message
+        if milestone_observation is not None:
+            results.append(OperationResult(
+                "milestone-ledger", [], 0, 0.0, "Milestone ledger inventory verified; acceptance not inferred.", [],
+                metadata={"required": True, "milestone_ledger": milestone_observation},
+            ))
+
     commit_results, commit_raw = _git_commit_policy_with_optional_log(
         commit_repo_root,
         commit_message,
@@ -7533,6 +7562,30 @@ def _maybe_commit_after_apply(
         raw_output = commit_raw
 
     commit_succeeded = any(result.name == "git-commit" and result.returncode == 0 for result in commit_results)
+    if commit_succeeded and milestone_observation is not None:
+        # Re-read the actual committed blobs, not the working copy or Git index.
+        # If a filter/hook changed the ledger or its evidence, retain the real
+        # commit result but fail the native qualification for reconciliation.
+        try:
+            committed_ledger = check_milestone_ledger(
+                commit_repo_root, base=milestone_observation["base"], committed=True,
+            )
+            if (committed_ledger is None or committed_ledger["ledger_sha256"] !=
+                    milestone_observation["ledger_sha256"] or
+                    committed_ledger["improvements_sha256"] != milestone_observation["improvements_sha256"]):
+                raise ValueError("Milestone ledger committed bytes differ")
+        except (ValueError, RuntimeError, OSError):
+            message = "Committed milestone ledger inventory differs or cannot be verified"
+            results.append(OperationResult(
+                "milestone-ledger-commit", [], 2, 0.0, message,
+                [Issue("error", "milestone-ledger-commit", "validation", "MILESTONE_LEDGER_COMMIT_UNVERIFIED", message)],
+                failure_kind="milestone_ledger_commit_unverified", metadata={"required": True},
+            ))
+            return results, raw_output + ("\n\n" if raw_output else "") + message
+        results.append(OperationResult(
+            "milestone-ledger-commit", [], 0, 0.0, "Committed milestone inventory verified; acceptance not inferred.", [],
+            metadata={"required": True, "milestone_ledger": committed_ledger},
+        ))
     if commit_succeeded and signing_decision.enabled and not bool(getattr(args, "dry_run", False)):
         from .git_signing import verify_commit_signature
         signed_commit = latest_commit_hash(commit_repo_root)
@@ -7715,6 +7768,9 @@ def _run_log_start_text(args: argparse.Namespace, config: ProjectConfig | None) 
         f"Devtool command: {str(getattr(args, 'command', '') or 'devtool')}",
         f"Devtool repository: {repo_root}",
     ]
+    correlation = getattr(args, '_devtool_execution_identity', None)
+    if correlation is not None:
+        lines.append(f"Devtool correlation id: {correlation['correlation_id']}")
     target = str((config.selected_target if config is not None else "") or getattr(args, "target", "") or "").strip()
     if target:
         lines.append(f"Devtool target: {target}")
@@ -7839,6 +7895,12 @@ def _append_run_log_summary(
         f"Devtool finished at: {finished_at.isoformat()}",
         f"Devtool duration: {duration:.3f}s",
     ]
+    correlation = getattr(args, '_devtool_execution_identity', None)
+    if correlation is not None:
+        lines.append(f"Devtool correlation id: {correlation['correlation_id']}")
+    notification_result = getattr(args, "_devtool_notification_result", None)
+    if isinstance(notification_result, dict):
+        lines.append("Devtool notification: " + json.dumps(notification_result, sort_keys=True))
     test_totals = _first_matching_line("Tests:")
     if test_totals:
         lines.append(f"Devtool tests: {test_totals}")
@@ -7906,7 +7968,11 @@ def _register_cli_run_instance(args: argparse.Namespace, raw_argv: list[str], ru
         catalog = RunCatalog.open(private_run_root(repo))
         if run_id in catalog.runs:
             raise RuntimeError("RUN identity already registered; native reconciliation required")
+        from .execution_identity import consume
+        correlation = consume('native-cli', argv=raw_argv, cli_file=__file__)
+        args._devtool_execution_identity = correlation
         catalog.add_run({
+            **({'execution_identity': correlation} if correlation is not None else {}),
             "schema_version": 3,
             "run_id": run_id,
             "operation_id": semantic,
@@ -7937,6 +8003,13 @@ def _mark_cli_run_dispatched(args: argparse.Namespace, run_id: str) -> None:
         raise RuntimeError("RUN dispatch authority missing or already consumed")
     row["dispatch_state"] = "dispatched"
     row["dispatched_at"] = datetime.now(timezone.utc).isoformat()
+    if (getattr(args, "command", None) == "delivery"
+            and getattr(args, "delivery_command", None) == "session"
+            and getattr(args, "delivery_session_command", None) == "ci"):
+        from .observer_recovery import dispatch_binding
+        binding = dispatch_binding(args, row)
+        if binding is not None:
+            row["observation_binding"] = binding
     catalog.add_run(row)
     catalog.save()
 
@@ -12386,6 +12459,9 @@ def _run_artifact_validation_command(config: ProjectConfig, args: argparse.Names
         else:
             for message in validation.messages:
                 console.print(message)
+        if not validation.ok:
+            from .native_refusal_transport import record_code
+            record_code('NATIVE_ARTIFACT_VALIDATION_NONPASSING')
         return 0 if validation.ok else 1
     finally:
         if temp_bundle is not None:
@@ -13568,8 +13644,27 @@ def _apply_ui_cli_overrides(args: argparse.Namespace) -> None:
 def main(argv: list[str] | None = None) -> int:
     """Run one CLI invocation without leaking repository-scoped process state."""
 
-    with preserve_process_state():
-        return _main_impl(argv)
+    from .native_refusal_transport import invocation, record_exception
+    with invocation(list(sys.argv[1:] if argv is None else argv)) as diagnostic:
+        with preserve_process_state():
+            try:
+                rc = _main_impl(argv)
+            except SystemExit as exc:
+                if diagnostic is not None:
+                    diagnostic.finish(exc.code if type(exc.code) is int else 1)
+                raise
+            except KeyboardInterrupt:
+                # An uncaught signal is not a verified ordinary exit. The
+                # parent retains the actual subprocess signal/exit semantics.
+                raise
+            except Exception as exc:
+                record_exception(exc)
+                if diagnostic is not None:
+                    diagnostic.finish(1)
+                raise
+            if diagnostic is not None:
+                diagnostic.finish(rc)
+            return rc
 
 
 def _main_impl(argv: list[str] | None = None) -> int:
@@ -13782,6 +13877,8 @@ def _main_impl(argv: list[str] | None = None) -> int:
         print(f"Error: {message}", file=sys.stderr)
         return 1
     except Exception as exc:
+        from .native_refusal_transport import record_exception
+        record_exception(exc)
         if bool(getattr(args, "verbose", False)) or bool(getattr(args, "trace", False)) or _tracebacks_enabled():
             traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
             return 1
@@ -14711,7 +14808,10 @@ def _main_after_parse(
                 print(str(path))
             return 0
         if logs_command in {"list", "ls"}:
-            entries = list_log_entries()
+            index_diagnostics = []
+            entries = list_log_entries(diagnostics=index_diagnostics)
+            for issue in index_diagnostics:
+                print(f"Log index incomplete: {issue}", file=sys.stderr)
             limit = max(1, int(getattr(args, "limit", 25) or 25))
             listing = format_log_entries(entries[-limit:])
             if not _operator_view("logs", {"entries": listing}, args):
@@ -16020,6 +16120,8 @@ def _main_after_parse(
             try:
                 payload = overlay_plan(repo, args.artifact)
             except (OSError, RuntimeError, ValueError, KeyError) as exc:
+                from .native_refusal_transport import record_exception
+                record_exception(exc)
                 payload = {'read_only': True, 'decision': 'refuse', 'error': str(exc)[:240]}
             if bool(getattr(args, "json", False)) or bool(getattr(args, "_devtool_json", False)):
                 print(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True))
@@ -16830,7 +16932,7 @@ def _main_after_parse(
             _finish_live_progress(tasker_progress, totals=totals, results=results)
             _maybe_copy(raw_output, summary_text, json_text, args, log_path=log_path)
             if args.command in APPLY_COMMANDS:
-                notify_apply_finished(args, config, results, totals)
+                args._devtool_notification_result = notify_apply_finished(args, config, results, totals)
             _append_run_log_summary(log_path, args, config, totals, summary_text, started_at=started_at, finished_at=finished_at, exit_code=1, results=results)
             _release_single_run_lock(args)
             return 1
@@ -17520,7 +17622,7 @@ def _main_after_parse(
     _finish_live_progress(tasker_progress, totals=totals, results=results)
     _maybe_copy(raw_output, summary_text, json_text, args, log_path=log_path)
     if args.command in APPLY_COMMANDS:
-        notify_apply_finished(args, config, results, totals)
+        args._devtool_notification_result = notify_apply_finished(args, config, results, totals)
     _write_performance_report(args, results, started_at=started_at, finished_at=finished_at, config=config)
     cancelled = any(
         int(result.returncode or 0) == 130
@@ -17529,6 +17631,8 @@ def _main_after_parse(
         if result.name != "apply-rollback"
     )
     final_exit = 130 if cancelled else (0 if totals["failed"] == 0 else 1)
+    from .native_refusal_transport import record_operations
+    record_operations(results, final_exit)
     _append_run_log_summary(log_path, args, config, totals, summary_text, started_at=started_at, finished_at=finished_at, exit_code=final_exit, results=results)
     _release_single_run_lock(args)
     return final_exit

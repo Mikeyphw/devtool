@@ -163,11 +163,23 @@ def _run(argv: list[str], *, repo: Path, timeout: int = 1800) -> tuple[int, str]
     for native success. Attached mode resolves committed sessions via native
     history and integrity-checked journals, not by scraping Rich output.
     """
+    from .native_refusal_transport import child_offer, record
     attached = _attached_terminal()
+    cwd = _native_child_cwd(argv, repo)
+    with child_offer(argv, _child_env(attached=attached), cwd) as (env, offer):
+        rc, output = _run_child(argv, cwd=cwd, env=env, timeout=timeout, attached=attached)
+        if offer is not None:
+            projection = offer.read(rc)
+            if projection is not None:
+                record(projection)
+        return rc, output
+
+
+def _run_child(argv, *, cwd, env, timeout, attached):
     print('M5_NATIVE_FOREGROUND '+ ' '.join(argv[:4]) +
           ' tty=' + ('attached' if attached else 'plain-fallback'),flush=True)
     if attached:
-        with subprocess.Popen(argv, cwd=str(_native_child_cwd(argv,repo)), env=_child_env(attached=True)) as p:
+        with subprocess.Popen(argv, cwd=str(cwd), env=env) as p:
             print('M5_CHILD_PID '+str(p.pid), flush=True)
             try:
                 rc = p.wait(timeout=timeout)
@@ -186,7 +198,7 @@ def _run(argv: list[str], *, repo: Path, timeout: int = 1800) -> tuple[int, str]
 
     # Nonterminal automation: do not force ANSI, report actual child streams.
     outputs: list[str] = []
-    with subprocess.Popen(argv, cwd=str(_native_child_cwd(argv,repo)), env=_child_env(attached=False),
+    with subprocess.Popen(argv, cwd=str(cwd), env=env,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           text=True, bufsize=1) as p:
         def consume(stream, output, collect):
@@ -612,5 +624,7 @@ def main(args: argparse.Namespace) -> int:
         _summary(bound,verb=op,format='json' if getattr(args,'_devtool_json',False) else 'text')
         return 0
     except (NativeM5Refused, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        from .native_refusal_transport import record_exception
+        record_exception(exc)
         print('M5_NATIVE_REFUSED '+str(exc),file=sys.stderr,flush=True)
         return 2

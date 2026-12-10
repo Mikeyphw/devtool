@@ -28,6 +28,7 @@ from rich.text import Text
 
 from .clipboard import copy_text
 from .apply_notifications import ApplyNotification, post_apply_notification
+from . import notification_broker as notification_broker
 from .execution import build_chroot_exec_argv
 from .execution_environments import (
     assert_chroot_path_safe,
@@ -1433,7 +1434,7 @@ def _apply_notification_enabled_for_argv(argv: list[str], env: Mapping[str, str]
     return "--no-apply-notification" not in argv
 
 
-def _post_chroot_apply_notification(argv: list[str], rc: int, plain: str, env: Mapping[str, str]) -> None:
+def _post_chroot_apply_notification(argv: list[str], rc: int, plain: str, env: Mapping[str, str], *, invocation_id: str = "") -> dict | None:
     if not _apply_notification_enabled_for_argv(argv, env):
         return
     command, artifact = _apply_command_from_argv(argv)
@@ -1457,7 +1458,14 @@ def _post_chroot_apply_notification(argv: list[str], rc: int, plain: str, env: M
         title = f"Devtool {label} failed"
         status = "Failed"
     body = f"{artifact_name} · exit {rc}"
-    post_apply_notification(ApplyNotification(title=title, body=body, toast=f"{status}: {artifact_name}"))
+    # Preserve the parent-owned notification route; the guest is muted once.
+    event = "failed" if rc != 0 or rolled_back else "warning" if validation_paused else "success"
+    level, enabled, bell = notification_broker.user_event_policy(event, status=event, env=env)
+    try:
+        return post_apply_notification(ApplyNotification(title=title, body=body, toast=f"{status}: {artifact_name}",
+                                       level=level, should_emit=enabled, bell=bell, invocation_id=invocation_id), env=env, android=True)
+    except (Exception, SystemExit):
+        return {"schema": notification_broker.SCHEMA, "state": "notification-unavailable"}
 
 
 def _pid_alive(pid: int) -> bool:
@@ -1627,7 +1635,8 @@ def run_auto_chroot(argv: list[str], *, env: Mapping[str, str] | None = None, cw
 
     log_root = Path(env.get("DEVTOOL_TERMUX_CHROOT_LOG_DIR", str(cache_dir() / "termux-chroot-runner"))).expanduser()
     log_root.mkdir(parents=True, exist_ok=True)
-    raw_logfile = log_root / f"devtool-chroot-{_stamp()}.ansi.log"
+    invocation_id = uuid.uuid4().hex
+    raw_logfile = log_root / f"devtool-chroot-{_stamp()}-{invocation_id[:12]}.ansi.log"
     plain_logfile = _plain_log_path_for(raw_logfile)
 
     _print_rich(_make_start_panel(config, meta, raw_logfile, plain_logfile, cmd, env=env), raw_logfile)
@@ -1660,7 +1669,13 @@ def run_auto_chroot(argv: list[str], *, env: Mapping[str, str] | None = None, cw
     analysis = _analyze_plain_log(plain)
     if rc == 0 and _truthy_env("DEVTOOL_FAIL_ON_PARSED_ERRORS", "1") and (analysis.get("errors", 0) or analysis.get("failed_tests", 0)):
         rc = 1
-    _post_chroot_apply_notification(forwarded, rc, plain, env)
+    notification_result = _post_chroot_apply_notification(forwarded, rc, plain, env, invocation_id=invocation_id)
+    if notification_result is not None:
+        try:
+            with plain_logfile.open("a", encoding="utf-8") as stream:
+                stream.write("\nDevtool notification: " + json.dumps(notification_result, sort_keys=True) + "\n")
+        except OSError:
+            pass
     copied: bool | None = None
     if config.copy_mode:
         # Failed runs often do not produce the machine summary. Avoid noisy JSON

@@ -269,6 +269,7 @@ class NativeCommandRefused(Refused):
     def __init__(self, message: str, returncode: int):
         super().__init__(message)
         self.returncode = returncode
+        self.child_diagnostic = None
 
 
 def say(*args: Any) -> None:
@@ -387,7 +388,12 @@ def exec_cmd(argv: list[str], *, stage: str, cwd: Path | None = None,
     except ImportError:
         native_command = None
     context = native_command(stage, argv, env) if native_command else contextlib.nullcontext()
-    with context:
+    try:
+        from .execution_identity import child_handoff
+    except ImportError:
+        child_handoff = None
+    correlation = child_handoff(stage, argv, env) if child_handoff else contextlib.nullcontext()
+    with context, correlation:
         # Inherited native streams must never compete with the parent frame.
         # The parent retains its view state; native children own their TTY.
         try:
@@ -404,12 +410,25 @@ def exec_cmd(argv: list[str], *, stage: str, cwd: Path | None = None,
 def _exec_prepared(argv, *, stage, cwd, env, devtool_root, timeout, live, tty_live):
     # Preserve real terminal ownership across the isolated child environment.
     tty_live = (tty_live and sys.stdin.isatty() and sys.stdout.isatty() and sys.stderr.isatty())
-    if devtool_root is not None:
-        env.pop('PYTHONHOME',None)
-        with tempfile.TemporaryDirectory(prefix='devtool-native-cache-') as cache:
-            env['PYTHONPYCACHEPREFIX']=cache
-            return _exec_with_env(argv,stage=stage,cwd=cwd,env=env,timeout=timeout,live=live,tty_live=tty_live)
-    return _exec_with_env(argv,stage=stage,cwd=cwd,env=env,timeout=timeout,live=live,tty_live=tty_live)
+    # Historical embedded Launchers may not include the additive protocol.
+    try:
+        from .native_refusal_transport import child_offer
+    except ImportError:
+        channel = contextlib.nullcontext((env, None))
+    else:
+        channel = child_offer(argv, env, devtool_root)
+    with channel as (child_env, offer):
+        try:
+            if devtool_root is not None:
+                child_env.pop('PYTHONHOME',None)
+                with tempfile.TemporaryDirectory(prefix='devtool-native-cache-') as cache:
+                    child_env['PYTHONPYCACHEPREFIX']=cache
+                    return _exec_with_env(argv,stage=stage,cwd=cwd,env=child_env,timeout=timeout,live=live,tty_live=tty_live)
+            return _exec_with_env(argv,stage=stage,cwd=cwd,env=child_env,timeout=timeout,live=live,tty_live=tty_live)
+        except NativeCommandRefused as exc:
+            if offer is not None:
+                exc.child_diagnostic = offer.read(exc.returncode)
+            raise
 
 def _exec_with_env(argv:list[str], *,stage:str,cwd:Path|None,env:dict[str,str],timeout:float,live:bool,tty_live:bool)->str:
     try:

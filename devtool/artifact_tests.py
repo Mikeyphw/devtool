@@ -27,6 +27,16 @@ def _load_validation_config(repo_root, manifest):
     return config
 
 
+def _is_forward_unittest(declaration):
+    """Identify only the immutable, required repository-relative unittest route."""
+    from .launcher_v4_package import UNIT_BOOT
+
+    argv = declaration.get("command", [])
+    return (declaration.get("runner") == "python" and declaration.get("required") is True
+            and re.fullmatch(r"forward-unittest-[1-9][0-9]*", declaration.get("id", ""))
+            and len(argv) == 5 and argv[:4] == ["python3", "-B", "-c", UNIT_BOOT])
+
+
 def _declared_test_environment(repo_root, cwd, declaration, config_env):
     """Preserve sibling imports for the exact reviewed forward-unittest command.
 
@@ -35,15 +45,12 @@ def _declared_test_environment(repo_root, cwd, declaration, config_env):
     that directory only to this child; do not alter the command, parent Python
     path, required status, or the execution of other validation declarations.
     """
-    from .launcher_v4_package import UNIT_BOOT, UNIT_MODULE
+    from .launcher_v4_package import UNIT_MODULE
 
     env = dict(config_env)
-    argv = declaration.get("command", [])
-    if not (declaration.get("runner") == "python" and declaration.get("required") is True
-            and re.fullmatch(r"forward-unittest-[1-9][0-9]*", declaration.get("id", ""))
-            and len(argv) == 5 and argv[:4] == ["python3", "-B", "-c", UNIT_BOOT]):
+    if not _is_forward_unittest(declaration):
         return env
-    path = argv[4]
+    path = declaration["command"][4]
     if not UNIT_MODULE.fullmatch(path):
         raise ValueError("Invalid forward unittest module path")
     root = Path(repo_root).resolve(strict=True)
@@ -166,7 +173,13 @@ def run_artifact_tests(repo_root, manifest, *, verbose=False, dry_run=False, log
                 f"Artifact validation test {declaration.get('id')!r} declares unsupported runner "
                 f"{runner!r}. Supported runners: {supported}"
             )
-        cwd = declaration.get("cwd") or str(config.project_root or config.repo_root)
+        # Forward unittest paths are repository-relative, not build-target-relative.
+        # Preserve explicit cwd and let the existing exact-root guard reject drift.
+        if _is_forward_unittest(declaration):
+            default_cwd = str(Path(repo_root).resolve(strict=True))
+        else:
+            default_cwd = str(config.project_root or config.repo_root)
+        cwd = declaration.get("cwd") or default_cwd
         test_metadata = {
             "test_spec_id": declaration["id"],
             "test_runner": declaration["runner"],
@@ -175,6 +188,8 @@ def run_artifact_tests(repo_root, manifest, *, verbose=False, dry_run=False, log
             "artifact_validation_test": True,
             "required": declaration["required"],
         }
+        if _is_forward_unittest(declaration):
+            test_metadata["test_framework"] = "unittest"
         task = str(declaration.get("task") or "").strip()
         if task:
             from .project_runners import build_gradle_task_specs

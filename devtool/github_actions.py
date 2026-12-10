@@ -26,7 +26,10 @@ _MAX_PAGES = 10
 _MAX_BODY_BYTES = 4 * 1024 * 1024
 
 
-class GitHubActionsError(RuntimeError):
+from .native_refusal import ClassifiedRefusal
+
+
+class GitHubActionsError(ClassifiedRefusal, RuntimeError):
     """Actionable errors with no token or response-body disclosure."""
 
 

@@ -319,6 +319,15 @@ This guide intentionally explains the whole product surface, while these focused
 - [`PYTHON_VALIDATION_DIAGNOSTICS.md`](PYTHON_VALIDATION_DIAGNOSTICS.md): diagnostic normalization.
 - UI documents listed in section 15: frontend contracts and accessibility.
 
+### Guarded merge continuation (EOR06 source)
+
+See [the native merge guide](launcher-v4/MERGE_DELIVERY.md) for opt-in
+`--merge-after-ci` on a compatible pinned Launcher/runtime. Review the exact
+plan before separately approving its digest and acknowledging the base race.
+A completed PR merge is not a push-CI, device or release pass. Resume the
+original native session without reapplying its overlay. The staged flags need
+compatible carrier/runner admission before operator use.
+
 The appendix below is the authoritative inventory of the public parser surface in this revision.
 
 ## Complete CLI reference (generated from the parser)

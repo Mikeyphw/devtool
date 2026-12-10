@@ -22,7 +22,7 @@ from .rich_progress import compact_display_target
 from .host_context import display_home
 from .presentation_status import observed_status
 from .repair_policy import build_repair_report, repair_summary_lines_from_results, applied_repair_findings_from_results
-from .test_counts import aggregate_structured_counts
+from .test_counts import aggregate_structured_counts, is_unittest_command, parse_unittest_verdict
 from .ui_core.machine import MACHINE_SCHEMA_VERSION, machine_state_from_runtime
 
 console = create_console()
@@ -353,7 +353,7 @@ _PYTEST_SUMMARY_RE = re.compile(
 )
 _PYTEST_COUNT_RE = re.compile(r"(\d+)\s+(passed|failed|skipped|errors?)\b", re.IGNORECASE)
 _UNITTEST_RUN_RE = re.compile(r"^Ran\s+(\d+)\s+tests?\s+in\s+\S+\s*$", re.MULTILINE)
-_UNITTEST_VERDICT_RE = re.compile(r"^\s*(OK(?:\s*\([^\n]*\))?|FAILED\s*\([^\n]*\))\s*$", re.MULTILINE)
+_UNITTEST_VERDICT_RE = re.compile(r"^\s*(OK(?:\s*\([^\n]*\))?|FAILED\s*\([^\n]*\)|NO TESTS RAN)\s*$", re.MULTILINE)
 _TERMINAL_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _COMMIT_PATTERNS = (
     re.compile(r"^\[[^\]\n]*?\s([0-9a-f]{7,40})\]\s", re.IGNORECASE | re.MULTILINE),
@@ -438,9 +438,15 @@ def _extract_test_totals(results: list[OperationResult]) -> tuple[int, int, int,
     if structured is not None:
         return structured.passed, structured.failed, structured.skipped, structured.total
 
-    output = "\n".join(result.output or "" for result in results if "test" in result.name.lower())
+    # Current unittest commands with exit-only evidence have explicitly
+    # refused an incomplete or ambiguous footer. Do not reinterpret it as
+    # complete test counts in a different presentation surface.
+    eligible = [result for result in results if not (
+        isinstance(result.metadata, dict) and result.metadata.get("test_evidence") == "exit"
+        and is_unittest_command(result.argv, framework=str(result.metadata.get("test_framework") or "")))]
+    output = "\n".join(result.output or "" for result in eligible if "test" in result.name.lower())
     if not output:
-        output = "\n".join(result.output or "" for result in results)
+        output = "\n".join(result.output or "" for result in eligible)
     output = _TERMINAL_ANSI_RE.sub("", output)
 
     dotnet = list(_DOTNET_TEST_SUMMARY_RE.finditer(output))
@@ -485,20 +491,14 @@ def _extract_test_totals(results: list[OperationResult]) -> tuple[int, int, int,
             if verdict is None or verdict.start() > 2000:
                 # Partial stream: don't present incomplete counts as success.
                 return None
-            n = int(match.group(1))
-            line = verdict.group(1)
-            metrics = {key: int(value) for key, value in
-                       re.findall(r"(failures|errors|skipped)=(\d+)", line)}
-            bad = metrics.get('failures', 0) + metrics.get('errors', 0)
-            nskip = metrics.get('skipped', 0)
-            if bad + nskip > n:
+            footer = parse_unittest_verdict(int(match.group(1)), verdict.group(1))
+            if footer is None:
                 return None
-            if line.startswith('OK') and bad:
-                return None
-            total += n
-            failed += bad
-            skipped += nskip
-            passed += n - bad - nskip
+            counts = footer.counts
+            total += counts.total
+            failed += counts.failed
+            skipped += counts.skipped
+            passed += counts.passed
         return passed, failed, skipped, total
     return None
 

@@ -174,3 +174,26 @@ def test_actual_recovery_plan_preserves_interrupted_run(interrupted,runtime,tmp_
     with pytest.raises(ValueError,match='recovery approval'):native.execute(args,package)
     assert json.dumps(RunCatalog.open(catalog.root,create=False).runs,sort_keys=True)==before
     assert git(target,'rev-parse','HEAD')==m['source']['source_sha']
+
+
+def test_eor06_guarded_merge_graph_opt_in(tmp_path):
+    ordinary = plan(tmp_path)
+    assert 'guarded-merge' not in stages(ordinary)
+    a = flags(action='lifecycle', approve_remote=True, ci24=True, merge_after_ci=True,
+              approve_merge=False, expected_plan=None)
+    graph = plan(tmp_path,args=a,ci24={'status':'REVIEWED_SOURCE'},policy={'status':'REVIEWED_SOURCE'})
+    nodes = stages(graph)
+    assert graph.permissions['guarded_merge_approval'] is False
+    assert {nodes[n]['key'] for n in ('session','required-ci','ci24')} == set(nodes['guarded-merge']['depends_on'])
+    assert graph.selection['merge_after_ci'] is True and graph.selection['expected_merge_plan'] is None
+    a.approve_merge=True; a.expected_plan='c'*64
+    approved=plan(tmp_path,args=a,ci24={'status':'REVIEWED_SOURCE'},policy={'status':'REVIEWED_SOURCE'})
+    assert approved.permissions['guarded_merge_approval'] is True and approved.selection['expected_merge_plan']=='c'*64
+
+
+def test_eor06_lifecycle_child_does_not_inherit_merge_approval():
+    from devtool.launcher_v4_lifecycle import _child
+    a=flags(merge_after_ci=True,approve_merge=True,acknowledge_base_race=True,expected_plan='a'*64)
+    child=_child(a,'apply')
+    assert not child.merge_after_ci and not child.approve_merge and not child.acknowledge_base_race
+    assert child.expected_plan is None and a.expected_plan=='a'*64
