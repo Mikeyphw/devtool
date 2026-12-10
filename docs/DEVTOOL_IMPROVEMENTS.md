@@ -2051,3 +2051,772 @@ RUN provenance refusal and immutable companion limitations.
 - Preserve prior common recipe bytes; exact portable candidate remains pending admission. Exercise deletion rollback, reviewed two-parent import, runner installation and upgrade; retain historical adapter identity.
 - Cumulative source qualification is not final operator, CI24, hosted OCI, Android or release acceptance. No production common authority change.
 - DT-20261209-PORTABLE-CARRIER-PIN: pin the exact derived inner bootstrap digest together with the portable shared reader; a real detached tmux regression exposed the mismatch. Preserve old recipe.
+
+### QRE01 — Reviewed recursive Git source equivalence
+
+DT-20261209-01: extend EOR13 using an explicitly reviewed `reviewed-recursive-tree-offline-no-clock-history-event-or-secrets-v2` input contract. Each eligible gate declares the exact recursive `submodules` roster (`path`, `repository`, `repository_id`); nested paths are relative to the root. Review the policy and producer pins on the prior base. Existing source-only policies and v1 receipts retain their restrictions; Gitlinks are not admitted to legacy capsules.
+
+The new route verifies each checked-out repository identity and Gitlink commit, rejects missing, dirty, unavailable or unreviewed inputs, and exports deterministic committed bytes without fetching or copying `.git` metadata. The verified source manifest includes root repository/tree identity and sorted recursive path/repository/ID/commit/tree identities. Native provider revalidation verifies repository IDs, exact commit-to-tree mappings, complete tree inventories and reconstructed Git tree object digests. V2 proofs (`devtool.source-reuse-proof.v2`) bind the recursive manifest digest (`recursive_source_sha256`). Equivalent child trees at different Gitlink commits do not satisfy this identity.
+
+The snapshot preserves executable modes, permits checked in-tree relative symlinks only, and verifies materialized canonical Git LFS pointer payloads by size and SHA-256; it neither downloads LFS objects nor initializes/fetches submodules. Checkout preparation and dependency enrollment remain separately reviewed. Limits bound recursion, inventory and expanded source size. Existing isolated offline execution and authenticated PR/merge/provider checks still apply. Missing or incompatible prior evidence requires fresh qualification of valid inputs; unsafe current inputs are refused, never emitted as qualified evidence.
+
+QRE01 does not introduce general toolchain or network-input fingerprints, multi-job composition, arbitrary network access, consumer activation, or artifact reuse. Those remain later milestones. Real hosted OCI execution, actual consumer review and owner acceptance remain independent of local fixture qualification. Use targeted QRE01, EOR13 and affected postmerge/native milestone regressions rather than the full suite.
+
+### QRE02 — Reviewed gate-specific build-input fingerprinting
+
+DT-20261209-01: add the opt-in `reviewed-build-inputs-offline-v3` contract and
+`devtool.source-reuse-proof.v3` receipt. The fingerprint algorithm is
+`devtool.build-input-fingerprint.v1`, a SHA-256 of canonical JSON. The existing
+v1/v2 contracts and receipt shapes remain separate; exact producer pins are
+still enforced, not silently upgraded. Enrollment, producer/Actions/workflow
+pins and the single mandatory read-only workflow job remain subject to
+prior-base review. The existing exact provider push roster, merge-parent
+proof, CI24, signing and release gates remain independent.
+
+Each v3 gate declares `submodules` as in QRE01 and a strict `build_inputs`
+object with the following fields:
+
+- `source_paths`: `['*']` for the complete verified recursive source, or a
+  bounded roster of literal, nonoverlapping files/directories (including
+  paths inside reviewed submodules). A reduced projection is the **actual
+  read-only mounted source**, not an ignore list applied only to a digest.
+  Omitted files are removed before any probe or gate command. Relative
+  symlinks must resolve within that projection. Source objects bind path,
+  Git object and mode; selected or ancestor submodules additionally bind
+  exact repository IDs, Gitlink commits and child trees. All checkout inputs
+  still satisfy QRE01's integrity, dirty-submodule, LFS and safety checks.
+- `file_roles`: mapping of selected regular file paths to `dependency-lock`,
+  `toolchain-lock`, `generated-source`, `patch`, `build-config`,
+  `external-vendored`, or `version-metadata`. The actual Git object identities
+  of these files are bound, not merely their names or declared versions.
+  Other selected source content is also covered by the projection identity.
+- `environment`: bounded, explicitly reviewed literal build settings. The
+  executor passes only the fixed capsule overrides and these literal values;
+  the reviewed immutable image binds its own default environment. No host
+  variable pass-through, reserved runtime overrides, secret/credential
+  variables or variable interpolation. Never put secrets in committed policy.
+- `git_metadata`: `none` or `commit`. `commit` injects and binds
+  `DEVTOOL_SOURCE_COMMIT` and `DEVTOOL_SOURCE_TREE`, invalidating reuse even
+  for distinct commits with identical trees. Materialized, reviewed
+  version inputs may be declared with `version-metadata`. Arbitrary mutable
+  refs, Git history, tags and host-derived version calculations are not
+  exposed by this offline contract.
+- `toolchain_probes`: nonempty bounded inventory of `{name, argv,
+  stdout_sha256}`. Run each reviewed version/identity command in the same
+  pinned image, projection, environment and isolation as the actual gate
+  before either fresh or reused qualification. Require zero exit and the
+  exact pinned stdout digest; enforce a 64 KiB output bound during capture,
+  120-second timeout and container cleanup on failure. A reviewed wrapper
+  may deliberately redirect a tool's version output to stdout. Raw probe
+  output is not persisted. The image ID/digest also binds installed
+  dependencies, compilers, JDK/SDK/NDK/Gradle and other preinstalled tools.
+
+The gate's command, reviewed gate policy, workflow and producer pins, image,
+platform, fixed execution controls, reviewed probes and selected source
+identities all contribute to its fingerprint. Local verification and
+independent authenticated provider verification reconstruct the same recursive
+manifest and fingerprint. Provider verification reconstructs every repository's
+complete Git tree inventory and checks the exact reviewed policy/workflow
+objects even when they are excluded from the execution projection. This
+permits an unrelated change outside an actual reviewed projection to leave a
+gate fingerprint unchanged; a full-source policy retains conservative
+recursive-tree equality. If a selected object, module identity, metadata,
+flags, environment, toolchain or execution policy changes, the corresponding
+fingerprint changes. Missing/untrusted current inputs are refused. Missing or
+incompatible prior evidence triggers fresh qualification of valid current inputs.
+
+V3 evidence contains `build_input_sha256` and `fingerprint_algorithm` in
+addition to the original source, recursive identity and provider run/attempt
+binding. A reused receipt separately records the actual original tested commit,
+tree and recursive digest, and only emits `INPUT_EQUIVALENT_REUSED` after
+verified fingerprint equality and exact prior-run/merge-parent proof. Original
+workflow conclusions are not rewritten and a successful exact push job remains
+mandatory. The native postmerge observer recomputes both original and target
+fingerprints, rechecks the provider inventory, and refuses missing or tampered
+proofs rather than trusting a producer-supplied hash.
+
+The v3 contract is a reviewed **offline** profile, not arbitrary build-system
+attestation. External inputs must already be immutable vendored source or
+part of the pinned image; deterministic generation and patch application must
+use only those bound inputs. Review must exclude reliance on ambient time,
+host/kernel state, secrets, event/history data or mutable services. Network
+resolution, broader environment profiles/architecture admission, artifact
+inputs and generalized workflow/gate scheduling remain QRE03–QRE09 scope.
+Historical producer pins and future policy migration remain separately reviewed
+(QRE17). Real hosted OCI/consumer acceptance is pending. QRE02 is qualified
+using targeted fingerprint/projection, real Git, bounded process and affected
+legacy/native postmerge regressions, not the full suite or local Gradle.
+
+### QRE03 — Reviewed multi-job and multi-workflow qualification graphs
+
+DT-20261209-01: `config/delivery-source-reuse.json` schema version **2**
+opts into a bounded static Actions graph; the prior-base and candidate policy
+bytes must be identical, as before. Version 1 retains its original single-job
+and one-gate-per-workflow restrictions. Version 2 retains the gate fields of
+QRE02's `reviewed-build-inputs-offline-v3` contract and adds the top-level
+`reusable_workflows` mapping of literal local `.github/workflows/*.yml` paths to
+reviewed SHA-256 digests (use `{}` for no calls). All gates sharing a workflow ID
+must agree on exact workflow name, path and digest; each gate ID and expanded
+provider job display name must identify a unique capsule. The producer file
+pin continues to cover the graph verifier and executor. Existing policies need
+reviewed producer updates; historical producer identities are not reinterpreted.
+
+Devtool compiles the pinned workflow bytes into `devtool.workflow-graph.v1`:
+
+- Bounded, acyclic execution `needs` edges, parallel jobs, and static matrix
+  axes, literal `include` and `exclude` rows; matrix job display names must be
+  deterministic and unambiguous. Matrix expansions are limited to 64 rows and
+  the resulting workflow to 128 provider jobs.
+- Same-repository reusable calls pinned by the policy, including nested and
+  matrix calls. Literal typed string/boolean/integer inputs (and bounded literal
+  matrix/input substitutions) may be forwarded; unknown values, external or
+  dynamic calls, secret inheritance and outputs are refused. Every called blob
+  is checked in both reviewed commits and independently in the tested provider
+  tree, even when outside the actual capsule source projection.
+- Job conditions with deterministically reviewed outcomes: default success,
+  literal booleans, and simple push/pull_request event comparisons. The graph
+  derives expected skips from conditions and dependency success. Enrolled
+  capsules are mandatory on both events. Existing exact postmerge push policy
+  still refuses any skipped/neutral job; graph support does not waive that
+  independent gate. PR-only auxiliary stages that skip on push therefore do
+  not establish full native push qualification under the existing policy.
+- Fresh same-run artifact upload/download edges between auxiliary jobs with
+  pinned Actions, unique literal names, mandatory named transfer steps and a
+  verified upstream dependency. Cross-run downloads and artifact inputs to an
+  enrolled capsule are not admitted. No artifact payload reuse or provenance
+  claim is made by this graph; QRE06 is responsible for that extension.
+- Independent capsule obligations are identified separately from the execution
+  DAG. Each enrolled job has exactly one literal mandatory capsule invocation
+  and subsequent named mandatory receipt upload; source receipt artifact names
+  bind gate/run/attempt. The existing isolated v3 projection, toolchain probes,
+  recursive source and build-input fingerprint rules remain unchanged in scope.
+
+The graph compiler rejects ambiguous names, cycles, unknown dependencies,
+unknown conditions, dynamic matrices, aliases, explicit YAML tags, excessive
+structure, unpinned Actions and unsupported permission/environment settings.
+Every admitted graph job retains the reviewed hosted runner and read-only
+permission contract. A provider roster must contain exactly the compiled jobs
+with unique IDs, matching run/attempt, completed expected conclusions, and
+successful mandatory capsule/receipt steps and active artifact-transfer steps.
+No independent successful job from a failed workflow is yet admitted; QRE04
+and QRE12 will extend per-gate decision and cross-run composition semantics.
+
+Each v4 source proof (`devtool.source-reuse-proof.v4`) binds the canonical
+workflow graph SHA-256 and expanded node identity as well as the existing v3
+fingerprint. Verification authenticates the exact provider job, original
+PR/merge identity and gate-specific ZIP proof; native observations bind the
+provider job inventory hash and reject conflicting observations from gates in
+the same workflow. Missing/ambiguous/changed prior evidence executes the valid
+current capsule freshly. Unreviewed current graphs refuse instead of granting
+qualification. Native `INPUT_EQUIVALENT_REUSED` remains a source-gate result;
+required exact push workflow success, CI24, signing, release and device
+qualification remain independent. There is no competing consumer scheduler or
+provider check fabrication.
+
+Graph semantics were tested with real Git policy/tree objects and ZIP receipts,
+including two workflows, parallel and dependent jobs, matrices, nested reusable
+calls with typed inputs, conditional auxiliary jobs, fresh same-run transfer
+steps, and changed/missing/ambiguous provider evidence. Provider and capsule
+boundaries in these tests are fixtures, not live hosted acceptance. Dynamic
+provider expressions, external reusable workflows, artifact-dependent capsules,
+network-dependent execution profiles, independent partial/cross-run reuse and
+consumer enrollment remain outside the reviewed QRE03 contract. Targeted
+QRE03, affected EOR13/QRE01/QRE02, postmerge and native milestone/preflight
+regressions are required; no full local suite or local Gradle.
+
+### QRE04 — Reviewed partial qualification reuse
+
+QRE04 adds an opt-in `schema_version: 3` to the prior-base reviewed
+`config/delivery-source-reuse.json` graph policy. All QRE03 static graph,
+recursive source, isolated offline v3 build-input, producer and workflow pins
+remain mandatory. Schema versions 1 and 2 retain their existing semantics;
+there is no implicit enrollment or reinterpretation of historical proofs.
+Each v3 gate additionally declares these exact fields:
+
+```json
+{
+  "reuse_mode": "equivalent",
+  "allow_failed_original": false,
+  "qualification_needs": []
+}
+```
+
+`reuse_mode` is either `equivalent` (reuse only after independent proof of
+input equivalence) or `fresh-only` (always execute the current capsule, never
+look up or accept an original receipt). `allow_failed_original` is a literal
+boolean and must be false for `fresh-only`. `qualification_needs` is a sorted
+unique roster of other enrolled gate IDs, not workflow execution dependencies.
+It may reference gates in another reviewed workflow. Unknown, self-referential,
+cyclic, duplicate or ambiguous qualification dependency rosters refuse the
+policy. A PR cannot change the policy that qualifies it.
+
+The versioned `devtool.source-reuse-proof.v5` receipt binds these policy fields
+in addition to the v4 graph/node identity, exact run/attempt, original source,
+recursive and gate-specific input fingerprints. Hosted execution chooses a
+fresh capsule for a fresh-only gate or when original equivalence/evidence
+cannot be verified. Other independently reusable gates need not execute their
+capsules again. A fresh gate's receipt still requires independent verification;
+provider success alone is not sufficient.
+
+When `allow_failed_original` is explicitly true for an equivalent gate, a
+single exact first-attempt completed PR workflow whose conclusion is `failure`
+may supply that gate's evidence. The original workflow remains failed. The
+complete exact provider roster must match the reviewed graph, the failed
+workflow must contain an actual failed job, and static inactive or dependency-
+blocked jobs must have consistent skipped conclusions. The selected job and
+all of its execution ancestors must succeed; enrolled ancestors' mandatory
+capsule and proof-upload steps and relevant artifact-transfer steps are checked.
+Missing or ambiguous inventories, cancelled/timed-out runs, unsupported skips,
+failed selected jobs/dependencies and changed provider observations are refused.
+Successful workflows retain complete expected job conclusions and all mandatory
+auxiliary transfer steps. Every enrolled gate verifies its own capsule and proof
+upload; a missing or invalid sibling proof does not erase independent receipts.
+The verified original workflow conclusion is retained in the evidence binding.
+This is not cross-attempt/cross-run composition of a single workflow's gates;
+that requires the separate QRE12 review. Exact run/attempt consistency checks
+across the verified receipts of the same workflow remain mandatory.
+
+Native postmerge observation retains the existing raw source-gate states and
+adds `partial_qualification` (`devtool.partial-source-qualification.v1`) only
+for reviewed v3 policies. Every decision has its gate/workflow ID, reuse mode,
+reason, declared qualification prerequisites, direct unsatisfied prerequisite
+IDs and independent `satisfied` boolean. `FRESH_QUALIFIED` and `REUSED_VERIFIED`
+describe verified current evidence, while `FRESH_REQUIRED` indicates missing or
+unacceptable current evidence. Satisfaction is derived transitively over the
+qualification DAG, not from the evidence label alone. `fresh_required` lists
+only gates lacking acceptable current evidence; `blocked_by_dependencies`
+lists dependent obligations awaiting prerequisites. Restoring a valid missing
+receipt can unblock dependent obligations without invalidating their independent
+evidence. These are native read-only decisions, not dispatch authorization.
+The plain CLI retains its historical gate lines and displays the decision,
+reason and satisfaction/blocked prerequisites separately.
+
+The isolation boundary is unchanged: enrolled capsules cannot consume mutable
+artifact transfers; auxiliary jobs using such outputs must execute freshly in
+the reviewed workflow. Artifact payload reuse and dependency provenance are
+QRE06 scope. All exact target push workflow conclusions, required job checks,
+CI24, signing, device and release gates stay independent and mandatory under
+their existing policies. No failed target workflow is admitted by QRE04 and no
+provider check is synthesized or rewritten. Dynamic expressions, network
+profiles, historical run selection beyond the existing exact PR association,
+revocation and automatic dispatch/recovery remain separately reviewed scope.
+
+Targeted QRE04 behavioral/refusal tests use real Git commits, pinned workflows
+and ZIP receipts with provider/capsule boundary fixtures. Coverage includes
+mixed fresh/reused execution, commit-sensitive fingerprints, missing/tampered
+receipts, reviewed failed originals, invalid dependency rosters, execution and
+qualification dependency distinctions, transitive satisfaction, auxiliary
+transfer requirements, provider drift, plain CLI and independent exact native
+postmerge acceptance. Real hosted and consumer qualification remain pending.
+
+### QRE05 — Reviewed network-dependent build environments
+
+QRE05 adds `reviewed-pinned-dependencies-v4` as an explicit gate input
+contract in the separately reviewed schema-3 partial policy. Existing v1–v5
+receipt schemas and offline contracts are not broadened. Existing producer
+pins continue to require their exact producer; reviewed successor enrollment
+must use the new producer hash, not reinterpret historical receipts.
+
+The network profile is a two-phase execution boundary, not permission to
+execute an arbitrary network-connected build. A trusted producer outside the
+candidate checkout fetches only exact public HTTPS files declared in the
+reviewed dependency manifest. It verifies their byte size and SHA-256 while
+streaming, then independently reads back the complete private directory before
+mounting it read-only at `/deps`. The build runs with `--network none`, the
+same immutable image/config and non-root user, read-only `/src` and root,
+no capabilities, no new privileges, and only an explicitly sized writable
+`/tmp` tmpfs. `DEVTOOL_DEPENDENCIES=/deps` is supplied by the producer. No host
+cache, unreviewed credential, unrestricted registry resolver, dependency
+installation on the host, or artifact extraction on the producer is admitted.
+
+Alongside all v3 `build_inputs` fields, a network gate adds exactly:
+
+- `dependency_profile.profile`: one of the reviewed profile IDs below;
+- `dependency_profile.hosts`: sorted unique exact HTTPS DNS origins, all used;
+- `dependency_profile.files`: sorted unique flat filenames with exact `url`,
+  lowercase SHA-256 `sha256`, and positive byte `size` for each file;
+- `dependency_profile.scratch_bytes`: exact tmpfs size from 64 MiB to 16 GiB.
+
+A reviewed `dependency-lock` file role in the actual source projection and
+all required named toolchain probe commands/output hashes are mandatory.
+The prior-base reviewer must establish the closure between the lock/config,
+immutable image and complete dependency roster; a profile name alone does not
+establish semantic determinism. Commands and probe outputs are separately
+reviewed and pinned. Existing graph, recursive-source, workflow, provider,
+failed-original and exact target push checks remain mandatory.
+
+| Profile | Required toolchain probe names | Intended verified offline consumption |
+| --- | --- | --- |
+| `android-gradle` | `jdk`, `gradle`, `android-sdk` | pinned SDK/JDK/build image; complete reviewed Gradle distribution/cache inputs; Gradle offline in scratch |
+| `flutter-dart` | `flutter`, `dart` | pinned Flutter/Android image and complete pub/cache inputs; offline dependency resolution |
+| `python` | `python` | reviewed wheels, constraints and hashes; pip no-index from `/deps` |
+| `rust` | `rustc`, `cargo` | pinned toolchain and complete vendor/registry bundle; locked offline Cargo |
+| `node-js` | `node`, `npm` | reviewed tarballs/cache bundle and exact lock; offline package installation |
+| `kotlin-jvm` | `jdk`, `kotlin`, `gradle` | pinned JVM/Gradle/Kotlin environment and verified offline cache |
+| `reviewed-custom` | `toolchain` | reviewed image, probes, dependency closure and exact invocation |
+
+The profile uses a common bounded staging implementation rather than a
+separate package manager in Devtool for each ecosystem. The actual reviewed
+build command prepares its writable work directory and tool-specific cache in
+`/tmp`, using only the mounted source, dependency bytes and baked image.
+Any unpacking of a pinned dependency bundle occurs inside the isolated
+capsule, not on the host. The toolchain must fail if its offline closure is
+incomplete. For example, a reviewed Python command can install the verified
+wheelhouse via `python -m pip install --no-index --find-links=/deps
+--require-hashes -r /src/requirements.lock --target /tmp/site` before running
+its exact tests. Gradle, Flutter, Rust, Node and Kotlin consumers must have
+separately reviewed complete cache layouts and hosted acceptance; this does
+not automatically enroll an arbitrary project or resolve a mutable lock.
+
+Transport controls reject credentials, queries, fragments, ports, path
+traversal, unknown hosts, redirects, ambiguous response framing, non-identity
+content encoding, size mismatch, hash mismatch and special/private or
+transition IP addresses (including mixed DNS results). DNS is bounded in a
+fixed isolated subprocess; connections use the checked address and TLS
+hostname verification against the system trust store, without environment
+proxy or CA overrides. No second hostname resolution or authorization header
+is used. Each download has a 120-second wall deadline, bounded connection
+inactivity, and the staging campaign has a 900-second deadline. The producer
+refuses an already owned alarm rather than stealing it. Limits are 256 files,
+512 MiB per file and 2 GiB total (the existing reviewed policy/blob size limit
+also applies). Failed or interrupted staging is discarded, including any
+previously verified file within that stage. No receipt is emitted on failure.
+No package-manager fallback may fetch unknown bytes.
+
+`devtool.build-input-fingerprint.v2` binds the reviewed dependency profile,
+exact manifest digest, file roster, source projection, environment, execution
+mount/mode and scratch size. `devtool.source-reuse-proof.v6` adds a compact
+`dependency_profile` binding (manifest SHA-256, profile, count, total bytes,
+retrieval and mount contract, file mode, scratch budget and probe scope).
+The native provider verifier independently reconstructs these fields from the
+reviewed policy and exact source objects, and checks the authenticated original
+and current workflow receipts. Probes measure the immutable image and
+projected source without dependency mounts, even on reuse. Successful fresh
+execution certifies verified staging; on equivalent reuse, the prior verified
+receipt is inherited without another dependency download. A manifest alone
+is not execution evidence. Missing/forged/incompatible evidence forces fresh
+qualification under the same pinned manifest, and if staging then fails it
+cannot publish a successful gate. QRE04 partial qualification remains intact;
+invalid evidence cannot qualify dependent obligations or fabricate provider
+success. No change to exact push/CI24, signing or release acceptance.
+
+The local targeted tests cover seven profile admission rosters, real Git and
+ZIP provider fixtures, real TLS transfer and wrong-host rejection with a local
+fixture, actual staged-byte verification and offline Python wheel installation,
+DNS and deadline refusal, partial-stage cleanup, Docker argument boundaries,
+per-field fingerprint changes, v6 receipt tampering, and reuse without
+redownload. Docker and hosted provider execution remain independent acceptance
+obligations; actual Android/Flutter/Rust/Node/Kotlin builds and consumer-specific
+cache/lock closure review are not claimed by local fixtures. Cross-run binary
+artifact reuse, historical retention, revocation and broader consumer migration
+remain subsequent QRE milestones.
+
+### QRE06 — Native artifact output and provenance (reviewed opt-in)
+
+An enrolled schema-3 gate using the reviewed offline fingerprint or pinned-dependency
+contract can additionally declare `artifact_outputs`: a literal list of 1–32
+objects with `name`, `kind`, `max_bytes`, and Boolean `executable`. Names are flat,
+portable, case-insensitively unique regular-file names excluding `source-reuse.json`.
+Kinds are `unsigned-apk`, `binary`, `package`, `test-report`, `lint-report`,
+`generated-output`, and `intermediate`. A kind is a reviewed label, not a proof
+of APK contents, signature, package identity, test verdict, or release eligibility.
+Combined reviewed payload budget is 128 MiB. Empty outputs, extras, unsafe paths,
+links, special files and unsupported archive encodings are refused.
+
+The reviewed capsule command must build the required outputs and emit exactly a
+ZIP of that roster on stdout (other diagnostic output must not enter stdout).
+The producer captures bounded output, parses and hashes each regular member,
+uses reviewed 0644/0755 modes, and privately stages it without a writable host
+mount. A failed capsule publishes no receipt. The normal mandatory capsule step
+uses `--proof "$RUNNER_TEMP/source-reuse-output/source-reuse.json"`; the
+mandatory pinned upload step uses `${{ runner.temp }}/source-reuse-output/`
+with the existing exact per-gate/run/attempt artifact name and
+`if-no-files-found: error`. The output directory must not already exist.
+The producer verifies the actual published bytes and writes the proof last.
+
+`devtool.source-reuse-proof.v7` binds the reviewed artifact contract digest and
+`devtool.artifact-output.v1` inventory (name, kind, size, SHA-256, reviewed mode),
+plus the existing exact source, recursive source, gate fingerprint, workflow,
+producer, image, run, attempt and graph node bindings. Pinned dependency profile
+provenance is retained where applicable. Provider readback verifies the exact
+archive digest, expiry, payload inventory, bytes, mandatory upload and job/run
+identity. Reuse requires the independently authenticated original PR receipt and
+payload, equal target fingerprint and exact merge proof; an invalid or missing
+original artifact forces fresh execution of the affected gate. The target upload
+contains the same verified bytes and original evidence. Native postmerge
+verification repeats the lineage comparison and never substitutes provider status.
+
+Native callers can use `source_reuse.materialize_verified_artifacts` with the
+existing exact binding, merge proof, push policy and run evidence, a reviewed
+gate ID and a new absolute destination outside the checkout. It revalidates the
+gate and its qualification dependency closure, stages privately, and publishes
+verified files and proof without overwriting existing paths. Independent gates
+remain independent; the result is explicitly not release qualification. No
+arbitrary consumer-provided receipt is an authority. Historical v1–v6 contracts
+retain their previous behavior; no artifact-dependent capsule or arbitrary
+cross-run chain is admitted. QRE07 independently reviews signing/release inputs;
+QRE12, QRE16 and QRE18 extend composition, revocation and retention respectively.
+Actual hosted provider/OCI and consumer enrollment acceptance remain separate.
+
+### QRE07 — Reviewed release preparation and fresh APK signing
+
+This opt-in native lane consumes QRE06 artifacts; it does not sign, dispatch,
+modify branch protection, approve a deployment, publish a release or qualify
+CI24/device acceptance. Existing ACTIONS-08 verification remains available.
+Use a separately and independently pinned Devtool installation outside the
+consumer source checkout; the new adapter's `native_release_sha256()` binds its
+reviewed module boundaries in addition to the installation's full runtime pin.
+
+**Independent review.** The private owned regular JSON policy must be outside
+the source checkout (0600; no symlink or hardlink). It has exactly these fields:
+
+- `schema`: `devtool.release-reuse-policy.v1`;
+- `repository`, `repository_id`, `base_branch`, `target_sha` (exact current
+  merged SHA), `pr_number`, `gate_id`, `unsigned_member`, `metadata_path`,
+  `packaging_inputs` (nonempty literal list of relevant committed build files);
+- `application_id`, `signer_sha256` (stable Android certificate),
+  `owner_reviewer_id` (independently verified personal repository owner);
+- `workflow` (literal repository-relative YAML path), `workflow_id`,
+  `workflow_sha256`, `job`, `prepare_step`, `sign_step`, `attest_step`,
+  `upload_step`, `artifact_name`, `signed_member`, `native_release_sha256`.
+
+Review the whole signing workflow, exact runtime/distribution, all relevant
+build and packaging inputs, and provisioning of this independent policy. Never
+let candidate-controlled source generate its own trust policy. The metadata
+file must be an exact tracked regular blob declared `version-metadata` by the
+reviewed QRE02 gate. Its entire JSON document is
+`{"schema":"devtool.android-release-input.v1","application_id":"org.example.app","version_code":7,"version_name":"1.0","variant":"release"}`.
+Every packaging file must have a relevant reviewed input role and be present
+in the gate fingerprint. A changed version or packaging file changes the
+fingerprint and makes the target producer build freshly. The separate Android
+inspection checks exact package/version, non-debug manifest and absence of
+signatures, not merely the declared artifact kind.
+
+**Reviewed workflow profile.** Only a prior-base identical, independently
+SHA-256-pinned workflow with literal `workflow_dispatch`, one direct
+unconditional job in `devtool-android-signing`, and full-commit-pinned Actions
+is admitted. Required preparation, fresh signing, attestation and upload steps
+are uniquely named and ordered. No conditional steps or continue-on-error.
+The signing job must have actual first-attempt owner approval under the existing
+GA-00 single-owner protected-branch environment. Required PR policy and exact
+push policy remain independently reviewed and verified. This profile requires
+all required PR workflows in the push roster; it does not admit excluded PR-only
+obligations without their own separately reviewed evidence route. Signing is
+not an enrolled reuse gate. The target branch must still be protected and at
+the exact merge; the local source checkout must be the clean reviewed PR head
+whose tree equals the merge (full history/objects available).
+
+Use the pinned runtime on the hosted runner and the independently provisioned
+private policy. In the named preparation step:
+
+```sh
+python3 -I -B -m devtool.release_reuse prepare \
+  --repo "$REVIEWED_PR_HEAD_CHECKOUT" --policy "$PRIVATE_RELEASE_POLICY" \
+  --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+  --output "$RUNNER_TEMP/qre-release-prepared"
+```
+
+The destination must be a new absolute directory outside the source checkout.
+The native adapter authenticates the exact push workflows, all reviewed gates
+and their prerequisites, v7 producer/target receipts and output bytes through
+the existing `materialize_verified_artifacts` route. It writes the verified
+unsigned APK, then the private `release-preparation.json` commit marker
+(`devtool.release-preparation.v1`). This binds the exact target and source,
+policy, build fingerprint, original/target evidence, release metadata and
+packaging digests, signer workflow/run/attempt/job and owner approval. It is
+explicitly not a signed release. The next separately reviewed signing step
+must zipalign and sign the exact prepared unsigned APK freshly (v2/v3 without
+v1/JAR-signature mutation), using the existing approved secret boundary.
+
+Attest both resulting exact files using SHA-pinned
+`actions/attest-build-provenance`, with `subject-path` naming these two literal
+lines (substitute the reviewed signed member name for `release.apk`):
+
+```yaml
+subject-path: |
+  ${{ runner.temp }}/qre-release/release.apk
+  ${{ runner.temp }}/qre-release/release-preparation.json
+```
+
+Copy the exact unchanged preparation receipt to this output directory. The
+SHA-pinned `actions/upload-artifact` step must use those same two literal
+paths, the reviewed artifact name and `if-no-files-found: error`. The
+independently reviewed workflow supplies its necessary scoped authentication,
+OIDC and attestation permissions; the preparation route has no secret access
+or signing implementation. Do not pass signing secrets to the capsule or
+serialize them in policies or receipts. No automatic dispatch or approval.
+
+**Final verification.** Register/download the exact signed archive via the
+existing native `devtool -r <checkout> actions download --run-id ...
+--artifact-id ... --json` route. On the independently pinned verifier with
+Android tools and authenticated `gh attestation verify` available, use:
+
+```sh
+python3 -I -B -m devtool.release_reuse verify \
+  --repo "$REVIEWED_PR_HEAD_CHECKOUT" --policy "$PRIVATE_RELEASE_POLICY" \
+  --run-id "$REVIEWED_SIGNING_RUN" --attempt 1 \
+  --artifact-id "$REVIEWED_SIGNED_ARTIFACT"
+```
+
+The verifier reconstructs the preparation independently from live source,
+qualification, provider artifacts and deployment approval; it never accepts a
+saved preparation receipt as authority. It checks the exact successful signing
+job and ordered required steps, unexpired registered archive and exact two-file
+roster, stable signer, exact version/name and application identity, v2/v3
+signature and alignment, unchanged complete APK entry contents, and fresh
+provenance for both the signed APK and preparation receipt. The verified
+certificate, not the self-reported predicate, must bind the exact source,
+repository, workflow, hosted runner, trigger and run invocation/attempt. Final
+source, required CI, policy and provider readback must still agree. The result
+`devtool.reused-release-verification.v1` scopes `qualified_release` to verified
+signed APK/provenance only and explicitly leaves CI24, publishing, deployment
+and device acceptance separate. Missing or invalid build evidence requires
+fresh qualification by the native producer; this route does not silently
+rebuild, sign or promote anything. Reruns, org/multi-reviewer or external
+reusable signing workflows, v1 APKs, AAB/non-APK formats and arbitrary
+PR-only exclusions are not admitted by this reviewed profile. Real hosted
+signing/attestation and consumer enrollment are independent acceptance gates.
+
+## QRE08 — reviewed CI24 shard reuse (opt-in v2 receiver extension)
+
+The native `ci24-evidence-v2` review, exact target run/attempt/job inventory,
+24-shard partition, supplementary evidence, and aggregate remain mandatory.
+The historical Devtool-main tree-reuse route and all unenrolled providers are
+unchanged. A successful mixed campaign is an exact-target qualified campaign,
+not a claim that every test was freshly executed; native verification exposes
+`shards_reused`, `shards_fresh`, and per-shard original provenance.
+
+### Independently reviewed configuration
+
+Add `config/ci24-shard-reuse.json` to the sorted committed CI24 policy `producers`
+list; independently admit the exact policy and producer bytes with the existing
+`ci24-policy-admit` route. The file is never an automatic authorization. Review
+all workflow and producer bytes, immutable Devtool installation, image and test
+command, independence of shard jobs, complete shared source/dependency closure,
+exact case identifiers, and required fresh supplement/aggregate jobs. The
+workflow must invoke the native shard producer as a mandatory step and upload
+its complete output directory as the corresponding existing attempt-bound
+`ci24-v2-RUN-ATTEMPT-shard-N` artifact; both steps require success in authenticated
+provider job evidence. Pin every Action and native runtime installation.
+Do not allow arbitrary producer scripts to construct QRE08 proof receipts.
+
+The JSON schema is `1`: `shared_paths` (sorted literal paths, every common source,
+configuration, lock or harness input needed by every shard), `image` (OCI digest),
+`image_id` (exact image SHA-256), `argv` (literal command inside the capsule),
+`environment` (reviewed nonsecret variables), `toolchain_probes` (QRE02 format),
+`producer_sha256` (exact native implementation digest), `producer_step` and
+`upload_step` (distinct mandatory step names). Retrieve the producer pin from
+the independently verified installed Devtool, not the consumer checkout:
+
+```sh
+python3 -I -B -c 'from devtool.ci24_shard_reuse import producer_sha256; print(producer_sha256())'
+```
+
+The optional pair `dependency_profile` and `file_roles` uses the existing QRE05
+contract. All declared dependency-lock and other file-role inputs must be
+included in shared paths; the native staging mechanism retrieves exact HTTPS
+payloads, checks sizes and SHA-256 and mounts them read-only. Builds remain
+network-disabled. No ambient dependency caches or host toolchain are admitted.
+
+The capsule receives only the exact selected regular committed Git blobs and
+`devtool-ci24-shard-input.json` (canonical fingerprint and stable path-to-case
+roster). The producer is installed outside the consumer checkout. The capsule
+runs on reviewed Linux/x64 with an immutable OCI image, no Git metadata or
+secrets, read-only source/root, and no build network; probes must match before
+fresh execution. The reviewed command must execute all the selected cases and
+write only a bounded ZIP of `unit-1.xml`, `unit-2.xml`, etc. to stdout in sorted
+unit order. Each XML must independently contain the exact passing cases with
+zero errors, failures or skips. Source/test runner implementation must not
+forge JUnit or omit test execution. Regular Git source only in this profile;
+Gitlinks, symlinks and unsupported source inventories refuse admission/execution.
+
+### Native producer and observation
+
+For a reviewed exact named head checkout with a separately installed and
+verified Devtool, provision the independently reviewed CI24 policy in private
+operator state. In the reviewed workflow's matrix job invoke:
+
+```sh
+python3 -I -B -m devtool.ci24_shard_reuse --repo "$GITHUB_WORKSPACE" \
+  --run-id "$GITHUB_RUN_ID" --shard "$CI24_SHARD" \
+  --candidate-runs "$CI24_CANDIDATE_RUNS" --output "$RUNNER_TEMP/ci24-shard"
+```
+
+Pass the numeric shard and comma-separated candidate run list through environment
+variables, not interpolated shell code. Supply scoped authenticated read access;
+the producer checks exact repository, source, workflow, event, run and attempt.
+For manual dispatch use a declared optional string input `devtool_candidate_runs`
+(default empty), copied to `CI24_CANDIDATE_RUNS`. The existing native dispatch
+reservation and no-replay journal own the only dispatch:
+
+```sh
+python3 -I -B -m devtool.qualification_workflows ci24-start --repo "$CHECKOUT" \
+  --approve-dispatch --candidate-run "$REVIEWED_ORIGINAL_RUN"
+```
+
+Repeat `--candidate-run` for up to 24 explicitly chosen prior runs. The automatic
+PR route remains independently adopted and observed; a reviewed PR workflow may
+supply explicit candidate run IDs as data. No run discovery by guesswork or
+automatic dispatch is introduced. Resume the exact native CI24 receipt using the
+existing `ci24-resume` / `ci24-track` routes. The existing aggregate must include
+all 24 actual target proof digests plus the complete supplementary roster and
+passing case count; the aggregate and all mandatory non-shard jobs still execute
+freshly. A target run that failed or was cancelled is never qualified.
+
+`devtool.ci24-shard-proof.v1` binds exact target identity and input fingerprint,
+complete JUnit member digests, and either `origin: null` (fresh execution) or the
+original run/attempt/shard/artifact/SHA-256. Original manual runs must precede
+the target, come from the same authenticated repository and an ancestor source,
+use the same reviewed producer and policy, and have an independently successful
+shard with mandatory producer/upload steps. A failed original workflow can
+supply a passing independent shard only if its non-shard prerequisites pass;
+its overall failure is not rewritten. The native verifier reobserves exact
+provider job inventory, original source, archive digest, JUnit and artifact
+availability, then binds the copied payload bytes to the fresh original proof.
+Only original fresh proofs qualify (no recursive reuse chains). Exact stable
+case-group equality can survive redistribution to a different shard number;
+changed groups or selected input objects force fresh execution. Invalid,
+missing, expired or incompatible candidate evidence triggers fresh execution
+inside the same target job. No tests are skipped solely on a locator or label.
+
+All 24 target jobs still run, including lightweight evidence materialization
+jobs; only genuinely required heavy shard test commands execute. Source
+qualification, CI24, signing, device and publication acceptance remain distinct.
+Real hosted Docker/toolchain execution, consumer policy review and enrollment
+remain external acceptance requirements. Broader source profiles, PR-origin
+composition, reuse chains, registry discovery, and interrupted campaign
+recovery remain separately reviewed future extensions; no prior acceptance is
+inferred from this source milestone.
+
+### QRE09 — Automatic invalidation and fallback
+
+Native reuse observations now distinguish invalid evidence from unsatisfied
+qualification dependencies. `devtool.qualification-invalidation.v1` projects
+bounded reason codes, affected gates, transitive prerequisite roots and the
+workflows requiring fresh qualification. Independently verified gate evidence
+is preserved while prerequisites remain unresolved; this is not a qualified
+aggregate. The existing authorized producer falls back to a fresh isolated
+execution when original evidence is missing, expired, incompatible or invalid.
+Artifact expiry is independently checked against the absolute deadline when
+provided, including a fresh catalog read after retrieval. Unknown exceptions
+are not copied into the public diagnostic. Historical receipt shapes are
+unchanged; reviewed policies must pin the actual producer/runtime version.
+
+CI24 independently checks the reviewed shard proofs in a complete target
+artifact roster and records a bounded invalidation plan in the existing native
+failed observation. Invalid shards cannot qualify a campaign; independently
+verified shards are reported separately. The exact run binding, all 24 target
+jobs, aggregate and supplementary requirements remain mandatory. A read-only
+revalidation can clear a stale diagnostic when current evidence verifies. It
+does not redispatch, replay, rebind a run, or authorize individual job reruns.
+A fresh dispatch after a failed target campaign requires the existing reviewed
+native lifecycle and authorization. The same prerequisite/compatibility
+boundary applies to artifact materialization and release preparation; signing
+and release acceptance remain independent. The CLI reports safe causes and
+prerequisite roots, not provider exception text or credentials.
+
+Local qualification covers real Git and ZIP fixtures and simulated provider
+and capsule boundaries. Actual hosted execution, consumer enrollment and
+operator/device acceptance remain separate. Cross-run composition, canonical
+registry, concurrency, recovery, revocation and policy evolution remain
+subsequent QRE milestones.
+
+### QRE10 — Native consumer qualification adoption and migration
+
+The read-only native module `python3 -B -m devtool.qualification_adoption`
+implements `audit`, `candidate`, `shadow`, `activation-candidate` and
+`rollback-candidate`. Every response uses `devtool.qualification-adoption.v1`.
+An adoption response is not a qualification receipt, a policy admission,
+remote authorization, or a branch-protection change. It does not modify the
+source checkout, commit, dispatch, sign, or publish anything. It uses the
+existing authenticated GitHub transport, committed workflow and CI policy
+parsers, source-reuse graph compiler, recursive provider inventory, original
+proof reader, and exact postmerge verifier.
+
+**Discovery:** audit from a clean checkout of the exact current target branch
+commit. Supply `--repo OWNER/REPO --repository-id ID --branch BRANCH --source
+COMMIT`. The repository numeric identity, remote commit/tree, exact branch
+ref, classic protection and effective ruleset contents (including bypass
+actors and conditions) are independently read; unavailable/ambiguous
+protection is a refusal. Committed workflow bytes and active workflow IDs are
+inventoried, job IDs are classified for review, and separate required PR/push
+policy hashes and CI24 discovery status are reported. Missing required policy
+is discovery-only, not implicit admission. Dispatch/signing, privileged,
+unpinned or unsupported workflow jobs remain fresh/manual-review obligations.
+No workflow name or suggested classification alone establishes eligibility.
+
+**Candidate:** use `candidate` with the audit arguments and `--review` pointing
+to a bounded regular JSON file. The file contains exactly `gates` (1–25
+explicit build declarations) and `reusable_workflows` (literal local workflow
+paths). Each gate declares `id`, `workflow_path`, `job`, `step`, `image`,
+`image_id`, `argv`, `input_contract`, `submodules`, `build_inputs`,
+`qualification_needs` and optional `artifact_outputs`. Use the existing
+QRE02/QRE05/QRE06 input and artifact contracts; do not put credentials in
+review declarations. Devtool derives provider workflow identities, exact
+workflow and reusable blob pins, platform, current producer pin, and a
+schema-3 policy with every gate `fresh-only` and `allow_failed_original: false`.
+The native validator compiles the actual committed workflow graph and checks
+reviewed source selection/regular file roles against authenticated recursive
+Git inventories. Existing gate identities, commands, artifact obligations and
+qualification prerequisites cannot be dropped by the migration generator.
+Candidate validation does not call the admitted execution path; an uncommitted
+policy, or one present only in the candidate PR, never admits reuse.
+
+**Bootstrap and review:** ordinary jobs are not automatically rewritten or
+assumed equivalent. Review the build declarations and native capsule
+instrumentation, maintaining the original required checks. If adding a new
+shadow workflow, register it separately while it is still nonmandatory and
+preserve all existing required workflows. A registered read-only workflow with
+literal matching PR/push triggers may receive an additive roster proposal:
+`required_policy_candidates` contains separate exact-byte candidate PR and push
+policies which retain every existing workflow and exclusion and append only
+new identities. The owner must review and sequence the policy and workflow
+changes through the ordinary native delivery/merge authority; a candidate
+cannot enroll itself or change protected checks. Do not make a new workflow a
+mandatory check before its fresh-only producer can succeed under prior-base
+review. Actual remote policy changes and provider check enrollment remain
+separate reviewed operations. A changed producer pin requires review; old
+receipts retain their historical runtime/policy bindings.
+
+**Shadow:** after the fresh-only policy is independently committed and the
+exact target PR has merged, run `shadow` from the exact clean PR-head checkout,
+using the merged target SHA as `--source` and exact PR number as `--pr`.
+The native merge proof, unchanged prior-base required PR/push policy,
+independent successful exact push attempts and all fresh source gate proofs
+are revalidated. The observer separately compares the authenticated fresh
+original PR evidence to target input fingerprints. For artifact-producing
+gates, exact artifact member manifests must also match. Missing, stale,
+incompatible or inconsistent original evidence never changes the fresh target
+verdict; such a gate reports `FRESH_REQUIRED`, not `SHADOW_MATCH`. The original
+provider verdict is unchanged. Readback detects cross-gate original run/roster
+drift, changed target evidence, branch movement or protection changes.
+
+**Activation proposal:** use `activation-candidate` with the shadow arguments,
+`--shadow-sha256` equal to the digest of the canonical shadow JSON and
+`--review` containing an explicit JSON list of gate IDs selected for review.
+The native observer runs again; only independently matched gates can be
+proposed as `equivalent`. Unmatched gates remain fresh-only. The command
+returns the proposed policy digest and the exact prior policy bytes/digest for
+rollback. Actual reuse activation still requires separate prior-base policy
+review and unchanged exact workflow/source obligations. Changing the policy
+changes fingerprint/receipt bindings; this shadow receipt is not reused as a
+qualification receipt under the new policy. Required PR, push, CI24, signing,
+device and release acceptance remain independent.
+
+**Rollback proposal:** `rollback-candidate` uses the audit arguments on the
+exact current branch. It returns the reviewed partial policy with all gates
+fresh-only, preserving inputs, gate identities, artifacts and dependency
+roster. Original artifact availability is not required. Repeated generation
+on an already fresh-only policy produces the same canonical bytes. Owner
+review, exact native commit, and fresh requalification are required, not blind
+remote rollback. Unsupported or stale policies require explicit migration.
+
+Candidate policy objects use canonical sorted ASCII JSON, compact separators
+and a trailing newline; their SHA-256 pins cover those exact bytes. All
+candidate results state `mutation_authorized: false` and
+`qualification_granted: false`. CI24 and protected release policy discovery is
+separate from source-gate policy generation: retain the existing native CI24
+provider review and independently protected signing trust policy; do not
+synthesize either from workflow labels or shadow evidence. Real hosted
+execution, consumer review/enrollment and actual protection settings are
+independent acceptance gates.

@@ -36,11 +36,18 @@ def separate(left: Path, right: Path) -> bool:
     return not (a.is_relative_to(b) or b.is_relative_to(a))
 
 
-def git_bytes(root: Path, *args: str) -> bytes:
+def git_bytes(root: Path, *args: str, offline: bool = False) -> bytes:
+    env = preflight._git_env()
+    if offline:
+        # A missing promisor object is a refusal, never a hidden network fetch.
+        # The empty protocol whitelist also covers older Git versions that do
+        # not recognize GIT_NO_LAZY_FETCH.
+        env.update(GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='',
+                   GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
     try:
         result = subprocess.run([preflight._trusted_git_binary(), '-c',
             'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
-            '-C', str(root), *args], env=preflight._git_env(),
+            '-C', str(root), *args], env=env,
             capture_output=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise preflight.NativePreflightError('Runtime Git inventory unavailable', code='RUNTIME_GIT_INVENTORY_UNAVAILABLE') from exc

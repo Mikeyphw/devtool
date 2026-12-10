@@ -51,6 +51,29 @@ def _monitor_read_adapters(monitor, repository: str, auth_mode: str) -> None:
     monitor.job_log_fetcher = lambda run, job: job_logs(client('actions_read'), repository, selected(run), job)['log_lines']
 
 
+def _print_source_qualification(source_reuse):
+    """Preserve historical gate lines and distinguish evidence from satisfaction."""
+    partial = (source_reuse.get('partial_qualification') or {}).get('gates', [])
+    decisions = {row['gate']: row for row in partial}
+    invalidation = source_reuse.get('invalidation') or {}
+    actions = {row['gate']: row for row in invalidation.get('gates', [])}
+    if invalidation.get('decision') == 'REFUSED':
+        print('  Source qualification refused: ' + invalidation['reason'], flush=True)
+    for gate in source_reuse.get('gates', []):
+        print(f"Source gate {gate['gate']}: {gate['state']}", flush=True)
+        row = decisions.get(gate['gate'])
+        if row is not None:
+            satisfaction = 'SATISFIED' if row['satisfied'] else 'NOT SATISFIED'
+            print(f"  {row['decision']} · {satisfaction} ({row['reason']})", flush=True)
+            if row['blocked_by']:
+                print('  Qualification prerequisites pending: ' + ', '.join(row['blocked_by']), flush=True)
+        action = actions.get(gate['gate'])
+        if action is not None and action['reason']:
+            print('  Fresh evidence required: ' + action['reason'], flush=True)
+        if action is not None and action['blocked_by_root']:
+            print('  Unsatisfied root obligations: ' + ', '.join(action['blocked_by_root']), flush=True)
+
+
 def run_delivery_command(args: Any) -> int:
     operation = str(getattr(args, 'delivery_session_command', '') or '')
     root = Path(str(getattr(args, 'repo', None) or Path.cwd())).expanduser().resolve(strict=False)
@@ -261,8 +284,7 @@ def run_delivery_command(args: Any) -> int:
             print('Verified merge commit: '+payload['merge']['merge_commit'], flush=True)
         if operation == 'postmerge':
             print('Postmerge push policy: '+('QUALIFIED' if payload.get('postmerge_policy_qualified') is True else 'PENDING'), flush=True)
-            for gate in (payload.get('source_reuse') or {}).get('gates', []):
-                print(f"Source gate {gate['gate']}: {gate['state']}", flush=True)
+            _print_source_qualification(payload.get('source_reuse') or {})
         print('Release qualification: NOT PERFORMED', flush=True)
     elif operation in ('push','pr','ci'):
         print(f'Devtool delivery {operation}: {payload["state"]}',flush=True)
