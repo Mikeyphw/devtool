@@ -33,7 +33,7 @@ _POLICY_FIELDS = {'schema', 'repository', 'workflow', 'ref', 'source_sha', 'appl
                   'signer_sha256', 'format', 'minimum_version_code'}
 
 
-def release_policy(root: Path, filename: str) -> dict[str, Any]:
+def read_trust_policy(root: Path, filename: str) -> tuple[bytes, str]:
     """Read user-protected trust anchors, never a policy from the checked-out commit."""
     path = Path(filename).expanduser()
     if not path.is_absolute() or path.is_symlink():
@@ -44,21 +44,27 @@ def release_policy(root: Path, filename: str) -> dict[str, Any]:
     # Inspect the opened inode instead of stat-then-open to reject symlink races.
     fd = None
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0))
         st = os.fstat(fd)
-        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_nlink != 1 or st.st_mode & 0o077
                 or not 1 <= st.st_size <= 16 * 1024):
             raise GitHubActionsError('Release trust policy must be a private (0600), owned, regular file <=16 KiB')
         with os.fdopen(fd, 'rb') as stream:
             fd = None
             contents = stream.read(16 * 1024 + 1)
-        if len(contents) != st.st_size:
+            after = os.fstat(stream.fileno())
+        if len(contents) != st.st_size or (st.st_size, st.st_mtime_ns, st.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
             raise GitHubActionsError('Release trust policy changed during verification')
     except OSError:
         raise GitHubActionsError('Release trust policy is missing or unsafe') from None
     finally:
         if fd is not None:
             os.close(fd)
+    return contents, hashlib.sha256(contents).hexdigest()
+
+
+def release_policy(root: Path, filename: str) -> dict[str, Any]:
+    contents, policy_sha256 = read_trust_policy(root, filename)
     try:
         obj = json.loads(contents)
     except (ValueError, UnicodeError):
@@ -89,7 +95,7 @@ def release_policy(root: Path, filename: str) -> dict[str, Any]:
         raise GitHubActionsError('Release policy package format is invalid')
     if type(obj['minimum_version_code']) is not int or obj['minimum_version_code'] < 1:
         raise GitHubActionsError('Release policy minimum version code must be positive')
-    obj['_policy_sha256'] = hashlib.sha256(contents).hexdigest()
+    obj['_policy_sha256'] = policy_sha256
     return obj
 
 
@@ -117,7 +123,35 @@ def _attestation(package_file: Path, policy: dict[str, Any]) -> dict[str, Any]:
         raise GitHubActionsError('Release provenance verifier produced invalid JSON') from None
     if not isinstance(statements, list) or not statements:
         raise GitHubActionsError('Release provenance verifier returned no signed attestations')
+    invocation = policy.get('_exact_signing_invocation')
+    if invocation is not None:
+        # Run identity comes from the verified Fulcio certificate, not the
+        # workflow-controlled predicate. The old release lane is unchanged.
+        expected = {
+            'runInvocationURI': invocation,
+            'sourceRepositoryIdentifier': str(policy['_repository_id']),
+            'sourceRepositoryDigest': policy['source_sha'],
+            'sourceRepositoryRef': policy['ref'],
+            'sourceRepositoryURI': f"https://github.com/{policy['repository']}",
+            'buildSignerURI': f"https://github.com/{policy['repository']}/{policy['workflow']}@{policy['ref']}",
+            'buildSignerDigest': policy['source_sha'],
+            'buildTrigger': 'workflow_dispatch',
+            'runnerEnvironment': 'github-hosted',
+        }
+        matched = []
+        for item in statements:
+            if not isinstance(item, dict):
+                continue
+            result = item.get('verificationResult')
+            if not isinstance(result, dict) or not isinstance(result.get('signature'), dict):
+                continue
+            cert = result['signature'].get('certificate')
+            if isinstance(cert, dict) and all(cert.get(k) == v for k, v in expected.items()):
+                matched.append(cert)
+        if not matched:
+            raise GitHubActionsError('Attestation certificate does not bind the exact signing invocation')
     return {'verified': True, 'verifier': 'gh attestation verify', 'predicate_type': 'https://slsa.dev/provenance/v1',
+            **({'signing_invocation': invocation} if invocation is not None else {}),
             'signer_workflow': f"{policy['repository']}/{policy['workflow']}",
             'source_sha': policy['source_sha'], 'source_ref': policy['ref'],
             'attestations': len(statements)}
@@ -131,6 +165,13 @@ def release_verify(client: GitHubActionsClient, slug: str, root: Path, *, run_id
     An ACTIONS-04 registered archive must already exist and pass live verification.
     """
     policy = release_policy(root, policy_file)
+    return _verify_release(client, slug, root, run_id=run_id, artifact_id=artifact_id,
+                           policy=policy, member=member)
+
+
+def _verify_release(client: GitHubActionsClient, slug: str, root: Path, *, run_id: int,
+                    artifact_id: int, policy: dict[str, Any], member: str = '') -> dict[str, Any]:
+    """Shared independent release gates; caller must validate the trust policy."""
     slug = _slug(slug)
     if slug.lower() != policy['repository'].lower():
         raise GitHubActionsError('Release policy repository differs from GitHub origin')

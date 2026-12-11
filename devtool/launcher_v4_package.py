@@ -31,6 +31,7 @@ SCHEMA = 'devtool.launcher-data.v1'
 PROJECT_SCHEMA = 'devtool.launcher-data.v2'
 MERGE_SCHEMA = 'devtool.launcher-reviewed-merge.v1'
 MERGE_BINDING_SCHEMA = 'devtool.reviewed-merge.v1'
+MERGE_SUCCESSOR_SCHEMA = 'devtool.reviewed-merge-successor.v1'
 MERGE_FIELDS = {'schema', 'repository', 'branch', 'base_branch', 'base_commit', 'base_tree',
                 'upstream_commit', 'upstream_tree', 'merge_commit', 'merge_tree'}
 PROFILE_SCHEMA = 'devtool.launcher-validation-profile.v1'
@@ -759,8 +760,12 @@ def validate_merge_after_ci(args):
 
 
 def merge_binding(value: Any) -> dict:
-    obj(value, MERGE_FIELDS, 'reviewed merge')
-    require(value['schema'] == MERGE_BINDING_SCHEMA, 'unsupported reviewed merge schema', code='PACKAGE_UNSUPPORTED_REVIEWED_MERGE_SCHEMA')
+    successor = isinstance(value, dict) and value.get('schema') == MERGE_SUCCESSOR_SCHEMA
+    obj(value, MERGE_FIELDS | ({'predecessor_pr'} if successor else set()), 'reviewed merge')
+    require(value['schema'] in (MERGE_BINDING_SCHEMA, MERGE_SUCCESSOR_SCHEMA), 'unsupported reviewed merge schema', code='PACKAGE_UNSUPPORTED_REVIEWED_MERGE_SCHEMA')
+    if successor:
+        require(type(value['predecessor_pr']) is int and 0 < value['predecessor_pr'] < 2**63,
+                'exact predecessor PR required', code='PACKAGE_SUCCESSOR_PR_REQUIRED')
     token(value['repository'], REPO, 'repository')
     for key in ('branch', 'base_branch'):
         _branch(value[key])

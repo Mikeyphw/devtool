@@ -6,6 +6,7 @@ import tempfile
 
 from . import launcher_v4_package as p, launcher_contract_v3 as v3
 from . import native_merge_delivery as merge, delivery_session as sessions
+from . import reviewed_merge_successor as successor
 from . import launcher_v4_native as native
 from .native_runtime_preflight import attest_runtime, _git, _regular_root
 from .native_repository import candidate_worktree, identity
@@ -65,6 +66,9 @@ def _base(root,binding):
 
 def _session(repo,binding,sid,*,receipt=False):
     record=bound_session(repo,sid,receipt=receipt)
+    if successor.selected(binding):
+        current=successor.preview(repo,binding)
+        p.require(current is not None and current['id']==sid,'session is not the exact reviewed successor generation', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
     p.require(record.get('reviewed_merge')==binding and record.get('head_sha')==binding['merge_commit']
               and record.get('base_sha')==binding['base_commit'] and record.get('base')==binding['base_branch']
               and record.get('head')==binding['branch'] and record.get('overlay') is None
@@ -76,6 +80,8 @@ def _session(repo,binding,sid,*,receipt=False):
 
 
 def _session_preview(repo,binding):
+    if successor.selected(binding):
+        return successor.preview(repo,binding)
     rows=sessions.inventory(repo)
     p.require(len(rows)<=1,'ambiguous existing native sessions', code='SESSION_AMBIGUOUS')
     if rows:
@@ -127,8 +133,8 @@ def _graph(args,package,descriptor,*,missing,existing,policy,provider):
     if getattr(args,'merge_after_ci',False):
         permissions['guarded_merge_approval']=bool(getattr(args,'approve_merge',False))
     return LifecyclePlan(ExecutionGraph(root,'native-lifecycle',nodes),binding,permissions,
-                         {'snapshot_only':args.action=='diagnose','recovery_required':not missing and not existing,'candidate_source':b['merge_commit'] if not missing else None,'preparation':'CREATE_REVIEWED_MERGE' if missing else 'MATCHING',
-                          'operation':'continue' if existing else 'admit-reviewed-merge','remote_selected':args.approve_remote,
+                         {'snapshot_only':args.action=='diagnose','recovery_required':not missing and not existing,'candidate_source':b['merge_commit'] if not missing else None,'preparation':('ADVANCE_REVIEWED_SUCCESSOR' if successor.selected(b) else 'CREATE_REVIEWED_MERGE') if missing else 'MATCHING',
+                          'operation':'continue' if existing else 'admit-reviewed-successor' if successor.selected(b) else 'admit-reviewed-merge','remote_selected':args.approve_remote,
                           'ci24_observation_selected':args.ci24},
                          {'required_ci':policy,'ci24':provider,'source':'VERIFIED_PREFLIGHT','package':'VERIFIED_INPUT',
                           'native_local':'PENDING','owner_native':'PENDING','device':'PENDING','release':'PENDING'})
@@ -196,6 +202,8 @@ def execute_merge(args,package):
         rc=3 if policy is None else native._observe_required_ci(repo,runtime,args.session_id,policy,args)
         return rc,{'session':_session(repo,b,args.session_id),'required_ci_exit':rc}
     missing=not repo.exists();primary=_regular_root(args.primary,'primary') if args.primary else None
+    advancing=successor.selected(b)
+    p.require(not advancing or not missing,'reviewed successor requires an existing registered predecessor worktree', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
     p.require(not missing or primary is not None,'missing target requires explicit primary repository', code='PRIMARY_REQUIRED')
     if missing:
         p.require(repo.parent.is_dir(), 'missing target parent directory', code='MERGE_MISSING_TARGET_PARENT_DIRECTORY')
@@ -204,9 +212,20 @@ def execute_merge(args,package):
     p.require(not any(x.is_symlink() for x in (repo,*repo.parents)),'unsafe merge worktree destination', code='MERGE_UNSAFE_MERGE_WORKTREE_DESTINATION')
     read_root=primary if missing else repo
     _base(read_root,b)
-    previous=None if missing else _session_preview(repo,b)
-    if not missing and primary:
-        p.require(candidate_worktree(primary,repo,_pins(b),approved=False)['disposition']=='MATCHING','existing merge worktree is not registered', code='MERGE_EXISTING_MERGE_WORKTREE_IS_NOT_REGISTERED')
+    if advancing:
+        # Continuation can omit --primary after the exact successor is admitted.
+        previous=successor.preview(repo,b)
+        if previous is None:
+            p.require(primary is not None,'reviewed successor requires explicit primary repository', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
+        if primary is not None:
+            predecessor_checkout=successor.checkout(primary,repo,b)
+        else:
+            merge.verify_checkout(repo,b);predecessor_checkout=False
+        p.require(previous is None or not predecessor_checkout,'successor session exists at predecessor checkout', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
+    else:
+        previous=None if missing else _session_preview(repo,b)
+        if not missing and primary:
+            p.require(candidate_worktree(primary,repo,_pins(b),approved=False)['disposition']=='MATCHING','existing merge worktree is not registered', code='MERGE_EXISTING_MERGE_WORKTREE_IS_NOT_REGISTERED')
     with tempfile.TemporaryDirectory(prefix='devtool-merge-carrier-') as temp:
         snapshot=Path(temp)/'source.bundle';snapshot.write_bytes(bundle)
         with merge.reviewed_bundle_objects(read_root,b,snapshot,descriptor['bundle_sha256']) as isolated:
@@ -214,12 +233,13 @@ def execute_merge(args,package):
             p.require(not getattr(args,'merge_after_ci',False) or policy['status']=='REVIEWED_SOURCE',
                       'Guarded merge requires committed required CI policy', code='MERGE_GUARDED_MERGE_REQUIRES_COMMITTED_REQUIRED_CI_POLICY')
             provider=_provider(isolated,b,args.ci24)
-        graph=_graph(args,package,descriptor,missing=missing,existing=previous is not None,policy=policy,provider=provider)
+        graph=_graph(args,package,descriptor,missing=missing or (advancing and previous is None),existing=previous is not None,policy=policy,provider=provider)
         data={'lifecycle_plan':graph.to_dict(),'package_protocol':package.protocol,'reviewed_merge':b,
               'bundle_sha256':descriptor['bundle_sha256'],'runtime':{'commit':args.runtime_commit,'tree':args.runtime_tree},
-              'ci24_provider':provider,'preparation':{'disposition':'CREATE_REVIEWED_MERGE' if missing else 'MATCHING','mutation_performed':False},
+              'ci24_provider':provider,'preparation':{'disposition':'ADVANCE_REVIEWED_SUCCESSOR' if advancing and previous is None else 'CREATE_REVIEWED_MERGE' if missing else 'MATCHING','mutation_performed':False},
               'snapshot_only':action=='diagnose'}
         if action=='diagnose':return 0,data
+        p.require(not advancing or previous is not None or (args.approve_prepare and args.approve_apply and args.approve_recovery),'reviewed successor requires preparation, apply and recovery approvals', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
         p.require(not missing or (args.approve_prepare and args.approve_apply),'missing worktree requires preparation and apply approvals', code='PREPARATION_APPROVAL_REQUIRED')
         p.require(previous is not None or args.approve_apply,'reviewed merge admission requires apply approval', code='MERGE_REVIEWED_MERGE_ADMISSION_REQUIRES_APPLY_APPROVAL')
         p.require(missing or previous is not None or args.approve_recovery,'existing merge without a session requires recovery approval', code='MERGE_EXISTING_MERGE_WITHOUT_A_SESSION_REQUIRES_RECOVERY_APPROVAL')
@@ -231,7 +251,12 @@ def execute_merge(args,package):
             for stage in ('startup','runtime','source'):obs.observed(stage)
             obs.observed('ci-policy',status='blocked' if policy['status']=='UNVERIFIED' else 'succeeded',rc=2 if policy['status']=='UNVERIFIED' else 0)
             p.require(policy['status']!='UNVERIFIED','reviewed required CI policy refused before mutation', code='MERGE_REVIEWED_REQUIRED_CI_POLICY_REFUSED_BEFORE_MUTATION')
-            if missing:
+            admitted=None
+            if advancing and previous is None:
+                with obs.boundary('prepare') as done:
+                    data['preparation']=successor.admit(primary,repo,b,snapshot,descriptor['bundle_sha256'],approved=True)
+                    admitted=data['preparation']['session'];done()
+            elif missing:
                 with obs.boundary('prepare') as done:
                     data['preparation']=merge.prepare(primary,repo,b,snapshot,descriptor['bundle_sha256']);done()
             with obs.boundary('route') as done:
@@ -240,6 +265,8 @@ def execute_merge(args,package):
                 with obs.boundary('continue') as done:
                     record=_session(repo,b,previous['id']);done(metadata={'session_id':record['id']})
                 data['operation']='continued'
+            elif admitted is not None:
+                record=admitted;data['operation']='admitted-reviewed-successor'
             else:
                 record=sessions.start(repo,base=b['base_branch'],head=b['branch'],base_sha=b['base_commit'],reviewed_merge=b)
                 data['operation']='admitted-reviewed-merge'
