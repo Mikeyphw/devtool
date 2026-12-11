@@ -193,27 +193,41 @@ def _client(root: Path) -> tuple[GitHubActionsClient, str]:
 
 
 def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
-               slug: str | None = None) -> dict[str, Any]:
+               slug: str | None = None, candidate_runs=(), share_execution=False) -> dict[str, Any]:
     head, branch = _identity(root)
     if client is None or slug is None:
         client, slug = _client(root)
+    from . import qualification_reservations as reservations
     store = _ci24_store(root, head, branch, slug)
-    with store.locked():
+    with store.locked(wait=reservations.WAIT_SECONDS if share_execution else 0):
+        if _identity(root) != (head, branch):
+            raise GitHubActionsError('CI24 source changed while waiting for execution ownership')
         # Check historical reservation integrity before selecting any provider.
         store.entries()
         provider = ci24_profiles.select(root, head, slug)
         workflow = provider.workflow_for('workflow_dispatch')
+        from .ci24_shard_reuse import config as shard_config
+        reuse_config = shard_config(root, head, provider)
+        if (len(candidate_runs) > 24 or len(set(candidate_runs)) != len(candidate_runs)
+                or not all(receipts.positive(n) for n in candidate_runs)):
+            raise GitHubActionsError('Invalid CI24 candidate run roster')
+        if candidate_runs and reuse_config is None:
+            raise GitHubActionsError('CI24 shard reuse not reviewed for this provider')
+        dispatch_inputs = {'devtool_candidate_runs': ','.join(map(str, candidate_runs))} if candidate_runs else {}
         selected = store.select(event='workflow_dispatch', workflow=workflow)
         previous_failures: list[dict[str, str]] = []
+        existing_execution = False
         if selected is not None:
             previous = selected.row
-            if (previous.get('state') != 'PREFLIGHT_REJECTED'
-                or previous.get('request_id') is not None
-                or previous.get('run_id') is not None):
+            existing_execution = (previous.get('state') != 'PREFLIGHT_REJECTED'
+                                  or previous.get('request_id') is not None
+                                  or previous.get('run_id') is not None)
+            if existing_execution and not share_execution:
                 raise GitHubActionsError('Existing CI24 dispatch receipt for this source; resume or inspect it, NEVER dispatch twice')
-            previous_failures = list(previous.get('preflight_failures') or [])
-            previous_failures.append({'reason': str(previous.get('preflight_error') or ''),
-                                      'source_sha': head})
+            if not existing_execution:
+                previous_failures = list(previous.get('preflight_failures') or [])
+                previous_failures.append({'reason': str(previous.get('preflight_error') or ''),
+                                          'source_sha': head})
         # The new PR lane must be adopted even while its registration is pending.
         # Historical source and explicit main qualification retain manual dispatch.
         if branch != 'main' and provider.pr_workflow:
@@ -229,7 +243,7 @@ def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
         ci24_profiles.bind(root,head,provider)
         # Read-only GitHub and workflow validation first: errors here cannot
         # have dispatched anything. Avoid poisoning a source with a fake receipt.
-        plan = dispatch_workflow(client, slug, workflow, branch, {}, execute=False,
+        plan = dispatch_workflow(client, slug, workflow, branch, dispatch_inputs, execute=False,
                                  expected_source_sha=head)
         if (plan.get('pre_dispatch_sha') != head
             or plan.get('workflow_path') != f'.github/workflows/{workflow}'
@@ -242,6 +256,20 @@ def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
                 raise GitHubActionsError('CI24 dispatch reservation identity changed; no new dispatch')
         if receiver.is_protocol(provider) and plan.get('repository_id') is not None and plan['repository_id'] != provider.binding().get('repository_id'):
             raise GitHubActionsError('CI24 dispatch repository identity differs from reviewed provider')
+        reservation = reservations.manual_identity(store, provider, plan, dispatch_inputs)
+        if existing_execution:
+            def verify_run(raw):
+                if receiver.is_protocol(provider):
+                    receiver.remote_binding(client, provider, root, selected.row, raw)
+            selected, _ = _recover_ci24_dispatch(root, store, selected, client, slug)
+            attached = reservations.attach_manual(selected, reservation, client, slug, verify_run=verify_run)
+            if _identity(root) != (head, branch):
+                raise GitHubActionsError('CI24 source drift during shared attachment')
+            # A locator is not a newly verified observation, even if the
+            # historical row previously held PASS. Native resume is mandatory.
+            return {**_public_ci(selected.row), 'ci_verified': False, 'tree_verified': False,
+                    'qualification_complete': False, 'state': 'SHARED_RUN_ATTACHED' if attached['run_id'] else 'SHARED_EXECUTION_PENDING',
+                    'next_action': 'ci24-resume; native verification required', 'shared_execution': attached}
         # Only main may reuse independently verified prior tree evidence. PR
         # heads always retain the exact-commit CI24 acceptance contract.
         if branch == 'main' and provider.id == ci24_profiles.DEVTOOL.id:
@@ -262,10 +290,22 @@ def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
         if receiver.is_protocol(provider):
             record.update(provider.binding())
             receiver.remote_binding(client,provider,root,record)
+        if candidate_runs:
+            record['candidate_runs'] = list(candidate_runs)
+        if reservation is not None:
+            record['execution_reservation'] = reservation
+            # Persist the exact ACTIONS-02 identity *before* entering the POST
+            # path. A process death after journal publication cannot orphan it.
+            record['reserved_request_id'] = record['request_id'] = uuid.uuid4().hex
         selected = _save(root, head, 'ci24', record, store=store, previous=selected)  # Durable before the POST path.
         try:
-            result = dispatch_workflow(client, slug, workflow, branch, {}, execute=True,
-                                       expected_source_sha=head)
+            request = ({'reserved_request_id': record['reserved_request_id'],
+                        'expected_dispatch_identity': {k: plan[k] for k in ('repository_id', 'workflow_id', 'workflow_path')}}
+                       if 'reserved_request_id' in record else {})
+            result = dispatch_workflow(client, slug, workflow, branch, dispatch_inputs, execute=True,
+                                       expected_source_sha=head, **request)
+            if request and result.get('request_id') != record['reserved_request_id']:
+                raise GitHubActionsError('Dispatch result differs from reserved request; cannot correlate')
             if result.get('pre_dispatch_sha') != head:
                 raise GitHubActionsError('Dispatch result differs from expected source; cannot correlate')
             if (result.get('workflow_path') != f'.github/workflows/{workflow}'
@@ -278,6 +318,9 @@ def ci24_start(root: Path, *, client: GitHubActionsClient | None = None,
         except GitHubDispatchPreflightError as exc:
             # Only this typed error guarantees that no POST took place.
             record.update(state='PREFLIGHT_REJECTED', preflight_error=str(exc))
+            if 'reserved_request_id' in record:
+                record['rejected_request_id'] = record.pop('reserved_request_id')
+                record['request_id'] = None
             _save(root, head, 'ci24', record, store=store, previous=selected)
             raise GitHubActionsError('CI24 pre-dispatch source drift; no POST attempted: ' + str(exc)) from None
         except Exception as exc:
@@ -549,6 +592,26 @@ def _record_ci24_failure(root, head, branch, store, selected, exc, *, observatio
         row = deepcopy(current.row)
         row['last_observation'] = {'id': observation_id or uuid.uuid4().hex, 'status': 'FAILED',
                                    'error_code': _ci24_failure_code(exc), 'run_id': row.get('run_id')}
+        from .ci24_shard_reuse import CI24ShardInvalidation, project_invalidation, project_recovery
+        terminal = getattr(exc, 'terminal_binding', None)
+        if isinstance(exc, CI24ObservationError) and isinstance(terminal, dict):
+            prior = receipts.binding(row)
+            receipts.require(all(k in ('run_id', 'run_attempt', 'repository_id') and receipts.positive(v)
+                                 and prior[k] in (None, v) for k, v in terminal.items()),
+                             'CI24 terminal attempt binding changed')
+            row.update(terminal)
+            row['last_observation']['run_id'] = row['run_id']
+            row['source_tree'] = store.tree
+            if project_recovery(getattr(exc, 'campaign_recovery', None), row) is not None:
+                row['campaign_recovery'] = exc.campaign_recovery
+                row['last_observation']['campaign_recovery_sha256'] = receipts.digest(receipts.canonical(exc.campaign_recovery))
+            from .source_reuse import INVALIDATION_REASONS
+            if getattr(exc, 'recovery_error', None) in INVALIDATION_REASONS:
+                row['last_observation']['campaign_recovery_error'] = exc.recovery_error
+        if isinstance(exc, CI24ShardInvalidation):
+            plan = project_invalidation(exc.plan)
+            if plan is not None:
+                row['last_observation']['invalidation'] = plan
         _save(root, head, 'ci24', row, store=store, previous=current)
     except (GitHubActionsError, OSError, ValueError, RuntimeError):
         # Preserve the primary error, even if receipt storage is unavailable.
@@ -774,7 +837,15 @@ def ci24_adopt_run(root: Path, *, run_id: int, client=None, slug=None):
 def _public_ci(record: dict[str, Any]) -> dict[str, Any]:
     reused = record.get('state') == 'PASS_CI24_TREE_REUSED'
     exact = record['state'] == 'PASS_CI24_VERIFIED'
-    current_failed = (record.get('last_observation') or {}).get('status') == 'FAILED'
+    latest = record.get('last_observation') or {}
+    current_failed = latest.get('status') == 'FAILED'
+    from .ci24_shard_reuse import project_invalidation, project_recovery
+    recovery = project_recovery(record.get('campaign_recovery'), record)
+    # A plan retained from a previous observation is not a fresh verdict.
+    recovery = ({**recovery, 'last_recorded_only': True} if recovery is not None else None)
+    invalidation = (project_invalidation(latest.get('invalidation'))
+                    if current_failed and latest.get('error_code') == 'CI24_SHARD_REUSE_INVALIDATED'
+                    and latest.get('run_id') == record.get('run_id') else None)
     return {'schema': 1, 'workflow': 'CI24', 'source_sha': record['source_sha'],
             'repository': record['repository'], 'run_id': record.get('run_id'),
             'workflow_id': record.get('workflow_id'),
@@ -789,6 +860,8 @@ def _public_ci(record: dict[str, Any]) -> dict[str, Any]:
             'tested_source_sha': (record.get('reused_from') or {}).get('source_sha', record['source_sha']),
             'source_tree': record.get('source_tree'),
             'formal_release_qualified': False,
+            **({'invalidation': invalidation} if invalidation is not None else {}),
+            **({'campaign_recovery': recovery} if recovery is not None else {}),
             'next_action': ('review tree-equivalent source evidence; exact commit/release gates remain separate'
                             if reused else 'g3r-native and g3r-verify' if exact and not current_failed else
                             'ci24-track --pr-number '+str(record['pr_number']) if record['state'] == 'WAITING_PR_RUN' else
@@ -1033,7 +1106,7 @@ def _artifact_visibility(record, run, catalog, expected):
 
 
 def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: dict[str, Any],
-                   identity: int) -> dict[str, Any]:
+                   identity: int, binding_checkpoint=None) -> dict[str, Any]:
     if type(identity) is not int or identity <= 0:
         raise GitHubActionsError('An explicit positive GitHub run ID is required')
     provider=ci24_profiles.select(root,record['source_sha'],slug)
@@ -1073,6 +1146,8 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
     if run['status'] != 'completed':
         if record.get('state') in ('WAITING_ARTIFACTS', 'PASS_CI24_VERIFIED', 'PASS_CI24_TREE_REUSED'):
             raise CI24ObservationError('CI24_RUN_STATE_REFUSED', 'CI24 completed run reverted to nonterminal state')
+        if binding_checkpoint is not None:
+            binding_checkpoint(bound)
         return {'status': 'WAITING_REMOTE', 'run_id': identity, 'run_attempt': bound['run_attempt'],
                 **({'repository_id': bound['repository_id']} if 'repository_id' in bound else {}), 'complete': False}
     if run['conclusion'] != 'success':
@@ -1080,12 +1155,32 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
         allowed = {'failure', 'cancelled', 'timed_out', 'action_required', 'neutral', 'skipped', 'stale', 'startup_failure'}
         if conclusion not in allowed:
             raise CI24ObservationError('CI24_RUN_STATE_REFUSED', 'Invalid CI24 completed run conclusion')
-        raise CI24ObservationError('CI24_REMOTE_RUN_' + conclusion.upper(),
-                                   'GitHub 24-shard run failed: ' + conclusion)
+        failure = CI24ObservationError('CI24_REMOTE_RUN_' + conclusion.upper(),
+                                      'GitHub 24-shard run failed: ' + conclusion)
+        # Freeze the exact observed attempt before a later retry can be
+        # mistaken for the original. Partial evidence is advisory only.
+        failure.terminal_binding = {k: bound[k] for k in ('run_id', 'run_attempt', 'repository_id') if k in bound}
+        if binding_checkpoint is not None:
+            try:
+                binding_checkpoint(bound)
+            except (GitHubActionsError, OSError, ValueError, RuntimeError) as exc:
+                # A terminal provider refusal remains primary if storage fails.
+                # Never fetch recovery evidence without a durable attempt binding.
+                raise failure from exc
+        if generic and event == 'workflow_dispatch':
+            from .ci24_shard_reuse import recover_campaign
+            from .source_reuse import invalidation_reason
+            try:
+                failure.campaign_recovery = recover_campaign(root, client, provider, record, raw_run, run_binding)
+            except (GitHubActionsError, OSError, ValueError, RuntimeError) as exc:
+                failure.recovery_error = invalidation_reason(exc)
+        raise failure
     # Fail closed on re-run ambiguity: the artifacts API can omit run_attempt.
     attempt=run.get('run_attempt')
     if (provider.id!=receiver.PROVIDER and attempt!=1) or type(attempt) is not int or attempt<=0:
         raise GitHubActionsError('Rerun attempt requires an attempt-bound evidence contract; original attempt only')
+    if binding_checkpoint is not None:
+        binding_checkpoint(bound)
     # The same authenticated observation is bound to all downstream artifact
     # checks; no bypass of those checks and no cross-invocation success cache.
     scoped_client = _RunScopedClient(client, slug, identity, raw_run)
@@ -1110,6 +1205,9 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
         job_names.append(name)
     if set(job_names)!=expected_jobs:
         raise GitHubActionsError('CI is missing or duplicating shard/summary jobs')
+    if generic:
+        from .ci24_shard_reuse import verify_campaign_jobs
+        verify_campaign_jobs(root,record['source_sha'],provider,jobs,event)
     presentation.observed(record, run=run, jobs=[j for j in jobs if j.get('name') in expected_jobs])
     catalog = artifact_list(scoped_client, slug, identity)['artifacts']
     checkpoint('artifact-list')
@@ -1178,7 +1276,7 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
     if not registered or not registered.get('archive_verified'):
         raise GitHubActionsError('CI summary archive integrity not proven')
     if generic:
-        evidence=receiver.verify(root,record['source_sha'],provider,run_binding,archive_paths)
+        evidence=receiver.verify(root,record['source_sha'],provider,run_binding,archive_paths,client=client)
     elif provider.id==ci24_profiles.ICERAVEN.id:
         evidence=ci24_profiles.verify_iceraven(root,record['source_sha'],identity,archive_paths)
     elif provider.id==ci24_profiles.HOOKLAB.id:
@@ -1235,6 +1333,10 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
         if _identity(root)!=(record['source_sha'],record['branch']):
             raise GitHubActionsError('CI24 source drift during verification')
     checkpoint('final-remote')
+    if bound.get('repository_id') is not None:
+        from .qualification_trust import guard, reviewed_ci24
+        guard(bound['repository_id'], bound, evidence, verified_archives,
+              reviewed=reviewed_ci24(root,record['source_sha'],provider) if generic else ())
     return {'status': 'PASS_CI24_VERIFIED', 'run_id': identity,
             'run_attempt': attempt, **({'repository_id': bound['repository_id']} if 'repository_id' in bound else {}), 'jobs_verified': len(job_names), 'shards_verified': 24,
             'artifact_metadata_verified': len(catalog), 'artifact_archives_verified': len(verified_archives),
@@ -1248,6 +1350,12 @@ def _ci24_evaluate(client: GitHubActionsClient, slug: str, root: Path, record: d
 
 def _ci24_failure_code(exc: BaseException) -> str:
     """Bounded actionable classification; never persist provider text or secrets."""
+    from .ci24_shard_reuse import CI24ShardInvalidation
+    from .source_reuse import ReuseInvalidation
+    if isinstance(exc, ReuseInvalidation) and exc.reason in ('EVIDENCE_REVOKED', 'TRUST_UNVERIFIABLE'):
+        return 'CI24_' + exc.reason
+    if isinstance(exc, CI24ShardInvalidation):
+        return 'CI24_SHARD_REUSE_INVALIDATED'
     if isinstance(exc, CI24ObservationError):
         return exc.code
     if isinstance(exc, GitHubGatewayReadUnavailable):
@@ -1301,6 +1409,28 @@ def _ci24_failure_code(exc: BaseException) -> str:
     return 'CI24_NATIVE_EVIDENCE_REFUSED'
 
 
+def _recover_ci24_dispatch(root, store, selected, client, slug):
+    from . import qualification_reservations as reservations
+    record = selected.row
+    if record.get('reserved_request_id') is None or record.get('run_id') is not None:
+        return selected, None
+    provider = ci24_profiles.select(root, store.head, slug)
+    ci24_profiles.bind(root, store.head, provider)
+    def verify_run(raw):
+        if receiver.is_protocol(provider):
+            receiver.remote_binding(client, provider, root, record, raw)
+    recovered = reservations.recover_manual(selected, store, provider, client, slug, verify_run=verify_run)
+    if _identity(root) != (store.head, store.branch):
+        raise GitHubActionsError('CI24 source drift during dispatch recovery')
+    if recovered is not None and recovered['state'] == 'RECOVERED_CORRELATED':
+        row = {**record, 'state': 'DISPATCHED_UNOBSERVED', 'run_id': recovered['run_id'],
+               'run_attempt': recovered['run_attempt'], 'run_correlated': True,
+               'dispatch_recovery': {'state': recovered['state'], 'request_id': record['request_id'],
+                                     'run_id': recovered['run_id'], 'run_attempt': recovered['run_attempt']}}
+        selected = _save(root, store.head, 'ci24', row, store=store, previous=selected)
+    return selected, recovered
+
+
 def ci24_resume(root: Path, *, explicit_run_id: int | None = None, pr_number: int | None = None,
                 client: GitHubActionsClient | None = None, slug: str | None = None) -> dict[str, Any]:
     head, branch = _identity(root)
@@ -1328,10 +1458,17 @@ def ci24_resume(root: Path, *, explicit_run_id: int | None = None, pr_number: in
                                 pr_number=pr_number, run_id=explicit_run_id)
         if selected is None:
             raise GitHubActionsError('No saved ci24 receipt for current source/context')
-        record = selected.row
         observation_id = uuid.uuid4().hex
-        original = record.get('run_id')
         try:
+            selected, recovery = _recover_ci24_dispatch(root, store, selected, client, slug)
+            record = selected.row
+            original = record.get('run_id')
+            if recovery is not None and original is None and explicit_run_id is None:
+                # Missing/uncertain response is not a failed remote run, and
+                # neither a fresh observation nor permission to send a POST.
+                return {**_public_ci(record), 'qualification_complete': False,
+                        'qualification_status': 'pending-dispatch-reconciliation',
+                        'dispatch_recovery': recovery}
             if explicit_run_id is not None and original is not None and explicit_run_id != original:
                 raise GitHubActionsError('Run ID contradicts correlated dispatch receipt')
             if record.get('state') == 'DISPATCH_OUTCOME_UNKNOWN' and not record.get('workflow_id'):
@@ -1342,9 +1479,24 @@ def ci24_resume(root: Path, *, explicit_run_id: int | None = None, pr_number: in
             if rid is None:
                 raise GitHubActionsError('GitHub 204 dispatch was uncorrelated; specify DEVTOOL_CI24_RUN_ID explicitly; do not guess or redispatch')
             # The native verifier owns every source/run/artifact check.
+            def persist_first_attempt(bound):
+                nonlocal selected, record
+                ids = {k: bound[k] for k in ('run_id', 'run_attempt', 'repository_id') if k in bound}
+                if all(record.get(k) == v for k, v in ids.items()):
+                    return
+                if _identity(root) != (head, branch):
+                    raise GitHubActionsError('CI24 source drift before attempt checkpoint')
+                row = deepcopy(record)
+                row.update(ids, source_tree=store.tree,
+                           selected_uncorrelated=not bool(row.get('run_correlated')),
+                           last_observation={'id': observation_id, 'status': 'PENDING',
+                                             'error_code': None, 'run_id': ids['run_id']})
+                selected = _save(root, head, 'ci24', row, store=store, previous=selected)
+                record = selected.row
+
             reused = record.get('state') == 'PASS_CI24_TREE_REUSED'
             outcome = (_ci24_revalidate_tree(root, client, slug, head, record, rid) if reused
-                       else _ci24_evaluate(client, slug, root, record, rid))
+                       else _ci24_evaluate(client, slug, root, record, rid, persist_first_attempt))
         except (GitHubActionsError, OSError, ValueError, RuntimeError) as exc:
             # Keep the previous successful observation and dispatch identity intact.
             # A failed fresh read is not WAITING_REMOTE and not fresh qualification.
@@ -1388,6 +1540,11 @@ def _observe_ci24(step, *, checks, interval, pending_message):
     for check in range(checks):
         try:
             result = step()
+        except receipts.OperationActive:
+            if check + 1 >= checks:
+                raise
+            message = 'CI24 native observer active; waiting to attach, no dispatch'
+            delay = interval
         except GitHubGatewayReadUnavailable:
             consecutive_gateway_failures += 1
             if check + 1 >= checks or consecutive_gateway_failures >= 3:
@@ -1458,12 +1615,17 @@ def ci24_track(root: Path, *, approved: bool, explicit_run_id: int | None = None
     if record is None or record.get('state') == 'PREFLIGHT_REJECTED':
         if not approved or explicit_run_id is not None:
             raise GitHubActionsError('Explicit CI24 dispatch approval required; no run guessed')
-        record = ci24_start(root, **scoped('actions_dispatch'))
+        record = ci24_start(root, share_execution=True, **scoped('actions_dispatch'))
     rid = record.get('run_id') or explicit_run_id
     if rid is None:
         selected = _ci24_lookup(root, head, slug=slug, branch=branch, event='workflow_dispatch')
         if selected is None:
             raise GitHubActionsError('No saved CI24 dispatch receipt')
+        if selected.row.get('reserved_request_id') is not None:
+            # Use the same observer and receipt lock; no dispatch capability.
+            observation = scoped('actions_read')
+            return _observe_ci24(lambda: ci24_resume(root, **observation), checks=checks, interval=interval,
+                                 pending_message='CI24 dispatch reconciliation pending; no redispatch')
         pending = {**_public_ci(selected.row), 'qualification_complete':False,
                    'qualification_status':'pending-explicit-run-id'}
         presentation.observed(record, receipt=pending)
@@ -1760,6 +1922,15 @@ def qualify_status(root: Path) -> dict[str, Any]:
                 state['ci24_last_observation'] = {'id': latest['id'], 'status': latest['status'],
                     'error_code': error if isinstance(error, str) and re.fullmatch(r'CI24_[A-Z0-9_]{1,70}', error) else None,
                     'run_id': latest.get('run_id') if type(latest.get('run_id')) is int and latest['run_id'] > 0 else None}
+                plan = _public_ci(receipt).get('invalidation')
+                if plan is not None:
+                    state['ci24_last_observation']['invalidation'] = plan
+                recovery = _public_ci(receipt).get('campaign_recovery')
+                if recovery is not None:
+                    state['ci24_campaign_recovery'] = recovery
+                from .source_reuse import INVALIDATION_REASONS
+                if latest.get('campaign_recovery_error') in INVALIDATION_REASONS:
+                    state['ci24_last_observation']['campaign_recovery_error'] = latest['campaign_recovery_error']
     state['automated_milestone_last_recorded'] = (state['ci24'] == 'PASS_CI24_VERIFIED'
                                                    and state['g3r'] == 'PASS_G3R_VERIFIED')
     return state
@@ -1874,6 +2045,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--run-id', type=int, default=None, help='Explicit CI run identity (never guessed)')
     ap.add_argument('--pr-number', type=int, default=None, help='Adopt automatic exact-head PR CI24 (read only)')
     ap.add_argument('--approve-dispatch',action='store_true')
+    ap.add_argument('--share-execution',action='store_true', help='Attach only to an equivalent native CI24 dispatch reservation')
+    ap.add_argument('--candidate-run', type=int, action='append', default=[], help='Explicit original CI24 shard evidence run (reviewed ci24-start only)')
     ap.add_argument('--review',type=Path)
     ap.add_argument('--review-sha256')
     ap.add_argument('--approve-policy',action='store_true')
@@ -1881,6 +2054,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument('--interval',type=int,default=15)
     ap.add_argument('--candidate',type=Path,default=None,help='G3R evidence archive')
     args = ap.parse_args(argv)
+    if args.share_execution and (args.command != 'ci24-start' or not args.approve_dispatch):
+        ap.error('--share-execution requires ci24-start and --approve-dispatch')
+    if args.candidate_run and (args.command != 'ci24-start' or not args.approve_dispatch):
+        ap.error('--candidate-run requires ci24-start and --approve-dispatch')
     if args.pr_number is not None and args.command not in ('ci24-track', 'ci24-resume'):
         ap.error('--pr-number is valid only for ci24-track and ci24-resume')
     if args.command=='ci24-policy-admit':
@@ -1919,7 +2096,7 @@ def main(argv: list[str] | None = None) -> int:
                 slug=resolve_repository('',root);client=make_app_client(slug,'checks_evidence')
             else:client,slug=_client(root)
             output=receiver.admit(root,source,slug,client,args.review,args.review_sha256,approved=args.approve_policy)
-        elif args.command == 'ci24-start': output = ci24_start(root, **kwargs)
+        elif args.command == 'ci24-start': output = ci24_start(root, candidate_runs=args.candidate_run, **({'share_execution': True} if args.share_execution else {}), **kwargs)
         elif args.command == 'ci24-resume': output = ci24_resume(root, explicit_run_id=run_id, pr_number=args.pr_number, **kwargs)
         elif args.command == 'ci24-track':
             from .delivery_rich import terminal_rich_enabled

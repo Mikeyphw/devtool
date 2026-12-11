@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import stat
 import uuid
+from time import monotonic, sleep
 
 from .actions_dispatch import _durable_record
 from . import host_file_lock as fcntl
@@ -31,6 +32,10 @@ LEGACY_DIR = re.compile(r'[a-f0-9]{20}\Z')
 MAX_BYTES = 512 * 1024
 MAX_CONTEXTS = 512
 MAX_LEGACY_DIRS = 4096
+
+
+class OperationActive(GitHubActionsError):
+    """A live native observer owns the receipt; retry observation only."""
 
 
 def require(ok, message):
@@ -112,6 +117,10 @@ def context(record, tree):
 
 
 def binding(record):
+    reserved = record.get('reserved_request_id')
+    require(reserved is None or (isinstance(reserved, str) and re.fullmatch(r'[a-f0-9]{32}', reserved)
+            and record.get('request_id') == reserved and record.get('event') == 'workflow_dispatch'),
+            'Invalid CI24 reserved dispatch request')
     verification = record.get('verification') or {}
     handoff = record.get('required_ci_handoff') or {}
     require(isinstance(verification, dict) and isinstance(handoff, dict), 'Invalid CI24 receipt evidence')
@@ -288,7 +297,7 @@ class Store:
         return rows[0] if rows else None
 
     @contextmanager
-    def _scope_lock(self, base):
+    def _scope_lock(self, base, deadline):
         self._scope_ready(base, create=True)
         path = self._scope(base) / '.operation.lock'
         fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | getattr(os, 'O_NOFOLLOW', 0), 0o600)
@@ -298,10 +307,14 @@ class Store:
                     and info.st_nlink == 1 and not info.st_mode & 0o077
                     and (info.st_dev, info.st_ino) == (current.st_dev, current.st_ino),
                     'Unsafe CI24 operation lock')
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise GitHubActionsError('CI24 receipt operation active; inspect before resume') from exc
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError as exc:
+                    if monotonic() >= deadline:
+                        raise OperationActive('CI24 receipt operation active; inspect before resume') from exc
+                    sleep(min(0.05, max(0, deadline - monotonic())))
             yield
         finally:
             os.close(fd)
@@ -355,13 +368,15 @@ class Store:
             self._remove_compat_lock(path, raw)
 
     @contextmanager
-    def locked(self):
+    def locked(self, *, wait=0):
         # Kernel locks release on process exit. Keep their inode stable and
         # serialize every repository/source context across known state roots.
         # Compatibility locks protect the historical per-worktree writers.
+        require(type(wait) is int and 0 <= wait <= 30, 'Invalid CI24 lock wait bound')
+        deadline = monotonic() + wait
         with ExitStack() as stack:
             for base in sorted(self.roots, key=str):
-                stack.enter_context(self._scope_lock(base))
+                stack.enter_context(self._scope_lock(base, deadline))
             paths = list(self._legacy_paths())
             current = {base / 'qualification-workflows' / digest(str(self.root).encode())[:20] / (self.head + '-ci24.json')
                        for base in self.roots}
@@ -402,6 +417,24 @@ class Store:
             old = binding(current.row)
             require(all(value is None or ids[k] == value for k, value in old.items()),
                     'CI24 receipt exact run/attempt/workflow/repository binding conflict; no rebind')
+            reserved = current.row.get('reserved_request_id')
+            if reserved is None and row.get('reserved_request_id') is not None:
+                require(current.row.get('state') == 'PREFLIGHT_REJECTED'
+                        and current.row.get('request_id') is None and old['run_id'] is None,
+                        'CI24 cannot retrofit a dispatch request into a historical reservation')
+            if reserved is not None:
+                rejected = (row.get('state') == 'PREFLIGHT_REJECTED'
+                            and row.get('rejected_request_id') == reserved
+                            and row.get('request_id') is None and ids['run_id'] is None)
+                require(rejected or (row.get('reserved_request_id') == reserved
+                                     and row.get('request_id') == reserved),
+                        'CI24 reserved dispatch request changed; no rebind')
+            prior_reservation = current.row.get('execution_reservation')
+            if prior_reservation is not None and not (
+                    current.row.get('state') == 'PREFLIGHT_REJECTED'
+                    and current.row.get('request_id') is None and current.row.get('run_id') is None):
+                require(row.get('execution_reservation') == prior_reservation,
+                        'CI24 execution reservation changed; no rebind')
             refs = current.legacy
             aliases = current.retained_aliases or {}
             if current.canonical:

@@ -649,6 +649,11 @@ def run_native(args, p: package.Package, raw: bytes, *, transcript=None, invocat
         package.require("MERGE_SCHEMA = 'devtool.launcher-reviewed-merge.v1'" in
                         _git(runtime,'show',attested.commit+':devtool/launcher_v4_package.py'),
                         'native reviewed merge protocol unavailable; no fallback', code='RUNTIME_NATIVE_REVIEWED_MERGE_PROTOCOL_UNAVAILABLE_NO_FALLBACK')
+        if m['binding']['schema']==package.MERGE_SUCCESSOR_SCHEMA:
+            package.require('devtool/reviewed_merge_successor.py' in blobs and 'devtool/reviewed_successor_push.py' in blobs and
+                            'MERGE_SUCCESSOR_SCHEMA = '+repr(package.MERGE_SUCCESSOR_SCHEMA) in
+                            _git(runtime,'show',attested.commit+':devtool/launcher_v4_package.py'),
+                            'native reviewed successor protocol unavailable; no fallback', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
     else:
         _, payload = p.native(args.entry)
         payload_bytes = sum(map(len,payload.values()))

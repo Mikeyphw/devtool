@@ -66,6 +66,9 @@ def verify_objects(repo: Path, binding: dict) -> None:
     raw = _git(repo, 'cat-file', '-p', m['merge_commit']).split('\n\n', 1)[0].splitlines()
     p.require([line[7:] for line in raw if line.startswith('parent ')]
               == [m['base_commit'], m['upstream_commit']], 'raw merge parent identity differs', code='MERGE_PROOF_RAW_MERGE_PARENT_IDENTITY_DIFFERS')
+    if m['schema'] == p.MERGE_SUCCESSOR_SCHEMA:
+        from .milestone_ledger import reviewed_successor_continuity
+        reviewed_successor_continuity(repo,m)
 
 
 @contextmanager
@@ -101,6 +104,25 @@ def reviewed_bundle_objects(root: Path, binding: dict, bundle: Path, digest: str
         yield isolated
 
 
+def import_successor_objects(root: Path, binding: dict, bundle: Path, digest: str) -> None:
+    """Import only the independently checked Git object bundle, never refs."""
+    from .reviewed_merge_successor import selected
+    m = normalize(binding)
+    p.require(selected(m), 'explicit reviewed successor required', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
+    raw = p.pinned_read(bundle, digest, limit=p.MAX_MEMBER)
+    with tempfile.TemporaryDirectory(prefix='devtool-successor-import-') as directory:
+        snapshot = Path(directory)/'source.bundle'
+        snapshot.write_bytes(raw)
+        with reviewed_bundle_objects(root, m, snapshot, digest):
+            pass
+        expected = m['merge_commit']+' refs/heads/'+m['branch']
+        with SingleRunLock(root, command='native-reviewed-successor-import', run_id=uuid4().hex):
+            _git(root, 'bundle', 'verify', str(snapshot), timeout=90)
+            p.require(_git(root, 'bundle', 'unbundle', str(snapshot), timeout=180) == expected,
+                      'reviewed successor imported bundle head differs', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
+            verify_objects(root, m)
+
+
 def prepare(repo: Path, destination: Path, binding: dict, bundle: Path, digest: str) -> dict:
     """Import an exact Git object bundle, then use native worktree preparation.
 
@@ -108,9 +130,17 @@ def prepare(repo: Path, destination: Path, binding: dict, bundle: Path, digest: 
     The native repository lock protects object import and native preparation
     independently reconciles an already-created feature worktree after a crash.
     """
-    m = normalize(binding)
-    root = _regular_root(repo, 'merge source repository')
+    from .qualification_reservations import output_lock
     destination = canonical_host_path(destination)
+    with output_lock(destination):
+        return _prepare(repo, destination, binding, bundle, digest)
+
+
+def _prepare(repo: Path, destination: Path, binding: dict, bundle: Path, digest: str) -> dict:
+    m = normalize(binding)
+    from .reviewed_merge_successor import selected
+    p.require(not selected(m), 'reviewed successor requires unified native lifecycle', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
+    root = _regular_root(repo, 'merge source repository')
     actual = identity(root, clean=False, branch_required=False)
     p.require(actual['repository'].casefold() == m['repository'].casefold(), 'merge source origin differs', code='MERGE_PROOF_MERGE_SOURCE_ORIGIN_DIFFERS')
     p.require(separate(root, destination) and destination.parent.is_dir() and not any(

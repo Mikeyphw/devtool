@@ -187,9 +187,17 @@ def ci24_display(*, repository, source_sha, pr_number=None, session_id=None):
                 snapshot.pop('receipt_state', None)
                 snapshot.pop('archive_progress', None)
                 snapshot.pop('provider_conclusion', None)
+                for key in tuple(snapshot):
+                    if key.startswith('efficiency_'):
+                        snapshot.pop(key, None)
                 snapshot['exact_verified'] = False
                 candidate_verified = False
                 view._ci24_rows = []
+            if 'receipt_state' in data:
+                # Every new receipt supersedes every earlier telemetry projection.
+                for key in tuple(snapshot):
+                    if key.startswith('efficiency_'):
+                        snapshot.pop(key, None)
             snapshot.update({k: v for k, v in data.items() if k not in ('jobs', 'repository', 'archives') and v is not None})
             snapshot['session_id'] = session_id
             if 'exact_verified' in data:
@@ -224,6 +232,9 @@ def ci24_display(*, repository, source_sha, pr_number=None, session_id=None):
         with view._state_lock:
             snapshot['exact_verified'] = False
             snapshot['receipt_state'] = 'OBSERVATION_INTERRUPTED_OR_FAILED'
+            for key in tuple(snapshot):
+                if key.startswith('efficiency_'):
+                    snapshot.pop(key, None)
         view._refresh()
         raise
     finally:

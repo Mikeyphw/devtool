@@ -830,7 +830,13 @@ def build_live_view(kind: str, source: Mapping[str, Any], *, width: int = 80,
         for key, label in (('source_sha','CI24 source'),('pr_number','CI24 PR'),('run_id','CI24 run'),
                            ('attempt','CI24 attempt'),('workflow_id','CI24 workflow'),
                            ('provider_state','CI24 provider state'),('provider_conclusion','CI24 provider conclusion'),
-                           ('archive_progress','CI24 archive bytes verified'),('receipt_state','CI24 native receipt')):
+                           ('archive_progress','CI24 archive bytes verified'),('receipt_state','CI24 native receipt'),
+                           ('efficiency_status','QRE observation status'),
+                           ('efficiency_summary','QRE efficiency (observed)'),
+                           ('efficiency_reasons','QRE invalidation reasons'),
+                           ('efficiency_provenance','QRE provenance'),
+                           ('efficiency_savings','QRE estimated savings'),
+                           ('efficiency_overhead','QRE verification overhead')):
             if ci24_observation.get(key) is not None:
                 proof.append(_row(label, ci24_observation[key]))
         verified = ci24_observation.get('exact_verified') is True

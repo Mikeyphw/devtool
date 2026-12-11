@@ -165,6 +165,10 @@ def author_reviewed_merge(repo: Path, runtime: Path, config: dict, binding: dict
     p.require(rt.commit==config['runtime_commit'] and rt.tree==config['runtime_tree'],'reviewed runtime differs')
     p.require(_git(runtime,'show',rt.commit+':devtool/launcher_v4_package.py').find("MERGE_SCHEMA = 'devtool.launcher-reviewed-merge.v1'")>=0,
               'runtime lacks reviewed merge carrier support')
+    if binding['schema']==p.MERGE_SUCCESSOR_SCHEMA:
+        p.require('MERGE_SUCCESSOR_SCHEMA = ' + repr(p.MERGE_SUCCESSOR_SCHEMA) in
+                  _git(runtime,'show',rt.commit+':devtool/launcher_v4_package.py'),
+                  'runtime lacks explicit reviewed successor support')
     raw=p.pinned_read(bundle,digest,limit=p.MAX_MEMBER)
     # Independently prove the complete Git graph and the advertised branch.
     with reviewed_bundle_objects(repo,binding,bundle,digest):

@@ -331,8 +331,14 @@ def local_head_for_dispatch(root: Path) -> str:
 def dispatch_workflow(client: GitHubActionsClient, slug: str, workflow_id: str, ref: str,
                        inputs: dict[str,str], *, execute: bool, state_root: Path | None=None,
                        expected_source_sha: str | None = None,
-                       resume_if_existing: bool = False) -> dict[str, Any]:
+                       resume_if_existing: bool = False,
+                       reserved_request_id: str | None = None,
+                       expected_dispatch_identity: dict[str, Any] | None = None) -> dict[str, Any]:
 
+    if reserved_request_id is not None and (not execute or resume_if_existing
+            or not isinstance(reserved_request_id, str)
+            or not re.fullmatch(r'[a-f0-9]{32}', reserved_request_id)):
+        raise GitHubActionsError('Invalid reserved dispatch request identity')
     slug = _slug(slug)
     ref = _ref(ref)
     if execute and not client._token:
@@ -372,6 +378,13 @@ def dispatch_workflow(client: GitHubActionsClient, slug: str, workflow_id: str, 
                  "repository_push_hint": repo.get("permissions", {}).get("push"),
                  "actions_write_permission": "not-independently-verifiable",
                  "authoritative_check": "GitHub dispatch POST (only with --yes)"}}
+    if expected_dispatch_identity is not None:
+        keys = {'repository_id', 'workflow_id', 'workflow_path'}
+        if (not execute or reserved_request_id is None or not isinstance(expected_dispatch_identity, dict)
+                or set(expected_dispatch_identity) != keys
+                or any(type(expected_dispatch_identity[k]) is not type(summary[k])
+                       or expected_dispatch_identity[k] != summary[k] for k in keys)):
+            raise GitHubDispatchPreflightError('Remote dispatch identity differs from the reserved route; no dispatch attempted')
     digest=_inputs_digest(inputs)
     folder=state_root if state_root is not None else _state_root()
     def _existing() -> dict[str,Any] | None:
@@ -403,12 +416,17 @@ def dispatch_workflow(client: GitHubActionsClient, slug: str, workflow_id: str, 
                 return existing
             raise GitHubActionsError(
                 'Matching dispatch receipt already exists; explicitly resume it, no second POST')
-        return _dispatch_checked(client,slug,ref,inputs,summary,folder,digest)
+        identity = reserved_request_id or uuid.uuid4().hex
+        # The caller's durable slot may allocate the request before this POST.
+        # Never overwrite a request, including a rejected or foreign journal.
+        roots = (folder,) if state_root is not None else _state_roots()
+        if any(os.path.lexists(root / (identity + '.json')) for root in roots):
+            raise GitHubActionsError('Reserved dispatch request already exists; inspect, no second POST')
+        return _dispatch_checked(client,slug,ref,inputs,summary,folder,digest,identity)
 
 
 def _dispatch_checked(client:GitHubActionsClient,slug:str,ref:str,inputs:dict[str,str],
-                      summary:Mapping[str,Any],folder:Path,digest:str)->dict[str,Any]:
-    identity=uuid.uuid4().hex
+                      summary:Mapping[str,Any],folder:Path,digest:str,identity:str)->dict[str,Any]:
     location=folder/(identity+".json")
     obj={"schema":1,"request_id":identity,"created_at":datetime.now(timezone.utc).isoformat(),
          "state":"dispatch-outcome-unknown","run_id":None,"inputs_sha256":digest,**summary}

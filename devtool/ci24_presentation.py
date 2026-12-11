@@ -50,6 +50,14 @@ def observed(record, *, run=None, jobs=None, archives=None, receipt=None):
                                            type(receipt.get('run_id')) is int and receipt['run_id'] > 0 and
                                            proof.get('run_id') == receipt['run_id'] and
                                            type(proof.get('run_attempt')) is int and proof['run_attempt'] > 0))
+        if receipt is not None and receipt.get('workflow') == 'CI24':
+            # QRE11 is presentation only: a malformed optional diagnostic must
+            # never discard a native receipt observation or affect its verdict.
+            try:
+                from .qualification_efficiency import ci24_report, display_details
+                payload.update(display_details(ci24_report(receipt)))
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                payload['efficiency_status'] = 'Telemetry unavailable'
         callback(payload)
     except Exception:
         # Presentation cannot cause a retry, change a receipt, or fail a native read.

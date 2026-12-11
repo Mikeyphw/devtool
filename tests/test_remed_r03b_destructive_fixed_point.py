@@ -82,6 +82,7 @@ CLASSIFIED_FILES: dict[str, str] = {
 # removed destructive call requires fresh review, without freezing unrelated
 # lines or resurrecting historical source SHA assertions.
 NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
+    'devtool/qualification_retention.py': ('path.unlink()',),
     'devtool/reservations.py': ('Path(name).unlink(missing_ok=True)',),
     'devtool/run_store.py': ('tmp.unlink(missing_ok=True)',),
     'devtool/recovery/engine.py': (
@@ -93,6 +94,18 @@ NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
         'tmp.unlink()',
         'if dst.is_file() and not dst.is_symlink():dst.unlink()',
         'dst.unlink()',
+    ),
+    # QRE01-QRE10 HF01: exact reviewed cleanup/projection expressions only.
+    'devtool/ci24_shard_reuse.py': ('shutil.rmtree(output)',),
+    'devtool/release_reuse.py': ('shutil.rmtree(destination)',),
+    'devtool/source_reuse.py': (
+        'child.unlink()',
+        'shutil.rmtree(output.parent)',
+        'shutil.rmtree(destination)',
+        'path.unlink()',
+        'shutil.rmtree(path)',
+        'path.unlink()',
+        'shutil.rmtree(staging); staging.mkdir(mode=0o700)',
     ),
     # Current verified production callsites. Preserve expression-level counting:
     # a new deletion within any of these modules must trigger fresh review.
@@ -161,6 +174,22 @@ NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
                                'if os.path.exists(name): os.unlink(name)')}
 
 NEW_REVIEWED_RATIONALES: dict[str, str] = {
+    'devtool/qualification_retention.py': 'Exclusive private retention staging only, with device/inode, single-link and regular-file identity rechecked. Never prune retained archives, release holds, observations or historical evidence.',
+    'devtool/ci24_shard_reuse.py': 'Shard publication reserves an absent output directory with exclusive mkdir after '
+                               'source, parent and destination checks. On failed publication, remove only that new '
+                               'directory; existing shard receipts and unrelated output are not cleanup targets. '
+                               'Classification assumes the reviewed trusted parent and is not race-safety proof.',
+    'devtool/release_reuse.py': 'Release preparation checks a clean reviewed source, signing binding and an absent '
+                               'external destination, then reserves that directory exclusively. Failure rolls back '
+                               'only this attempted preparation, not prior releases or signing state. The trusted '
+                               'parent assumption is not a blanket deletion or race-safety waiver.',
+    'devtool/source_reuse.py': 'The seven expressions cover four owned staging boundaries: empty private artifact '
+                              'extraction (remove partial files), exclusive new publication directory (rollback), '
+                              'fresh dependency directory (failed staging), and disposable exported source '
+                              'snapshot projection (excluded symlink, directory or file). The final expression '
+                              'resets only the private hosted payload directory before fresh fallback. No checkout, '
+                              'historical receipt, existing destination or release GC authority is granted. '
+                              'Path-based cleanup assumes trusted staging/parent ownership; not race-safety proof.',
     'devtool/reservations.py': 'Under the stable worktree coordinator lock, delete only the exclusive mkstemp used to publish the state-root index. No removal of a reservation, coordinator inode, or journal is authorized. The private directory and lock establish the publication boundary.',
     'devtool/run_store.py': 'Under the canonical catalog write lock, clean only the exclusive mkstemp for the attempted catalog replacement. Never delete RUN records, receipts, catalog authority, or the coordinator lock inode. The classification covers this exact expression only.',
     'devtool/recovery/engine.py': 'The native recovery engine operates only on an explicitly scoped, independently backed-up recovery session. These eight local unlink callsites clean exclusive atomic-write/download/bundle staging or invalid downloaded backup objects; they are not blanket repository garbage collection or remote deletion authority. Remote recreation and destructive operations retain separate engine authorization, identity, independent-backup, and durable-journal gates. Path-based cleanup still requires separate race-safety review; this record classifies exact expressions only.',

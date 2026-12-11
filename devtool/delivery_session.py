@@ -121,6 +121,25 @@ def _path(state_root: Path, identity: str) -> Path:
 def _write(path: Path, record: dict[str, Any]) -> None:
     if path.is_symlink():
         raise DeliverySessionError("Delivery journal is a symlink", code='DELIVERY_DELIVERY_JOURNAL_IS_A_SYMLINK')
+    if path.exists():
+        # An admitted successor pins the complete predecessor journal. Old
+        # callbacks must not mutate its receipt after the source generation ends.
+        from .xdg import state_roots
+        folders = {path.parent, *(root/'delivery'/'sessions' for root in state_roots())}
+        count = 0
+        for folder in folders:
+            if not folder.exists() and not folder.is_symlink():
+                continue
+            _directory(folder, create=False)
+            for candidate in folder.glob('*.json'):
+                count += 1
+                if count > 1024:
+                    raise DeliverySessionError('Reviewed successor session inventory exceeds bound', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
+                if candidate == path:
+                    continue
+                linked = _read(candidate).get('reviewed_predecessor')
+                if isinstance(linked, dict) and linked.get('session_id') == path.stem:
+                    raise DeliverySessionError('Historical predecessor journal is sealed by reviewed successor', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
     document = dict(record)
     document.pop("integrity_sha256", None)
     document["integrity_sha256"] = _digest(document)
@@ -317,6 +336,10 @@ def start(repo: Path, *, base: str = "main", head: str | None = None,
     inspected = plan(repo, base=base, head=head, overlay=overlay,
                      base_repository=base_repository, head_repository=head_repository,
                      base_sha=base_sha, reviewed_merge=reviewed_merge)
+    if reviewed_merge is not None:
+        from .launcher_v4_package import MERGE_SUCCESSOR_SCHEMA
+        if inspected['reviewed_merge']['schema'] == MERGE_SUCCESSOR_SCHEMA:
+            raise DeliverySessionError('Reviewed successor requires atomic native reconciliation, not ordinary session start', code='DELIVERY_SUCCESSOR_NATIVE_RECONCILIATION_REQUIRED')
     folder = _state_root(state_root)
     with _locked(folder):
         if reviewed_merge is not None:
@@ -326,25 +349,29 @@ def start(repo: Path, *, base: str = "main", head: str | None = None,
             existing = _reviewed_merge_session(folder, inspected, state_root=state_root)
             if existing is not None:
                 return _public(existing)
-        identity = uuid.uuid4().hex
-        path = _path(folder, identity)
+        record = _new_session_record(inspected)
+        path = _path(folder, record['id'])
         if path.exists() or path.is_symlink():
-            raise DeliverySessionError("Delivery session ID collision", code='DELIVERY_DELIVERY_SESSION_ID_COLLISION')
-        now = _utc()
-        record = {"schema": _SCHEMA, "id": identity, "created_at": now, "updated_at": now,
-                  "stage": "PLANNED", "repo_root": inspected["repo_root"],
-                  "git_dir": inspected["git_dir"], "repository": inspected["repository"],
-                  "head": inspected["head"], "base": inspected["base"],
-                  "head_repository": inspected["head_repository"],
-                  "base_repository": inspected["base_repository"],
-                  "base_sha": inspected["base_sha"],
-                  "head_sha": inspected["head_sha"], "overlay": inspected["overlay"],
-                  "intents": [], "events": [{"kind": "session_started", "at": now, "stage": "PLANNED"}],
-                  "remote_verified": False, "release_qualified": False}
-        if reviewed_merge is not None:
-            record['reviewed_merge'] = inspected['reviewed_merge']
+            raise DeliverySessionError('Delivery session ID collision', code='DELIVERY_DELIVERY_SESSION_ID_COLLISION')
         _write(path, record)
     return _public(record)
+
+
+def _new_session_record(inspected: Mapping[str, Any]) -> dict[str, Any]:
+    """Construct a fresh source-bound generation, never inherit old verdicts."""
+    now = _utc()
+    record = {"schema": _SCHEMA, "id": uuid.uuid4().hex, "created_at": now, "updated_at": now,
+              "stage": "PLANNED", "repo_root": inspected["repo_root"],
+              "git_dir": inspected["git_dir"], "repository": inspected["repository"],
+              "head": inspected["head"], "base": inspected["base"],
+              "head_repository": inspected["head_repository"],
+              "base_repository": inspected["base_repository"], "base_sha": inspected["base_sha"],
+              "head_sha": inspected["head_sha"], "overlay": inspected["overlay"],
+              "intents": [], "events": [{"kind": "session_started", "at": now, "stage": "PLANNED"}],
+              "remote_verified": False, "release_qualified": False}
+    if 'reviewed_merge' in inspected:
+        record['reviewed_merge'] = inspected['reviewed_merge']
+    return record
 
 
 def _reviewed_merge_session(folder: Path, inspected: Mapping[str, Any], *, state_root: Path | None):
@@ -393,7 +420,7 @@ def _public(record: Mapping[str, Any]) -> dict[str, Any]:
         "base_repository": record.get("base_repository", record["repository"]),
         "base_sha": record.get("base_sha"),
     } | {
-        key: record[key] for key in ("pr", "ci", "native_apply", "check_publications", "reviewed_merge") if key in record
+        key: record[key] for key in ("pr", "ci", "native_apply", "check_publications", "reviewed_merge", "reviewed_predecessor") if key in record
     }
 
 
@@ -1047,6 +1074,9 @@ def record_pr_observation(identity: str, observation: Mapping[str, Any], *,
         expected = f"https://github.com/{base_repo}/pull/{pr['number']}"
         if pr['url'] != expected:
             raise DeliverySessionError('PR URL does not belong to session repository', code='DELIVERY_PR_URL_DOES_NOT_BELONG_TO_SESSION_REPOSITORY')
+        from .reviewed_merge_successor import selected
+        if selected(record.get('reviewed_merge') or {}) and pr['number'] != record['reviewed_merge']['predecessor_pr']:
+            raise DeliverySessionError('Reviewed successor PR differs from independently bound predecessor PR', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
         prior = record.get('pr')
         if prior is not None and any(x.get('operation') == 'pr_merge' for x in record['intents']):
             if prior.get('base_sha') != pr.get('base_sha'):

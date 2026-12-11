@@ -18,6 +18,7 @@ from .native_source_identity import git_bytes
 
 LEDGER = 'docs/DEVTOOL_MILESTONE_LEDGER.json'
 IMPROVEMENTS = 'docs/DEVTOOL_IMPROVEMENTS.md'
+HISTORICAL_REGRESSION_PREFIX = 'docs/qualification-history/'
 SCHEMA = 'devtool.milestone-ledger.v1'
 LIMIT = 4 * 1024 * 1024
 ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\Z')
@@ -187,7 +188,8 @@ def check(root, *, base=None, commit_paths=None, committed=False, payload=None, 
     # Every appended row binds the reviewed base, including cumulative batches.
     prior = old[-1] if old else None
     improvements_hash = None
-    for rec in records[len(old):]:
+    appended = records[len(old):]
+    for index, rec in enumerate(appended):
         need(rec['base'] == base, 'milestone record base mismatch')
         if prior:
             previous = {row['id']:row for row in prior['roadmap']}
@@ -197,9 +199,26 @@ def check(root, *, base=None, commit_paths=None, committed=False, payload=None, 
             unresolved = {row['id'] for row in prior['issues'] if row['state'] in ('OPEN','DEFERRED','SOURCE_FIXED_PENDING_ACCEPTANCE')}
             need(unresolved <= {row['id'] for row in rec['issues']}, 'unresolved issue dropped')
         for evidence in rec['regression']:
-            need(digest(candidate(evidence['path'])) == evidence['sha256'], 'regression source digest mismatch')
-            need(commit_paths is None or evidence['path'] in commit_paths or
-                 git_file(root, base, evidence['path']) == candidate(evidence['path']), 'uncommitted regression source')
+            path, pin = evidence['path'], evidence['sha256']
+            current_bytes = candidate(path)
+            current_pin = digest(current_bytes)
+            if current_pin != pin:
+                # Cumulative private histories may have evolved a regression
+                # fixture before publication. Preserve the original record and
+                # exact source bytes, and require explicit successor evidence
+                # for the actual current file. Never accept a historical copy
+                # as the latest test or recursively supersede archive bytes.
+                need(not path.startswith(HISTORICAL_REGRESSION_PREFIX), 'historical regression source digest mismatch')
+                archive = HISTORICAL_REGRESSION_PREFIX + pin + '.source.txt'
+                successors = [item for later in appended[index+1:] for item in later['regression']]
+                need(any(item['path'] == path and item['sha256'] == current_pin for item in successors)
+                     and any(item['path'] == archive and item['sha256'] == pin for item in successors),
+                     'regression source digest mismatch')
+                need(digest(candidate(archive)) == pin, 'historical regression source digest mismatch')
+                need(commit_paths is None or archive in commit_paths or
+                     git_file(root, base, archive) == candidate(archive), 'uncommitted historical regression source')
+            need(commit_paths is None or path in commit_paths or
+                 git_file(root, base, path) == current_bytes, 'uncommitted regression source')
         if rec['improvements']['state'] == 'UPDATED':
             old_doc = git_file(root, base, IMPROVEMENTS) or b''
             new_doc = candidate(IMPROVEMENTS)
@@ -248,3 +267,82 @@ def main(argv=None):
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+def reviewed_successor_continuity(root, binding):
+    """Both Git parents remain authoritative historical evidence.
+
+    The ordinary overlay ledger gate is unchanged. A reviewed two-parent merge
+    may add the other parent's records before the predecessor's rows, but may
+    not drop or silently rewrite those rows. An additive rebase must carry the
+    exact historical predecessor ledger blob in its content-addressed archive.
+    This observes source continuity only, not behavioral qualification.
+    """
+    from .launcher_v4_package import MERGE_SUCCESSOR_SCHEMA, merge_binding
+    m = merge_binding(binding)
+    need(m['schema'] == MERGE_SUCCESSOR_SCHEMA, 'explicit reviewed successor ledger required')
+    base_raw = git_file(root, m['base_commit'], LEDGER)
+    old_raw = git_file(root, m['upstream_commit'], LEDGER)
+    new_raw = git_file(root, m['merge_commit'], LEDGER)
+    if base_raw is None and old_raw is None and new_raw is None:
+        return None
+    need(new_raw is not None, 'enrolled reviewed successor ledger removed')
+    base = parse(base_raw)['records'] if base_raw else []
+    old = parse(old_raw)['records'] if old_raw else []
+    new = parse(new_raw)['records']
+    need(new[:len(base)] == base, 'reviewed successor changed base ledger history')
+    by_id = {row['milestone']: row for row in new}
+    indexes = {row['milestone']: i for i, row in enumerate(new)}
+    need(all(row['milestone'] in by_id for row in old), 'reviewed successor dropped predecessor ledger record')
+    positions = [indexes[row['milestone']] for row in old]
+    need(positions == sorted(positions), 'reviewed successor reordered predecessor ledger records')
+    changed = [row for row in old if row != by_id[row['milestone']]]
+    archive = None
+    if changed:
+        archive = HISTORICAL_REGRESSION_PREFIX+'ledgers/'+digest(old_raw)+'.json'
+        need(git_file(root, m['merge_commit'], archive) == old_raw,
+             'reviewed successor lacks exact historical predecessor ledger')
+        for row in changed:
+            current = by_id[row['milestone']]
+            need(all(current[k] == row[k] for k in row if k not in ('base','issues','roadmap'))
+                 and current['base'] in (row['base'], m['base_commit']),
+                 'reviewed successor changed immutable predecessor record')
+            for name, key in (('issues','id'),('roadmap','id')):
+                original = {item[key]:item for item in row[name]}
+                revised = {item[key]:item for item in current[name]}
+                need(all(revised.get(k) == item for k,item in original.items()),
+                     'reviewed successor changed historical issue or roadmap record')
+    previous_ids = {row['milestone'] for row in base+old}
+    need(any(row['milestone'] not in previous_ids for row in new), 'reviewed successor must append new ledger evidence')
+    # Enforce exact evidence in the candidate or the same explicit historical
+    # source + later successor pairing used by the ordinary ledger validator.
+    for index, row in enumerate(new):
+        if row['milestone'] in {x['milestone'] for x in base}:
+            continue
+        for evidence in row['regression']:
+            path, pin = evidence['path'], evidence['sha256']
+            raw = git_file(root,m['merge_commit'],path)
+            need(raw is not None,'reviewed successor regression source absent')
+            current_pin = digest(raw)
+            if current_pin != pin:
+                historical = HISTORICAL_REGRESSION_PREFIX+pin+'.source.txt'
+                following = [item for later in new[index+1:] for item in later['regression']]
+                need(not path.startswith(HISTORICAL_REGRESSION_PREFIX)
+                     and any(item['path']==path and item['sha256']==current_pin for item in following)
+                     and any(item['path']==historical and item['sha256']==pin for item in following)
+                     and digest(git_file(root,m['merge_commit'],historical) or b'')==pin,
+                     'reviewed successor regression source digest mismatch')
+    for parent in ('base_commit','upstream_commit'):
+        raw=git_file(root,m[parent],IMPROVEMENTS)
+        if raw is not None:
+            result=git_file(root,m['merge_commit'],IMPROVEMENTS)
+            need(result is not None, 'reviewed successor improvements history removed')
+            if not result.startswith(raw):
+                archived = HISTORICAL_REGRESSION_PREFIX+'ledgers/'+digest(raw)+'.md'
+                need(git_file(root,m['merge_commit'],archived)==raw,
+                     'reviewed successor lacks exact historical improvements')
+                lines = iter(result.splitlines(keepends=True))
+                need(all(any(line == old_line for line in lines) for old_line in raw.splitlines(keepends=True)),
+                     'reviewed successor improvements history changed')
+    return {'source_continuity':True,'historical_predecessor_ledger':archive,
+            'record_count':len(new),'acceptance_verified':False}

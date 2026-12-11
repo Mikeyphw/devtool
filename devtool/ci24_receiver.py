@@ -218,6 +218,9 @@ def admit(root,source,repository,client,review_path,review_sha256,*,approved=Fal
     keys(review,REVIEW_FIELDS)
     previous=review['predecessor_sha256'];require(previous is None or isinstance(previous,str) and HEX.fullmatch(previous),'invalid review predecessor')
     exact(review,{**expected,'predecessor_sha256':previous},'review not bound to exact source, policy and producer bytes')
+    from .ci24_shard_reuse import config as shard_config
+    shard_config(root,source,Profile(repository.casefold(),policy,review,expected['minimum_roster'],
+                                    expected['minimum_supplements'],tuple(expected['minimum_active'])))
     verify_remote_source(client,repository,policy['repository_id'],source,expected['tree'])
     for route in policy['routes'].values():
         if route is None:continue
@@ -346,7 +349,10 @@ def select(root,source,repository,value):
     roster,supp,pins,active=_policy(root,source,repository,value)
     review=_matching_review(root,source,repository,value,pins)
     _minimum_coverage(roster,supp,active,review)
-    return Profile(repository.casefold(),value,review,roster,supp,tuple(active))
+    profile = Profile(repository.casefold(),value,review,roster,supp,tuple(active))
+    from .ci24_shard_reuse import config as shard_config
+    shard_config(root,source,profile)
+    return profile
 
 
 def validate_transition(root,source,profile,payload,*,deleted=frozenset()):
@@ -453,7 +459,7 @@ def verify_identity(root,source,profile,identity):
             and (positive(identity.get('pr_number')) if identity['event']=='pull_request' else identity.get('pr_number') is None),'evidence identity differs from reviewed source/route')
 
 
-def verify(root,source,profile,identity,archives):
+def verify(root,source,profile,identity,archives,*,client=None):
     verify_identity(root,source,profile,identity)
     from . import ci24_historical
     if isinstance(profile,ci24_historical.Profile):return ci24_historical.verify(root,source,profile,identity,archives)
@@ -461,13 +467,50 @@ def verify(root,source,profile,identity,archives):
     require(set(archives)==profile.artifacts(run,attempt),'unexpected evidence inventory')
     roster=profile.roster;receipts={};total=0
     groups=partition(roster)
+    from . import ci24_shard_reuse
+    reuse_config=ci24_shard_reuse.config(root,source,profile)
+    from .qualification_trust import guard, reviewed_ci24
+    reviewed = reviewed_ci24(root,source,profile)
+    archive_digests = {}
+    def verified_archive(name):
+        path = Path(archives[name])
+        with path.open('rb') as stream:
+            info = os.fstat(stream.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_size <= 64*1024*1024, 'unsafe compressed archive')
+            raw = stream.read(info.st_size+1)
+            after = os.fstat(stream.fileno())
+            require(len(raw)==info.st_size and (info.st_size,info.st_mtime_ns,info.st_ctime_ns)==(after.st_size,after.st_mtime_ns,after.st_ctime_ns), 'archive changed during verification')
+        archive_digests[name] = digest(raw)
+        guard(profile.policy['repository_id'], identity, archive_digests[name], reviewed=reviewed)
+        return _archive(BytesIO(raw))
+    reused=[]; shard_provenance={}; failed={}; preserved=[]
     for n,group in enumerate(groups,1):
-        name=profile.shard_name(n,run,attempt);files=_archive(archives[name]);count,sha=_verify_test_archive(files,identity,sorted(group),group,f'shard-{n}');receipts[name]=sha;total+=count
+        name=profile.shard_name(n,run,attempt)
+        if reuse_config is not None:
+            # Reconcile all independently isolated shard proofs when the exact
+            # archive roster is present. An incomplete campaign never reaches
+            # the aggregate PASS path; old evidence is not promoted.
+            from .source_reuse import ERRORS, invalidation_reason
+            try:
+                files=verified_archive(name)
+                count,sha,provenance=ci24_shard_reuse.verify(root,source,profile,identity,n,files,client)
+            except ERRORS as exc:
+                failed[n]=invalidation_reason(exc)
+                continue
+            shard_provenance[str(n)]=provenance
+            preserved.append(n)
+            if provenance['origin'] is not None:reused.append(n)
+        else:
+            files=verified_archive(name)
+            count,sha=_verify_test_archive(files,identity,sorted(group),group,f'shard-{n}')
+        receipts[name]=sha;total+=count
+    if failed:
+        raise ci24_shard_reuse.CI24ShardInvalidation(failed, preserved)
     supplement_count=0
     for spec in profile.policy['supplements']:
         label=spec['id']
         if label not in profile.active:continue
-        name=f'ci24-v2-{run}-{attempt}-{label}';files=_archive(archives[name])
+        name=f'ci24-v2-{run}-{attempt}-{label}';files=verified_archive(name)
         if spec['type']=='junit-v1':
             sr=profile.supplemental_rosters[label];count,sha=_verify_test_archive(files,identity,sorted(sr),sr,label);supplement_count+=count
         else:
@@ -476,8 +519,9 @@ def verify(root,source,profile,identity,archives):
             for member,path in spec['members'].items():require(packaged[member]==_blob(root,source,path),'packaged source bytes differ')
             exact(obj(files['receipt.json']),{'schema':2,'identity':identity,'label':label,'status':'PASS','package_sha256':digest(files['package.zip']),'members':{n:digest(b) for n,b in packaged.items()},'release_qualified':False},'package receipt mismatch');sha=digest(files['receipt.json'])
         receipts[name]=sha
-    files=_archive(archives[profile.summary_name(run,attempt)]);require(set(files)=={'summary.json'},'unexpected summary members')
+    files=verified_archive(profile.summary_name(run,attempt));require(set(files)=={'summary.json'},'unexpected summary members')
     summary={'schema':2,'identity':identity,'status':'PASS','shards':24,'tests':total,'supplemental_tests':supplement_count,
              'inventory_sha256':digest(canonical(roster)),'receipt_sha256':receipts,'device_qualified':False,'release_qualified':False}
     exact(obj(files['summary.json']),summary,'aggregate receipt mismatch')
-    return {'tests':total,'supplemental_tests':supplement_count,'modules':len(roster),'summary_json_sha256':digest(files['summary.json']),**profile.binding()}
+    guard(profile.policy['repository_id'], identity, profile.binding(), archive_digests, receipts, shard_provenance, reviewed=reviewed_ci24(root,source,profile))
+    return {'tests':total,'supplemental_tests':supplement_count,'modules':len(roster),'summary_json_sha256':digest(files['summary.json']),**profile.binding(),**({'shards_reused':reused,'shards_fresh':[n for n in range(1,25) if n not in reused], 'shard_provenance':shard_provenance} if reuse_config is not None else {})}

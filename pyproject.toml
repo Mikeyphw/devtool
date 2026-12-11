@@ -26,6 +26,12 @@ select = ["E9", "F63", "F7", "F82"]
 
 [project.scripts]
 devtool = "devtool.cli:main"
+devtool-qualification-compose = "devtool.qualification_composition:main"
+devtool-qualification-policy-history = "devtool.qualification_policy_evolution:main"
+devtool-qualification-retention = "devtool.qualification_retention:main"
+devtool-qualification-registry = "devtool.qualification_registry:main"
+devtool-qualification-trust-deny = "devtool.qualification_trust:main"
+devtool-qualification-efficiency = "devtool.qualification_efficiency:main"
 devtool-test = "devtool.test_helper:main"
 devtool-launcher = "devtool.launcher_v4_install:installed_main"
 devtool-termux-chroot = "devtool.termux_chroot_runner:main"

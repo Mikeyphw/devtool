@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import time
 from typing import Any, Callable, Mapping
 from urllib.error import HTTPError, URLError
@@ -48,6 +49,11 @@ def _checked(session_id: str, *, state_root: Path | None = None) -> dict[str, An
         raise DeliverySessionError('Refusing delivery from the target base branch')
     if not _SHA.fullmatch(str(session['head_sha'])):
         raise DeliverySessionError('Session source SHA is invalid')
+    from .reviewed_merge_successor import selected, preview
+    if selected(session.get('reviewed_merge') or {}):
+        current=preview(Path(session['repo_root']), session['reviewed_merge'])
+        if current is None or current['id'] != session_id:
+            raise DeliverySessionError('Reviewed successor session lineage differs')
     return session
 
 
@@ -146,9 +152,14 @@ def _git_error_code(stderr: str, stdout: str, rc: int) -> str:
     return 'GIT_EXIT_NONZERO'
 
 
-def _push_argv(branch: str, *, create_only: bool = False, reviewed_source: str | None = None) -> list[str]:
+def _push_argv(branch: str, *, create_only: bool = False, reviewed_source: str | None = None,
+               reviewed_predecessor: str | None = None) -> list[str]:
     ref = f'refs/heads/{branch}'
-    if reviewed_source is not None and (not create_only or not _SHA.fullmatch(reviewed_source)):
+    if reviewed_predecessor is not None:
+        if (create_only or not _SHA.fullmatch(reviewed_predecessor) or reviewed_source is None
+                or not _SHA.fullmatch(reviewed_source) or reviewed_source == reviewed_predecessor):
+            raise DeliverySessionError('Invalid reviewed successor non-force push binding')
+    elif reviewed_source is not None and (not create_only or not _SHA.fullmatch(reviewed_source)):
         raise DeliverySessionError('Reviewed merge requires exact create-only source')
     # Empty expected value means atomic create-only. It cannot update an
     # existing ref, even an ancestor. No general force/lease override.
@@ -156,13 +167,52 @@ def _push_argv(branch: str, *, create_only: bool = False, reviewed_source: str |
             'origin', f'{reviewed_source or ref}:{ref}']
 
 
+def _successor_predecessor(item):
+    from .reviewed_merge_successor import selected
+    binding=item.get('reviewed_merge') or {}
+    return binding['upstream_commit'] if selected(binding) else None
+
+
+def _reviewed_remote(item, probe, observed):
+    if item.get('reviewed_merge') is None:
+        return
+    if probe(item['repo_root'],item['base']) != item['base_sha']:
+        raise DeliverySessionError('Reviewed merge base moved; re-review required')
+    predecessor=_successor_predecessor(item)
+    if predecessor is not None:
+        if observed not in (predecessor,item['head_sha']):
+            raise DeliverySessionError('Reviewed successor remote predecessor differs; no creation or replay')
+    elif observed not in (None,item['head_sha']):
+        raise DeliverySessionError('Reviewed merge branch already exists at a different commit')
+
+
+def _successor_pr_read(item, head, client=None):
+    if _successor_predecessor(item) is None:
+        return None
+    if client is None:
+        token,_=resolve_token('auto')
+        if not token:
+            raise DeliverySessionError('Authenticated predecessor PR observation required')
+        client=GitHubActionsClient(token)
+    rows=pull_requests(client,item['repository'],item['head'],item['base'],
+                       head_repository=item['head_repository'],inventory_state='all')
+    if len(rows)!=1 or rows[0].get('number')!=item['reviewed_merge']['predecessor_pr']:
+        raise DeliverySessionError('Exact existing reviewed successor PR required; no new PR')
+    verified=_pr_match(rows[0],item['repository'],item['head'],item['base'],head,
+                       head_repository=item['head_repository'],base_sha=item['base_sha'])
+    if verified is None:
+        raise DeliverySessionError('Reviewed successor predecessor PR identity differs')
+    return verified
+
+
 def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
          remote_probe: Callable[[str, str], str | None] = _ls_remote,
          git_push: Callable[[str, str], int] | None = None,
          auth: str = 'auto', recovery_intent_id: str | None = None,
-         prior_process_finished: bool = False, prior_branch_absent: bool = False) -> dict[str, Any]:
+         prior_process_finished: bool = False, prior_branch_absent: bool = False,
+         successor_client: GitHubActionsClient | None = None) -> dict[str, Any]:
     if auth == 'app':
-        if remote_probe is not _ls_remote or git_push is not None:
+        if remote_probe is not _ls_remote or git_push is not None or successor_client is not None:
             raise DeliverySessionError('App push cannot override native credential transport')
         from .github_app import AppInstallationProvider, run_git_authenticated
         bound = _checked(session_id, state_root=state_root)
@@ -174,11 +224,13 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
             return _ls_remote(root,branch,runner=lambda r,argv,timeout:
                 run_git_authenticated(r,argv,read_credential,timeout=timeout))
         old = read_probe(bound['repo_root'],bound['head'])
-        if bound.get('reviewed_merge') is not None and old != bound['head_sha']:
-            if read_probe(bound['repo_root'],bound['base']) != bound['base_sha']:
-                raise DeliverySessionError('Reviewed merge base moved; re-review required')
-            if old not in (None, bound['head_sha']):
-                raise DeliverySessionError('Reviewed merge branch already exists at a different commit')
+        predecessor=_successor_predecessor(bound)
+        if old != bound['head_sha'] or predecessor is not None:
+            _reviewed_remote(bound,read_probe,old)
+        if predecessor is not None:
+            from .github_app import make_app_client
+            successor_client=make_app_client(bound['repository'],'repository_read')
+            _successor_pr_read(bound,old,successor_client)
         if old == bound['head_sha']:
             key=f"{bound['repository']}:refs/heads/{bound['head']}:{bound['head_sha']}"
             confirm_intent(session_id,'push',key,{'head_sha':old},state_root=state_root,optional=True)
@@ -191,7 +243,7 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
         # caller authorizes the mutation. Never mint a write token for preview.
         if not yes:
             outcome=push(session_id,yes=False,state_root=state_root,
-                         remote_probe=read_probe,auth='auto')
+                         remote_probe=read_probe,auth='auto',successor_client=successor_client)
             outcome['workflow_write_scope_required']=needs_workflows
             return outcome
         permission='branch_write_workflows' if needs_workflows else 'branch_write'
@@ -200,8 +252,9 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
         # by the real native Git transport. Historic DT19 failed this ordering.
         from .github_app import _check_git_argv
         push_args = _push_argv(bound['head'], create_only=old is None and (recovery_intent_id is not None or bound.get("reviewed_merge") is not None),
-                               reviewed_source=bound["head_sha"] if bound.get("reviewed_merge") is not None else None)
-        _check_git_argv(push_args, credential.capability)
+                               reviewed_source=bound["head_sha"] if bound.get("reviewed_merge") is not None else None,
+                               reviewed_predecessor=predecessor)
+        _check_git_argv(push_args, credential.capability, **({'reviewed_predecessor':predecessor} if predecessor else {}))
         if old is None and recovery_intent_id is not None and prior_branch_absent:
             # Probe actual receive-pack/auth with a nonmutating Git dry run
             # before spending the single journaled recovery attempt. This is
@@ -224,10 +277,11 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
         def app_git_push(root,branch):
             if branch != bound['head']:
                 raise DeliverySessionError('App recovery branch changed')
-            return run_git_authenticated(root,push_args,credential,timeout=150)
+            return run_git_authenticated(root,push_args,credential,timeout=150,**({'reviewed_predecessor':predecessor} if predecessor else {}))
         result=push(session_id,yes=yes,state_root=state_root,remote_probe=app_remote_probe,
                     git_push=app_git_push,auth='auto',recovery_intent_id=recovery_intent_id,
-                    prior_process_finished=prior_process_finished, prior_branch_absent=prior_branch_absent)
+                    prior_process_finished=prior_process_finished, prior_branch_absent=prior_branch_absent,
+                    successor_client=successor_client)
         result['credential']=credential.public_receipt()
         result['workflow_change_permission_required']=needs_workflows
         return result
@@ -236,11 +290,11 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
     item=_checked(session_id,state_root=state_root)
     key=f"{item['repository']}:refs/heads/{item['head']}:{item['head_sha']}"
     current=remote_probe(item['repo_root'],item['head'])
-    if item.get('reviewed_merge') is not None and current != item['head_sha']:
-        if remote_probe(item['repo_root'],item['base']) != item['base_sha']:
-            raise DeliverySessionError('Reviewed merge base moved; re-review required')
-        if current not in (None, item['head_sha']):
-            raise DeliverySessionError('Reviewed merge branch already exists at a different commit')
+    predecessor=_successor_predecessor(item)
+    if current != item['head_sha'] or predecessor is not None:
+        _reviewed_remote(item,remote_probe,current)
+    if predecessor is not None:
+        _successor_pr_read(item,current,successor_client)
     if current == item['head_sha']:
         confirm_intent(session_id,'push',key,{'head_sha':current},state_root=state_root,optional=True)
         return {'state':'PUSH_VERIFIED','pushed_now':False,'head_sha':current,
@@ -253,6 +307,12 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
         return {'state':'PUSH_REQUIRES_APPROVAL','pushed_now':False,
                 'head_sha':item['head_sha'],'remote_old_sha':current,
                 'mode':'fast-forward' if current else 'create', 'source_bound':False}
+    if predecessor is not None:
+        # Re-read both refs and the exact existing PR before reserving a write.
+        _reviewed_remote(item,remote_probe,remote_probe(item['repo_root'],item['head']))
+        if remote_probe(item['repo_root'],item['head']) != current:
+            raise DeliverySessionError('Reviewed successor remote changed during preparation')
+        _successor_pr_read(item,current,successor_client)
     if recovery_intent_id is not None:
         if not prior_process_finished:
             raise DeliverySessionError('Explicit acknowledgement of finished previous Git process is required')
@@ -283,7 +343,8 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
         def git_push(root: str, branch: str):
             reviewed = item.get('reviewed_merge') is not None
             args = _push_argv(branch, create_only=current is None and (recovery_intent_id is not None or reviewed),
-                              reviewed_source=item['head_sha'] if reviewed else None)
+                              reviewed_source=item['head_sha'] if reviewed else None,
+                              reviewed_predecessor=predecessor)
             if reviewed:
                 from .native_runtime_preflight import _git_env, _trusted_git_binary
                 command = [_trusted_git_binary(), '-c', 'core.hooksPath=/dev/null',
@@ -292,6 +353,16 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
             else:
                 command = ['git', '-C', root, *args]
                 env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0'}
+            if predecessor is not None:
+                from .reviewed_successor_push import install
+                with tempfile.TemporaryDirectory(prefix='devtool-successor-push-') as folder:
+                    hooks=install(Path(folder)/'hooks',branch,predecessor,item['head_sha'])
+                    command[1:1]=['-c','core.hooksPath='+str(hooks)]
+                    # Remove the historical /dev/null override; only our fixed
+                    # native advertisement guard may run for this route.
+                    idx=command.index('core.hooksPath=/dev/null')
+                    del command[idx-1:idx+1]
+                    return subprocess.run(command,capture_output=True,text=True,timeout=150,env=env)
             return subprocess.run(command,capture_output=True,text=True,timeout=150,env=env)
     try:
         result=git_push(item['repo_root'],item['head'])
@@ -515,6 +586,8 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
     found = observe_matches()
     # Fixed-size key keeps the delivery intent within its bounded journal.
     key = hashlib.sha256(f'{base_repo}:{base}:{head_repo}:{head}:{sha}'.encode()).hexdigest()
+    if _successor_predecessor(item) is not None and (len(found)!=1 or found[0]['number']!=item['reviewed_merge']['predecessor_pr']):
+        raise DeliverySessionError('Exact existing reviewed successor PR required; no new PR')
     if found:
         observed = found[0]
         record_pr_observation(session_id, observed, state_root=state_root)

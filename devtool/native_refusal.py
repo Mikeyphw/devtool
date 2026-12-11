@@ -1138,6 +1138,10 @@ _register(
     'Inspect the original native transaction, validation and commit receipts; do not reapply.',
     'operational-failure', None, 'review-original-result')
 
+_register('REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED PACKAGE_SUCCESSOR_PR_REQUIRED DELIVERY_SUCCESSOR_NATIVE_RECONCILIATION_REQUIRED', 'delivery',
+    'Inspect the independently reviewed successor, exact predecessor, permissions and session lineage before proceeding.',
+    'refusal', None, 'after-reviewed-remediation')
+
 SPECS = MappingProxyType(_SPECS)
 
 

@@ -412,10 +412,19 @@ def _safe_branch_ref(value: str) -> bool:
                 and '/.' not in branch and '\\' not in branch)
 
 
-def _check_git_argv(argv: list[str], capability: str) -> None:
+def _check_git_argv(argv: list[str], capability: str, *, reviewed_predecessor: str | None = None) -> None:
     """No caller-controlled URLs, alternate remotes, flags or arbitrary refs."""
     if not isinstance(argv, list) or not argv:
         raise GitHubAppError('APP_GIT_COMMAND_NOT_APPROVED')
+    if reviewed_predecessor is not None:
+        if (capability not in ('branch_write','branch_write_workflows')
+                or not re.fullmatch(r'[0-9a-f]{40}', reviewed_predecessor)
+                or len(argv)!=4 or argv[:3]!=['push','--porcelain','origin'] or argv[3].count(':')!=1):
+            raise GitHubAppError('APP_GIT_SUCCESSOR_SCOPE_REFUSED')
+        source,destination=argv[3].split(':')
+        if not re.fullmatch(r'[0-9a-f]{40}',source) or source==reviewed_predecessor or not _safe_branch_ref(destination):
+            raise GitHubAppError('APP_GIT_SUCCESSOR_SCOPE_REFUSED')
+        return
     if argv == ['fetch', '--prune', 'origin']:
         if capability != 'repository_read':
             raise GitHubAppError('APP_GIT_FETCH_SCOPE_OR_ARGUMENTS_REFUSED')
@@ -450,11 +459,11 @@ def _check_git_argv(argv: list[str], capability: str) -> None:
 
 
 def run_git_authenticated(repo: str | Path, argv: list[str], access: InstallationAccess,
-                          *, timeout: float = 150) -> subprocess.CompletedProcess[str]:
+                          *, timeout: float = 150, reviewed_predecessor: str | None = None) -> subprocess.CompletedProcess[str]:
     """One exact native Git operation with an ephemeral fd-backed AskPass token."""
     repo = Path(repo).resolve()
     _https_origin(repo, access.repository)
-    _check_git_argv(argv, access.capability)
+    _check_git_argv(argv, access.capability, reviewed_predecessor=reviewed_predecessor)
     exact_merge = argv[0] == 'push' and re.fullmatch(r'[0-9a-f]{40}', argv[-1].split(':', 1)[0])
     if exact_merge:
         from .native_repository import identity
@@ -465,6 +474,8 @@ def run_git_authenticated(repo: str | Path, argv: list[str], access: Installatio
                 or len(_git(repo, 'rev-list', '--parents', '-n', '1', source).split()) != 3
                 or actual['branch'] in ('main', 'master')):
             raise GitHubAppError('APP_GIT_REVIEWED_MERGE_SOURCE_REFUSED')
+        if reviewed_predecessor is not None and _git(repo,'rev-list','--parents','-n','1',source).split()[-1]!=reviewed_predecessor:
+            raise GitHubAppError('APP_GIT_REVIEWED_SUCCESSOR_PARENT_REFUSED')
     if access.expires_at <= int(time.time()) + 120:
         raise GitHubAppError('APP_TOKEN_TOO_CLOSE_TO_EXPIRY_FOR_GIT')
     with tempfile.TemporaryDirectory(prefix='devtool-app-auth-') as temp:
@@ -488,6 +499,11 @@ def run_git_authenticated(repo: str | Path, argv: list[str], access: Installatio
                '-C', str(repo), *argv]
         if exact_merge:
             cmd[1:1] = ['-c', 'push.followTags=false', '-c', 'push.recurseSubmodules=no']
+        if reviewed_predecessor is not None:
+            from .reviewed_successor_push import install
+            hooks=install(Path(temp)/'hooks',destination[len('refs/heads/'):],reviewed_predecessor,source)
+            idx=cmd.index('core.hooksPath=/dev/null')
+            cmd[idx]='core.hooksPath='+str(hooks)
         try:
             return subprocess.run(cmd, env=env, pass_fds=(readfd,), capture_output=True,
                                   text=True, timeout=timeout, check=False)
