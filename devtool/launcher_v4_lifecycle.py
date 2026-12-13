@@ -106,7 +106,8 @@ def operate(args, package):
                   'snapshot_only':True,'runtime':{'commit':args.runtime_commit,'tree':args.runtime_tree}}
     from .ci24_profiles import discover, select, ICERAVEN
     from .ci24_historical import select as historical_select
-    from .ci24_receiver import Profile as EvidenceProfile, validate_transition
+    from .ci24_receiver import Profile as EvidenceProfile
+    from .ci24_producer_transition import verify_package
     historical=None
     if args.ci24 and candidate_source is not None and candidate_source!=source['source_sha']:
         historical=historical_select(read_root,candidate_source,source['repository'])
@@ -120,9 +121,10 @@ def operate(args, package):
             require(not isinstance(provider,HistoricalProfile),'historical review cannot authorize fresh apply', code='LIFECYCLE_HISTORICAL_REVIEW_CANNOT_AUTHORIZE_FRESH_APPLY')
             deleted=deletion_paths(manifest)
             changed=set(payload)|deleted
-            require(not changed.intersection(dict(provider.pins)), 'CI24 provider changes require separate review', code='CI24_PROVIDER_DRIFT')
             if isinstance(provider,EvidenceProfile):
-                validate_transition(read_root,source['source_sha'],provider,payload,**({'deleted':deleted} if deleted else {}))
+                verify_package(read_root,manifest,payload,provider,deleted,tree=post)
+            else:
+                require(not changed.intersection(dict(provider.pins)), 'CI24 provider changes require separate review', code='CI24_PROVIDER_DRIFT')
             if provider.id==ICERAVEN.id:
                 require(not any(path.startswith('tests/') and path.endswith('.py') for path in changed),
                         'CI24 unittest roster changes require separate review', code='CI24_UNITTEST_ROSTER_CHANGES_REQUIRE_SEPARATE_REVIEW')

@@ -3022,3 +3022,37 @@ An explicit successor binding selects the exact predecessor PR, registered workt
 ### QRE-HF05 — legacy unpinned predecessor sessions
 
 Legacy ordinary sessions may retain a null top-level base SHA and an independently observed PR base. A reviewed successor may use that saved base only when the exact repository, branches, head and PR are bound, the original push and PR creation intents are confirmed with exact native keys and proofs, and the saved base is an ancestor of both reviewed parents. No existing journal is rewritten and no qualification verdict is inherited. Missing, conflicting or unproven evidence continues to refuse before mutation.
+
+### CI24 producer-transition HF01
+
+Separate an independently pinned, exact prospective producer-tree review from remote provider admission. The native planner, author and lifecycle retain all previous coverage and verify the complete postimage before authorizing changed producer bytes. The original admission remains active until a verified native PR session and authenticated remote receiver checks confirm the exact committed successor. Declaration changes, producer deletions and shard-reuse policy changes remain refused. Staging grants neither CI evidence nor remote write authority.
+
+## QRE19 — native reviewed inherited-attempt artifact acquisition
+
+DT-20261211-02: introduce a source-bound prior-base reviewed partial-rerun transfer, original producer provenance, exact archive/receipt/member verification, no-clobber acquisition with native registry and resume, and explicitly reviewed narrow fresh-execution plan through the existing native run-control journal. Preserve the independent HF01 producer-transition repair and historical exact-attempt evidence safeguards. HookLab migration, owner deployment and hosted acceptance remain pending.
+
+## QRE20 — resumable local source-partition evidence
+
+DT-20261211-01: additive Linux-agent-only partition execution with independently
+reviewed source/environment and plan pins, exact full collection, private worker
+checkouts, immutable attempts, explicit reviewed retries after ordinary failures,
+node/phase/subtest/JUnit reconciliation, and independent recollection. No owner
+Termux or hosted CI24 execution is admitted by this route. Original timeout
+receipts remain failures; the additive generic-Python recovery bridge verifies
+all original prefix gates and the complete partition campaign separately. The
+bridge is a candidate, not committed Agent Contracts authority; current source
+admission remains unchanged. See `docs/qre20-local-source-qualification.md`.
+
+### QRE21 — reviewed standalone JavaScript qualification (private candidate)
+
+The explicit repository/base/postimage-bound standalone review preserves the original Python and other language plan, rejects unreviewed package-managed/TypeScript layouts and additional inputs, and records actual strict ESLint, Node syntax and behavior observations. DotCLI has a specific Node interface harness and separate live Chromium SSE harness; neither a mock DOM nor a source inspection qualifies live browser acceptance. The candidate verifier checks exact tool, review, plan, receipt, log and source bindings. It does not replace committed Agent Contracts admission, QRE20 admission, hosted CI24 or release qualification. Published M30 asset Node behavior is independently observed; exact M34 tree and live browser transport remain pending (administrator loopback block). See `docs/qre21-standalone-js-qualification.md`.
+
+The unpublished QRE20 inventory had an invalid next selector and omitted prior roadmap/issue rows. The private QRE20 commit and recovery bundle are retained; the cumulative successor repairs only those unadmitted rows and binds them to the existing publication base, preserving all admitted rows.
+
+### QRE22–QRE25 — cumulative qualification recovery candidate
+
+Additive Linux-agent recovery controller, preserving the exact v1 runner and observer. The reviewed partition scope limits changes to explicitly classified external inputs and optionally reviewed hostname independence. Shared interpreter, imports, executable directories and other unclassified changes remain conservative. A new epoch preserves historical source and receipt identity, checks independent review and plan pins, recollects the exact test roster, and reruns only missing or invalidated partitions. Failed attempts cannot be overwritten or treated as successful.
+
+The controller publishes evidence-only, content-addressed checkpoints to an independently selected private store before and after partition execution. Portable export/import verifies an independent archive digest, exact manifest, file inventory and each evidence hash, and reconciles the original execution paths. A persistent volume or an independently retained exported archive is required for cross-container recovery; local publication alone is not remote durability. Preflight checks child interpreter aliases, module imports, reviewed module CLI entry points (including actual `python -m pytest --version` and any explicitly required retained module CLI), executable identity/version and actual SIGINT/SIGTERM delivery. Checkpoint transport hashes and copies bounded chunks, rejects nonregular ZIP entries, and refuses overlapping or aliased dependency roots with inconsistent partition scopes.
+
+Candidate source and focused tests are not shared qualification authority. v1.140 remains unchanged. Original Devtool campaign receipts are absent; no inferred campaign credit, no operator package, no hosted/device/release acceptance, and no owner mutation are authorized by this candidate.

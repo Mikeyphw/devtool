@@ -27,6 +27,7 @@ select = ["E9", "F63", "F7", "F82"]
 [project.scripts]
 devtool = "devtool.cli:main"
 devtool-qualification-compose = "devtool.qualification_composition:main"
+devtool-partial-rerun-artifact = "devtool.partial_rerun_artifacts:main"
 devtool-qualification-policy-history = "devtool.qualification_policy_evolution:main"
 devtool-qualification-retention = "devtool.qualification_retention:main"
 devtool-qualification-registry = "devtool.qualification_registry:main"
@@ -44,7 +45,7 @@ build-apk = "devtool.android_build:standalone_main"
 include-package-data = true
 
 [tool.setuptools.package-data]
-"devtool" = ["py.typed", "core_cli_schema.json", "resources/gradle/*.gradle", "resources/ui/*.json", "resources/oci/android-arm64/*", "resources/wrapper/*"]
+"devtool" = ["py.typed", "core_cli_schema.json", "resources/gradle/*.gradle", "resources/ui/*.json", "resources/oci/android-arm64/*", "resources/wrapper/*", "resources/qualification/*.mjs"]
 
 [tool.setuptools.packages.find]
 include = ["devtool*"]

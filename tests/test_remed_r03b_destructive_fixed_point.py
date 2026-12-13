@@ -82,6 +82,7 @@ CLASSIFIED_FILES: dict[str, str] = {
 # removed destructive call requires fresh review, without freezing unrelated
 # lines or resurrecting historical source SHA assertions.
 NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
+    'devtool/local_source_qualification.py': ('os.unlink(name)',),
     'devtool/qualification_retention.py': ('path.unlink()',),
     'devtool/reservations.py': ('Path(name).unlink(missing_ok=True)',),
     'devtool/run_store.py': ('tmp.unlink(missing_ok=True)',),
@@ -174,6 +175,7 @@ NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
                                'if os.path.exists(name): os.unlink(name)')}
 
 NEW_REVIEWED_RATIONALES: dict[str, str] = {
+    'devtool/local_source_qualification.py': 'Create-only receipt publication removes only its exclusively allocated mkstemp staging pathname after linking and syncing the receipt in a private campaign directory. Existing receipts and checkpoints are never deleted; this inventory classifies the exact callsite, not arbitrary path deletion or a race-safety waiver.',
     'devtool/qualification_retention.py': 'Exclusive private retention staging only, with device/inode, single-link and regular-file identity rechecked. Never prune retained archives, release holds, observations or historical evidence.',
     'devtool/ci24_shard_reuse.py': 'Shard publication reserves an absent output directory with exclusive mkdir after '
                                'source, parent and destination checks. On failed publication, remove only that new '
