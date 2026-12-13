@@ -95,13 +95,17 @@ def _dotcli_provider(root, source, repository):
     return provider
 
 
-def verify_dotcli_placement(root,source,repository,profile,payload,deleted):
+def verify_dotcli_placement(root,source,repository,profile,payload,deleted,*,manifest=None):
     """Require the owner-admitted receiver and complete prospective CI24 roster."""
     from .ci24_receiver import validate_transition
     from .github_actions import GitHubActionsError
     try:
         provider=_dotcli_provider(root,source,repository)
-        roster=validate_transition(root,source,provider,payload,deleted=deleted)
+        if manifest is None:
+            roster=validate_transition(root,source,provider,payload,deleted=deleted)
+        else:
+            from .ci24_producer_transition import verify_package
+            roster,_=verify_package(root,manifest,payload,provider,deleted)
     except GitHubActionsError as exc:
         raise package.PackageError('DotCLI CI24 review or prospective inventory refused', code='CI24_PROVIDER_UNVERIFIED') from exc
     package.require(set(profile['hosted_pytest'])==set(roster),
@@ -121,13 +125,13 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
     if dotcli:
         package.require(targeted,'DotCLI placement requires targeted local selectors', code='VALIDATION_TARGETED_PLACEMENT_REQUIRES_EXACT_PYTEST_FUNCTION_OR_METHOD_SELECTORS')
         provider=_dotcli_provider(root,base,actual['repository'])
-        successor=_dotcli_provider(root,post,actual['repository'])
-        package.require(provider.binding()==successor.binding(),'CI24 provider changes require separate review', code='CI24_PROVIDER_DRIFT')
         from .launcher_v4_author import committed_delta
         inventory,payload=committed_delta(root,base,post)
-        from .ci24_receiver import validate_transition
-        prospective=validate_transition(root,base,provider,payload,deleted={row['path'] for row in inventory if row['action']=='delete'})
-        package.require(prospective==successor.roster,'CI24 provider roster differs', code='VALIDATION_ROSTER_MISSING')
+        from .ci24_producer_transition import validate
+        prospective,staged=validate(root,base,provider,payload,deleted={row['path'] for row in inventory if row['action']=='delete'},tree=actual['source_tree'])
+        if not staged:
+            successor=_dotcli_provider(root,post,actual['repository'])
+            package.require(provider.binding()==successor.binding() and prospective==successor.roster,'CI24 provider roster differs', code='VALIDATION_ROSTER_MISSING')
     else:
         provider=ci.profile_for(actual['repository'])
         package.require(provider.id==ci.DEVTOOL.id,'no reviewed pytest placement provider; explicit local validation needed', code='VALIDATION_NO_REVIEWED_PYTEST_PLACEMENT_PROVIDER_EXPLICIT_LOCAL_VALIDATION_NEEDED')

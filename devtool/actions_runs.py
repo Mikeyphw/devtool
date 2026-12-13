@@ -300,22 +300,72 @@ def remote_job_logs(client: GitHubActionsClient, slug: str, identity: int,
 
 
 def control_run(client: GitHubActionsClient, slug: str, identity: int, method: str,
-                *, root: Path | None = None) -> dict[str, Any]:
-    """Record the non-idempotent intent before POST; never automatically resend."""
+                *, root: Path | None = None, reviewed_plan: dict | None = None, revalidate=None) -> dict[str, Any]:
+    """Record non-idempotent intent before POST; never automatically resend.
+
+    QRE19 supplies a separately reviewed exact plan, not an unbound job ID.
+    Historical controls retain their existing behavior and journal format.
+    """
     slug=_slug(slug)
     identity=run_id(identity)
-    if method not in ("cancel", "rerun", "rerun-failed-jobs"):
+    if method not in ("cancel", "rerun", "rerun-failed-jobs", "rerun-job"):
         raise GitHubActionsError("Unsupported remote run control")
     if not client._token:
         raise GitHubActionsError("GitHub Actions write token required")
+    if reviewed_plan is not None:
+        from .qualification_reservations import output_lock
+        from .storage_layout import ensure_private_storage_dir
+        from .xdg import state_roots
+        if (not callable(revalidate) or not isinstance(reviewed_plan, dict) or reviewed_plan.get('repository') != slug or
+                reviewed_plan.get('run_id') != identity or reviewed_plan.get('method') != method or
+                method not in ('rerun-job', 'rerun') or
+                type(reviewed_plan.get('run_attempt')) is not int or reviewed_plan['run_attempt'] <= 0 or
+                (method == 'rerun-job' and (type(reviewed_plan.get('job_id')) is not int or reviewed_plan['job_id'] <= 0)) or
+                (method == 'rerun' and reviewed_plan.get('job_id') is not None)):
+            raise GitHubActionsError('Invalid exact reviewed run control plan')
+        # One intent for this producer/run/attempt, even if the plan later drifts.
+        key = json.dumps([slug, identity, reviewed_plan['run_attempt'], reviewed_plan['producer']], separators=(',',':'))
+        rid = hashlib.sha256(key.encode()).hexdigest()[:32]
+        folders = (root,) if root is not None else tuple(p/'actions'/'controls' for p in state_roots())
+        folder = folders[0]; ensure_private_storage_dir(folder)
+        with output_lock(folder/(rid+'.json')):
+            matches = [f/(rid+'.json') for f in folders if (f/(rid+'.json')).exists() or (f/(rid+'.json')).is_symlink()]
+            if matches:
+                if len(matches) != 1 or matches[0].is_symlink() or not matches[0].is_file() or matches[0].stat().st_size > 256*1024:
+                    raise GitHubActionsError('Unsafe or ambiguous exact run-control journal; do not replay')
+                import stat
+                from .source_reuse import strict_json
+                fd = os.open(matches[0], os.O_RDONLY | os.O_NOFOLLOW)
+                with os.fdopen(fd, 'rb') as stream:
+                    st = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid() or st.st_mode & 0o077 or st.st_nlink != 1:
+                        raise GitHubActionsError('Unsafe exact run-control journal; do not replay')
+                    saved = strict_json(stream.read(256*1024+1))
+                if (saved.get('control_id') != rid or saved.get('repository') != slug or saved.get('run_id') != identity or
+                        saved.get('method') != method or saved.get('reviewed_plan') != reviewed_plan or saved.get('state') != 'accepted-pending-remote-confirmation'):
+                    raise GitHubActionsError('Existing run-control intent requires reconciliation; do not replay')
+                return {'control_id':rid, 'state':'request-accepted','run_id':identity,'action':method,
+                        'execution_complete':False,'outcome':'pending-remote-confirmation','resumed':True}
+            if revalidate() != reviewed_plan:
+                raise GitHubActionsError('Reviewed run control plan changed before native submission')
+            return _submit_control(client, slug, identity, method, rid, folder/(rid+'.json'), reviewed_plan=reviewed_plan)
+    if method == 'rerun-job' or revalidate is not None:
+        raise GitHubActionsError('Exact reviewed job control plan required')
     rid=uuid.uuid4().hex
     path=(root if root is not None else _state_root().parent/"controls")/(rid+".json")
+    return _submit_control(client, slug, identity, method, rid, path)
+
+
+def _submit_control(client, slug, identity, method, rid, path, *, reviewed_plan=None):
     record={"schema":1,"control_id":rid,"repository":slug,"run_id":identity,
             "method":method,"created_at":datetime.now(timezone.utc).isoformat(),
             "state":"outcome-unknown"}
+    if reviewed_plan is not None:
+        record['reviewed_plan'] = reviewed_plan
     _durable_record(path,record)
     try:
-        answer=client.run_mutation(slug,identity,method)
+        answer=(client.rerun_job(slug,identity,reviewed_plan['job_id']) if method == 'rerun-job'
+                else client.run_mutation(slug,identity,method))
     except GitHubDispatchOutcomeUnknown:
         raise GitHubActionsError(f"Remote {method} outcome uncertain (control {rid}); inspect run before retrying") from None
     except GitHubActionsError:

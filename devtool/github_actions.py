@@ -466,6 +466,13 @@ class GitHubActionsClient:
             raise GitHubActionsError("Invalid workflow run ID")
         return self._get(f"/repos/{slug}/actions/runs/{identity}")
 
+    def get_run_attempt(self, slug: str, identity: int, attempt: int) -> dict[str, Any]:
+        """Authenticated exact-attempt observation, including active reruns."""
+        slug = _slug(slug)
+        if type(identity) is not int or identity <= 0 or type(attempt) is not int or attempt <= 0:
+            raise GitHubActionsError("Invalid GitHub workflow run or attempt ID")
+        return self._get(f"/repos/{slug}/actions/runs/{identity}/attempts/{attempt}")
+
     def commit_pull_requests(self, slug: str, source: str) -> list[dict[str, Any]]:
         """Bounded authenticated GET; two associations already make proof ambiguous."""
         slug = _slug(slug)
@@ -607,7 +614,18 @@ class GitHubActionsClient:
             raise GitHubActionsError("Invalid GitHub run mutation")
         if not self._token:
             raise GitHubActionsError("GitHub Actions write token required")
-        url=f"{API_ORIGIN}/repos/{slug}/actions/runs/{identity}/{action}"
+        return self._control_request(slug, identity, action, f"runs/{identity}/{action}")
+
+    def rerun_job(self, slug: str, run_identity: int, job_identity: int) -> dict[str, Any]:
+        """Rerun one independently selected producer and provider dependents."""
+        slug = _slug(slug)
+        if (type(run_identity) is not int or run_identity <= 0 or
+                type(job_identity) is not int or job_identity <= 0 or not self._token):
+            raise GitHubActionsError("Invalid authenticated GitHub job control")
+        return self._control_request(slug, run_identity, "rerun-job", f"jobs/{job_identity}/rerun")
+
+    def _control_request(self, slug: str, identity: int, action: str, suffix: str) -> dict[str, Any]:
+        url=f"{API_ORIGIN}/repos/{slug}/actions/{suffix}"
         req=Request(url,data=b"",method="POST",headers={
             "Accept":"application/vnd.github+json", "X-GitHub-Api-Version":API_VERSION,
             "Authorization":f"Bearer {self._token}","User-Agent":"devtool-actions-control/1"})

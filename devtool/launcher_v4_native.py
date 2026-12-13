@@ -312,6 +312,12 @@ def _ci24(repo: Path, sid: str, args, use_required_ci: bool | None = None) -> tu
         handoff = ({'required_ci_session_id': sid}
                    if use_required_ci is not False and ci.get('state') == 'REQUIRED_CHECKS_PASSED' else {})
         try:
+            from .ci24_producer_transition import pending, promote
+            if pending(repo,head,record['repository']) is not None:
+                verify_remote_session(repo,sid)
+                from .qualification_workflows import _client
+                client,slug=_client(repo)
+                promote(repo,head,slug,client,pr_number=number,branch=before['branch'])
             result=ci24_track(repo,approved=False,pr_number=number,checks=args.ci24_checks,interval=args.interval,**handoff)
         except (RuntimeError, OSError) as exc:
             from .qualification_workflows import _ci24_failure_code
@@ -446,7 +452,7 @@ def verify_profile_source(repo: Path, manifest: dict, payload: dict[str,bytes], 
                     'reviewed hosted provider source differs; no deferral allowed', code='HOSTED_PROVIDER_DRIFT')
     if profile['hosted_provider']==DOTCLI_CI24_PROVIDER:
         from .launcher_v4_plan import verify_dotcli_placement
-        verify_dotcli_placement(repo,source,manifest['source']['repository'],profile,payload,deleted)
+        verify_dotcli_placement(repo,source,manifest['source']['repository'],profile,payload,deleted,manifest=manifest)
     if dependencies:
         verify_validation_dependencies(profile)
     local=profile['local_pytest']
@@ -572,7 +578,8 @@ def execute(args, package: Package) -> tuple[int,dict]:
         # push. The lifecycle route uses the same reviewed provider admission.
         from . import ci24_profiles as providers
         from .ci24_historical import Profile as HistoricalProfile, select as historical_select
-        from .ci24_receiver import Profile as EvidenceProfile, validate_transition
+        from .ci24_receiver import Profile as EvidenceProfile
+        from .ci24_producer_transition import verify_package
         historical=historical_select(repo,actual['source_sha'],m['source']['repository']) if action=='deliver' else None
         if historical is not None:
             require(actual['source_tree']==post and _git(repo,'rev-parse','HEAD^')==source['source_sha'],
@@ -584,13 +591,20 @@ def execute(args, package: Package) -> tuple[int,dict]:
             providers.bind(repo,m['source']['source_sha'],provider)
             deleted=deletion_paths(m)
             changed=set(payload)|deleted
-            require(not changed.intersection(dict(provider.pins)), 'CI24 producer changes require separate review', code='CI24_PRODUCER_CHANGES_REQUIRE_SEPARATE_REVIEW')
+            staged=False
             if isinstance(provider,EvidenceProfile):
-                validate_transition(repo,m['source']['source_sha'],provider,payload,**({'deleted':deleted} if deleted else {}))
+                _,staged=verify_package(repo,m,payload,provider,deleted,tree=post)
+            else:
+                require(not changed.intersection(dict(provider.pins)), 'CI24 producer changes require separate review', code='CI24_PRODUCER_CHANGES_REQUIRE_SEPARATE_REVIEW')
             if provider.id==providers.ICERAVEN.id:
                 require(not any(path.startswith('tests/') and path.endswith('.py') for path in changed),
                         'CI24 unittest roster changes require separate review', code='CI24_UNITTEST_ROSTER_CHANGES_REQUIRE_SEPARATE_REVIEW')
-            if action=='deliver': providers.bind(repo,actual['source_sha'],provider)
+            if action=='deliver':
+                if staged:
+                    require(actual['source_tree']==post and _git(repo,'rev-list','--parents','-n','1',actual['source_sha'])==actual['source_sha']+' '+source['source_sha'],
+                            'reviewed producer successor not present', code='POSTIMAGE_TREE_MISMATCH')
+                else:
+                    providers.bind(repo,actual['source_sha'],provider)
     if action=='apply':
         v3.check_source(repo,m)
         prove_post_tree(repo,m,payload,package.entry(entry)['post_tree'])
