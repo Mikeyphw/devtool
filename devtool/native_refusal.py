@@ -7,6 +7,7 @@ A diagnostic is descriptive only: it grants no permission, replay or success.
 from __future__ import annotations
 
 from types import MappingProxyType
+import re
 
 SCHEMA = 'devtool.native-refusal.v1'
 
@@ -1142,7 +1143,63 @@ _register('REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED PACKAGE_SUCCESSOR_PR_REQUI
     'Inspect the independently reviewed successor, exact predecessor, permissions and session lineage before proceeding.',
     'refusal', None, 'after-reviewed-remediation')
 
+# DS01/DS02: only fixed native call-site stages may identify a failed child.
+# These are observations of the operation, not diagnoses of the root cause or
+# claims about whether a remote mutation happened. Keep the existing generic
+# envelope readable by immutable historical carriers until reader admission.
+_CHILD_OPERATIONS = MappingProxyType({
+    'native-scaffold': 'NATIVE_SCAFFOLD_CHILD_FAILED',
+    'native-validate-overlay': 'NATIVE_VALIDATE_OVERLAY_CHILD_FAILED',
+    'session-status': 'NATIVE_SESSION_STATUS_CHILD_FAILED',
+    'native-push': 'NATIVE_PUSH_CHILD_FAILED',
+    'native-pr': 'NATIVE_PR_CHILD_FAILED',
+    'native-source-bound-ci': 'NATIVE_REQUIRED_CI_CHILD_FAILED',
+    'native-ci-machine-receipt': 'NATIVE_CI_RECEIPT_CHILD_FAILED',
+    'native-saved-report': 'NATIVE_REPORT_CHILD_FAILED',
+    'native-ci-policy-source-tree': 'NATIVE_CI_POLICY_CHILD_FAILED',
+    'native-required-ci-preflight': 'NATIVE_CI_PREFLIGHT_CHILD_FAILED',
+    'native-committed-history-adoption': 'NATIVE_ADOPTION_CHILD_FAILED',
+    'native-atomic-apply-and-commit': 'NATIVE_APPLY_COMMIT_CHILD_FAILED',
+    'native-recovery-plan': 'NATIVE_RECOVERY_PLAN_CHILD_FAILED',
+    'native-capabilities': 'NATIVE_CAPABILITIES_CHILD_FAILED',
+    'native-dag-plan': 'NATIVE_DAG_PLAN_CHILD_FAILED',
+    'native-artifact-verify': 'NATIVE_ARTIFACT_VERIFY_CHILD_FAILED',
+    'native-session-resume': 'NATIVE_SESSION_RESUME_CHILD_FAILED',
+})
+for _stage, _code in _CHILD_OPERATIONS.items():
+    _register(_code, _stage,
+              'Inspect the original native operation receipt and exit before retrying; do not replay.',
+              'operational-failure', None, 'review-original-result')
+
 SPECS = MappingProxyType(_SPECS)
+
+
+def child_operation(stage):
+    """Return only a fixed registry stage, not caller/child-supplied prose."""
+    return stage if type(stage) is str and stage in _CHILD_OPERATIONS else None
+
+
+def child_failure(stage):
+    """Describe a known operation failure without inventing its cause."""
+    stage = child_operation(stage)
+    if stage is None:
+        return None
+    return describe(_CHILD_OPERATIONS[stage], causes=['NATIVE_CHILD_FAILED'])
+
+
+# Generic wrappers and operation-only fallbacks carry no independently
+# established cause. Keep these below a specific verified refusal.
+_NON_SPECIFIC_CHILD_CODES = frozenset({
+    'NATIVE_CHILD_FAILED', 'UNCLASSIFIED_REFUSAL', *_CHILD_OPERATIONS.values(),
+})
+
+
+def specific_child_projection(value):
+    """Return a verified cause, never a generic or operation-only fallback."""
+    checked = verified_projection(value)
+    if checked is None or checked['code'] in _NON_SPECIFIC_CHILD_CODES:
+        return None
+    return checked
 
 
 class ClassifiedRefusal:
@@ -1215,13 +1272,47 @@ def fields(code, *, causes=()):
             'remediation': diagnostic['remediation'], 'diagnostic': diagnostic}
 
 
+def native_child_evidence(result):
+    """Validate additive child evidence in the exact native failure envelope.
+
+    The caller must first establish the native receipt's invocation binding.
+    Operation evidence is descriptive: it cannot establish a cause or success.
+    """
+    if (type(result) is not dict or result.get('schema') != 'devtool.launcher-native.v1'
+            or type(result.get('exit_code')) is not int or result['exit_code'] <= 0
+            or type(result.get('action')) is not str or not result['action']
+            or type(result.get('package_sha256')) is not str
+            or re.fullmatch(r'[0-9a-f]{64}', result['package_sha256']) is None
+            or result.get('ok') is not False or result.get('release_qualified') is not False
+            or result.get('device_qualified') is not False):
+        return {}
+    data = result.get('data')
+    if (type(data) is not dict or data.get('error_type') != 'NativeCommandRefused'
+            or type(data.get('native_exit')) is not int or data['native_exit'] != result['exit_code']
+            or data.get('recovery_required') is not True):
+        return {}
+    primary = verified_projection(data.get('diagnostic'))
+    if primary is None or any(data.get(k) != primary[v] for k,v in (
+            ('refusal_code', 'code'), ('refusal_stage', 'stage'), ('remediation', 'remediation'))):
+        return {}
+    operation = child_operation(data.get('native_child_operation'))
+    if operation is None:
+        return {}
+    evidence = {'native_child_operation': operation}
+    fallback = verified_projection(data.get('native_child_failure'))
+    if primary['code'] == 'NATIVE_CHILD_FAILED' and fallback == child_failure(operation):
+        evidence['native_child_failure'] = fallback
+    return evidence
+
+
 def result_diagnostic(result):
     """One safe projection of a local refusal or independently bound native result."""
     if type(result) is not dict or type(result.get('exit_code')) is not int or result['exit_code'] == 0:
         return None
     if result.get('schema') == 'devtool.launcher-native.v1':
         data = result.get('data')
-        return verified_projection(data.get('diagnostic')) if type(data) is dict else None
+        primary = verified_projection(data.get('diagnostic')) if type(data) is dict else None
+        return native_child_evidence(result).get('native_child_failure', primary)
     if result.get('signal_received') is not None:
         observed = verified_projection(result.get('diagnostic'))
         if observed is not None and observed['code'] == 'NATIVE_EXECUTION_INTERRUPTED':
@@ -1229,9 +1320,17 @@ def result_diagnostic(result):
     if result.get('native_result_verified') is True:
         native = result.get('native')
         if (type(native) is dict and native.get('schema') == 'devtool.launcher-native.v1'
-                and native.get('exit_code') == result['exit_code']
+                and type(native.get('exit_code')) is int and native['exit_code'] == result['exit_code']
                 and native.get('package_sha256') == result.get('package_sha256')
                 and native.get('action') == result.get('action')):
+            # Historical results without a complete outer binding retain their
+            # original diagnostic, but cannot promote additive evidence.
+            if (result.get('schema') != 'devtool.launcher-result.v1'
+                    or type(result.get('process_exit')) is not int
+                    or result['process_exit'] != result['exit_code']
+                    or result.get('ok') is not False):
+                data = native.get('data')
+                return verified_projection(data.get('diagnostic')) if type(data) is dict else None
             return result_diagnostic(native)
         return None
     return verified_projection(result.get('diagnostic'))

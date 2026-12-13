@@ -45,6 +45,10 @@ REVIEWED_LEGACY = {
         'a08598b9ef09406dbcccd680443b0aca400840286c564809a012b64af8ef3882'),
     '9e4d8d30eda4ef35fc7b32a5a087d1ba71e093c2': ('2e46121ba0c512a55348d94185e47f78dcb9da69',
         'cebd9ec20625d8e9a177981c8f47aeb2394d0be5ffbb1f4e57860ba32be630ef'),
+    # PR 87 merge: native CLI dispatch and Launcher CI argv reviewed at this
+    # exact producer. Admission is NOT proof of the particular interrupted RUN.
+    '043904c40434879f2ab319a9ee578b33261d0392': ('9cb89578f70d07e33db94e6b47c36789b1612715',
+        '0534f0dd10f7dc46d89235b721230d6af98c5a22d605d3859824ed71d9f01c9d'),
 }
 
 
@@ -126,6 +130,22 @@ def snapshot(repo, sid, dispatched_at):
          'OBSERVER_EVENT_ROSTER_UNPROVEN')
     for operation, (key, proof) in expected.items():
         rows = [x for x in intents if x.get('operation') == operation]
+        if operation == 'pr_create' and not rows:
+            # Native PR reconciliation can independently observe an existing
+            # PR without issuing a POST or recording a creation intent. The
+            # native journal still binds its full PR identity above; require
+            # its durable pre-dispatch observation event, not a synthetic
+            # mutation intent. A real creation intent never takes this route.
+            observed = [e for e in events if e['kind'] == 'pr_observed']
+            need(bool(observed) and all(type(e.get('number')) is int
+                 and e['number'] == pr['number']
+                 and timestamp(record['created_at']) <= timestamp(e.get('at')) <= at
+                 for e in observed), 'OBSERVER_PR_OBSERVATION_UNPROVEN')
+            # Do not accept a missing mutation journal when the event stream
+            # says that a PR creation mutation actually occurred.
+            need(not any(e.get('operation') == 'pr_create' for e in events),
+                 'OBSERVER_MUTATION_INTENTS_UNPROVEN')
+            continue
         confirmed = [x for x in rows if x.get('state') == 'confirmed']
         need(len(confirmed) == 1 and all(x.get('key_sha256') == key for x in rows),
              'OBSERVER_MUTATION_INTENTS_UNPROVEN')

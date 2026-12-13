@@ -44,15 +44,16 @@ def repo(tmp_path, monkeypatch):
     return root
 
 
-def session(repo):
+def session(repo, *, existing_pr=False):
     saved = ds.start(repo)
     sid = saved['id']; sha = saved['head_sha']; branch = saved['head']
     push = f"{saved['repository']}:refs/heads/{branch}:{sha}"
     ds.record_intent(sid, 'push', push, approved=True)
     ds.confirm_intent(sid, 'push', push, {'head_sha': sha})
     key = hashlib.sha256(f"{saved['repository']}:main:{saved['repository']}:{branch}:{sha}".encode()).hexdigest()
-    ds.record_intent(sid, 'pr_create', key, approved=True)
-    ds.confirm_intent(sid, 'pr_create', key, {'head_sha': sha, 'pr_number': 51})
+    if not existing_pr:
+        ds.record_intent(sid, 'pr_create', key, approved=True)
+        ds.confirm_intent(sid, 'pr_create', key, {'head_sha': sha, 'pr_number': 51})
     ds.record_pr_observation(sid, {'number': 51, 'head_sha': sha, 'head': branch, 'base': 'main',
                                      'url': f"https://github.com/{saved['repository']}/pull/51"})
     return sid
@@ -84,9 +85,9 @@ def argv(repo, sid):
             '--checks','25','--interval','8']
 
 
-@pytest.fixture
-def killed(repo):
-    sid = session(repo)
+@pytest.fixture(params=[False, True], ids=["created-pr", "existing-pr"])
+def killed(repo, request):
+    sid = session(repo, existing_pr=request.param)
     # Actual parser, RUN registration and dispatch; provider polling boundary
     # is replaced by a real durable observation and a controllable wait. No
     # remote access or mutation is performed in this isolated fixture.
@@ -168,11 +169,11 @@ def test_successor_launcher_route_never_discovers_apply_scaffold(killed, monkeyp
 
 
 @pytest.fixture
-def synthetic(repo):
+def synthetic(repo, request):
     """Canonical native record fixture with actual dead process identity."""
     from devtool.cli import build_parser, _register_cli_run_instance, _mark_cli_run_dispatched
     from devtool.process_identity import process_start_token
-    sid=session(repo); raw=argv(repo,sid); args=build_parser().parse_args(raw)
+    sid=session(repo, existing_pr=getattr(request, "param", False)); raw=argv(repo,sid); args=build_parser().parse_args(raw)
     _register_cli_run_instance(args,raw,RID); _mark_cli_run_dispatched(args,RID)
     child=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'])
     try:
@@ -328,3 +329,87 @@ def test_observer_becoming_eligible_after_unlocked_review_refused(synthetic, mon
     with pytest.raises(RuntimeError,match='plan changed'):
         reconcile(repo,RID,expected_plan_sha256=reviewed['plan_sha256'])
     assert catalog(repo).runs[RID]['status']=='running'
+
+
+REVIEWED_PR87 = ('043904c40434879f2ab319a9ee578b33261d0392',
+                 '9cb89578f70d07e33db94e6b47c36789b1612715',
+                 '0534f0dd10f7dc46d89235b721230d6af98c5a22d605d3859824ed71d9f01c9d')
+
+
+@pytest.mark.parametrize('synthetic', [True], indirect=True)
+@pytest.mark.parametrize('fault', [None, 'tree', 'cli', 'commit', 'digest', 'operation', 'stage',
+                                   'missing_event', 'wrong_number', 'late_event', 'creation_event',
+                                   'unresolved_creation', 'wrong_push', 'missing_push'])
+def test_pr87_legacy_adopted_pr_recovery(synthetic, fault):
+    repo, sid = synthetic
+    runtime, tree, cli = REVIEWED_PR87
+    def mutate(row):
+        row.pop('observation_binding')
+        row['execution_identity'] = {
+            'schema': 'devtool.execution-identity.v1', 'correlation_id': 'c'*32,
+            'package_sha256': 'd'*64, 'launcher_invocation_id': 'f'*32,
+            'runtime_commit': 'e'*40 if fault == 'commit' else runtime,
+            'runtime_tree': 'e'*40 if fault == 'tree' else tree,
+            'cli_sha256': 'e'*64 if fault == 'cli' else cli,
+            'native_stage': 'native-push' if fault == 'stage' else 'native-source-bound-ci',
+            'command_sha256': 'e'*64 if fault == 'digest' else command_digest(argv(repo,sid)),
+        }
+        if fault == 'operation': row['operation_id'] = 'e'*32
+    row_change(repo, mutate)
+    def edit(record):
+        events = record['events']
+        if fault == 'missing_event':
+            record['events'] = [e for e in events if e['kind'] != 'pr_observed']
+        if fault == 'wrong_number':
+            next(e for e in events if e['kind'] == 'pr_observed')['number'] = 52
+        if fault == 'late_event':
+            next(e for e in events if e['kind'] == 'pr_observed')['at'] = '2999-01-01T00:00:00+00:00'
+        if fault == 'creation_event':
+            events.append({'kind': 'mutation_confirmed', 'operation': 'pr_create',
+                           'intent_id': 'e'*32, 'at': record['created_at']})
+        if fault == 'unresolved_creation':
+            record['intents'].append({'id': 'e'*32, 'operation': 'pr_create',
+                                      'key_sha256': 'e'*64, 'state': 'unresolved'})
+        if fault == 'wrong_push':
+            record['intents'][0]['evidence'] = {'head_sha': 'e'*40}
+        if fault == 'missing_push':
+            record['intents'] = []
+    mutate_session(sid, edit)
+    before = journal(sid).read_bytes()
+    original = copy.deepcopy(catalog(repo).runs[RID])
+    p = plan(repo,RID)
+    assert p['retirement_eligible'] is (fault is None), (fault,p)
+    if fault is None:
+        assert p['observer_proof']['producer'] == runtime
+        assert p['observer_proof']['exit_code_known'] is False
+        assert not p['observer_proof']['acceptance_inferred']
+        assert reconcile(repo,RID,expected_plan_sha256=p['plan_sha256'])['reconciled']
+        assert catalog(repo).runs[RID]['native_recovery']['original_run'] == original
+        assert reconcile(repo,RID,expected_plan_sha256=p['plan_sha256'])['already_reconciled']
+    else:
+        assert catalog(repo).runs[RID] == original
+    assert journal(sid).read_bytes() == before
+
+
+def test_provider_adoption_records_observation_without_post(repo, monkeypatch):
+    from devtool import delivery_github as github
+    saved = ds.start(repo)
+    sid, sha, branch = saved['id'], saved['head_sha'], saved['head']
+    push = f"{saved['repository']}:refs/heads/{branch}:{sha}"
+    ds.record_intent(sid, 'push', push, approved=True)
+    ds.confirm_intent(sid, 'push', push, {'head_sha': sha})
+    slug = saved['repository']
+    item = {'number': 51, 'state': 'open',
+            'head': {'sha': sha, 'ref': branch, 'label': f"{slug.split('/',1)[0]}:{branch}",
+                     'repo': {'full_name': slug}},
+            'base': {'ref': saved['base'], 'repo': {'full_name': slug}},
+            'merge_commit_sha': None}
+    monkeypatch.setattr(github, '_remote_head', lambda *a, **kw: sha)
+    monkeypatch.setattr(github, 'pull_requests', lambda *a, **kw: [item])
+    def no_post(*a, **kw):
+        pytest.fail('Existing PR adoption attempted provider mutation')
+    monkeypatch.setattr(github, '_github_request', no_post)
+    result = github.pr(sid, yes=True, client=object())
+    assert result['state'] == 'PR_VERIFIED' and not result['created_now']
+    assert [i['operation'] for i in ds.status(sid)['intents']] == ['push']
+    assert proof.snapshot(repo, sid, ds._utc())['pr_number'] == 51

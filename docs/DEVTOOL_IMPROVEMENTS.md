@@ -3060,3 +3060,51 @@ Candidate source and focused tests are not shared qualification authority. v1.14
 ### QRE26-QRE28 - reviewed qualification reuse and dynamic graph admission
 
 Historical execution roots and independent evidence admission extend cross-PR reuse. Native impact planning is read-only and does not skip required CI. The versioned bounded dynamic graph grammar reconstructs independent expected rosters and rejects unreviewed outputs. Actual native preflight exposed a missing enrolled ledger append; the cumulative package now includes the append-only record and exact regression source pins. All hosted, consumer, device and release acceptance remains independent. Next: QRE29.
+
+
+## DS01–DS02 — Native child operation identity and fallback
+
+On nonzero native subprocess exit, the local dispatch stage is carried independently of the child message. The bounded operation registry covers 17 fixed native stages. Unknown stages and arbitrary child prose cannot become public operation identities. The native receipt carries `native_child_operation`; when there is no more specific existing verified diagnosis, it also carries `native_child_failure`, and the native stderr line identifies that operation. The fallback is an operational failure, not a root-cause claim or proof of remote mutation; it does not authorize replay. Original exit, recovery requirements and existing specific verified diagnostic remain intact.
+
+The primary generic wire diagnostic remains compatible with immutable historical readers. Shared reader promotion, full specific-child precedence review, detached and recovery routes, and exact final source/package qualification remain DS03–DS06. No external acceptance or historical owner failure cause is inferred.
+
+
+## DS03 — Verified specific child refusal precedence
+
+A generic child or wrapper diagnostic previously could make an otherwise consistent specific refusal ambiguous. The invocation-bound transport now retains a verified specific cause regardless of the order of generic wrappers. Compatible prefix cause chains retain their longest verified version; two distinct specific causes or divergent chains remain irreversibly ambiguous within the invocation and publish only the generic failure. Stage-only fallback codes are not treated as specific causes. Unknown or malformed projections still cannot establish a cause.
+
+Native terminal selection is explicit: a verified specific child refusal outranks separately attached hosted observation, which outranks the local operation-only fallback. Hosted evidence remains independently attached, nonzero exits and no-replay semantics remain intact, and the legacy primary wire vocabulary stays compatible pending DS04. This source stage does not establish final package, shared reader, hosted or device acceptance.
+
+## DS04 — Bound diagnostic promotion and normal JSON presentation
+
+A forward shared Launcher promotes the stage-specific additive fallback only
+from a canonical native failure envelope with exact invocation exit, package,
+action, failure identity and no-replay semantics. Historical primary wire
+fields stay unchanged; mismatched additive evidence cannot displace the
+verified primary diagnostic. Specific child refusals, hosted observations and
+operator signals retain priority. No promotion grants mutation or acceptance.
+
+The independently maintained common runner/builder/foundation successor is a
+private candidate: preserve all historical reader identities and definitions;
+project only bound native failures, regenerate matching aliases and retain
+normal native result JSON rather than a duplicate runner summary on a terminal
+that has already displayed it. Clipboard output keeps the normal structured
+result schema and existing credential-safe field filtering; no raw terminal
+transcript or unverified summary is promoted. The private runner audit receipt
+is separate, and clipboard failure/oversize does not change the native exit.
+Shared governance publication, full DS05 common/route qualification and DS06
+exact final package qualification remain outstanding. No host installation or
+new delivery is claimed.
+
+### DS06 — narrow locale authoring and cumulative ledger compatibility
+
+The exact committed v1.144 Android locale baseline may use its pinned builder and foundation with the unchanged runner and recursively admitted v1.143 reader roster. Unreviewed locale records are refused. The unpublished DS02 regression reference resolves to its immutable historical source; the current successor test remains separately pinned. Final local and external qualification are independent and pending.
+
+### DS06 + QRE28 Termux-light reconciliation
+
+Extend the exact published QRE26–QRE28 PR #88 head, preserving its immutable ledger and source. Select bounded local diagnostic and transaction controls; retain the complete hosted CI24 module roster. No existing session is replayed; local apply and remote delivery remain distinct.
+
+
+### EOR15-HF01 — exact producer and existing-PR observation recovery
+
+DT-20261209-03: independently reviewed PR 87 merge producer `043904c40434879f2ab319a9ee578b33261d0392`, tree `9cb89578f70d07e33db94e6b47c36789b1612715`, CLI SHA-256 `0534f0dd10f7dc46d89235b721230d6af98c5a22d605d3859824ed71d9f01c9d` is appended to the exact legacy observer roster. Both original argv digests, native source, worktree, journal identity, dead-owner checks and absence of other effects remain mandatory. A matching existing PR recorded by native observation before dispatch is accepted without inventing a POST intent; a creation intent, if present, must still satisfy the original confirmed mutation proof. Missing, conflicting or late observation and incomplete push proof refuse. Exact-plan lock and compare-and-swap preserve the original RUN and session; interrupted exit and CI acceptance remain unknown. FutoKeyboardX owner recovery is not inferred from these isolated tests. Older unproven producers remain refused.
