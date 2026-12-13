@@ -48,6 +48,9 @@ from .native_source_identity import git_bytes
 from .native_runtime_preflight import NativePreflightError
 
 POLICY = 'config/delivery-source-reuse.json'
+HISTORY_POLICY = 'config/delivery-source-reuse-history.json'
+HISTORY_SCHEMA = 'devtool.source-reuse-history.v1'
+MAX_HISTORY_DEPTH = 16
 SCHEMA = 'devtool.source-reuse-proof.v1'
 RECURSIVE_SCHEMA = 'devtool.source-reuse-proof.v2'
 FINGERPRINT_SCHEMA = 'devtool.source-reuse-proof.v3'
@@ -250,6 +253,8 @@ def blob(root, commit, path, *, limit=65536):
 # isolated and the original exact provider workflow conclusions remain required.
 GRAPH_SCHEMA = 'devtool.source-reuse-proof.v4'
 GRAPH_ALGORITHM = 'devtool.workflow-graph.v1'
+DYNAMIC_GRAPH_ALGORITHM = 'devtool.workflow-graph.v2'
+GRAPH_EVENTS = ('pull_request', 'push')
 PARTIAL_SCHEMA = 'devtool.source-reuse-proof.v5'
 PARTIAL_DECISION_SCHEMA = 'devtool.partial-source-qualification.v1'
 JOB_KEY = re.compile(r'[A-Za-z_][A-Za-z0-9_-]{0,63}\Z')
@@ -281,6 +286,139 @@ def graph_events(value):
     need(match_event is not None, 'Unsupported graph condition')
     op, event = match_event.groups()
     return {event} if op == '==' else {'push', 'pull_request'} - {event}
+
+
+def dynamic_graph_condition(value, inputs, deps=(), outputs=None):
+    """Evaluate a deliberately small, typed Actions predicate grammar.
+
+    Job conditions are evaluated before matrix expansion. No eval, provider
+    output, mutable context, status override, or truthiness coercion is used.
+    """
+    if value is None or type(value) is bool:
+        return set(GRAPH_EVENTS) if value is not False else set()
+    need(isinstance(value, str) and len(value) <= 1024, 'Unsupported dynamic graph condition')
+    outputs = {} if outputs is None else outputs
+    expr = value.strip()
+    if expr.startswith('${{') and expr.endswith('}}'):
+        expr = expr[3:-2].strip()
+
+    need('success()' not in expr or expr == 'success()', 'Unsupported combined graph status expression')
+
+    def atom(term, event):
+        term = term.strip()
+        if term in ('true', 'false', 'success()'):
+            return term != 'false'
+        m = re.fullmatch(r"(github\.event_name|inputs\.[A-Za-z_][A-Za-z0-9_-]*|needs\.[A-Za-z_][A-Za-z0-9_-]*\.outputs\.[A-Za-z_][A-Za-z0-9_-]*)\s*(==|!=)\s*('(?:[A-Za-z0-9_.-]{0,80})'|true|false|-?(?:0|[1-9][0-9]*))", term)
+        if m:
+            key, op, literal = m.groups()
+            if key.startswith('needs.'):
+                _, producer, _, output = key.split('.')
+                need(producer in deps and output in outputs.get(producer, {}), 'Unreviewed dynamic graph condition output')
+                lhs = outputs[producer][output]
+            else:
+                lhs = event if key == 'github.event_name' else inputs.get(key[7:])
+            rhs = literal[1:-1] if literal.startswith("'") else ({'true': True, 'false': False}[literal] if literal in ('true', 'false') else int(literal))
+            need(type(lhs) is type(rhs) and (type(rhs) is not int or abs(rhs) <= 2**53 - 1), 'Untyped dynamic graph comparison')
+            equal = lhs.casefold() == rhs.casefold() if isinstance(lhs, str) else lhs == rhs
+            return equal if op == '==' else not equal
+        m = re.fullmatch(r'(!\s*)?inputs\.([A-Za-z_][A-Za-z0-9_-]*)', term)
+        need(m is not None and type(inputs.get(m[2])) is bool, 'Unsupported dynamic graph condition')
+        return not inputs[m[2]] if m[1] else inputs[m[2]]
+
+    # Evaluate all atoms, even in unreachable branches, to refuse unknown syntax.
+    result = set()
+    for event in GRAPH_EVENTS:
+        groups = [[atom(term, event) for term in group.split('&&')] for group in expr.split('||')]
+        if any(all(group) for group in groups):
+            result.add(event)
+    return result
+
+
+def dynamic_graph_outputs(job, event):
+    """Independently derive outputs from a reviewed literal-only job.
+
+    Admit one unconditional step with literal printf or exact event branch.
+    The producer may not read checkout, network, secrets, arbitrary runtime
+    context, or user scripts.
+    The authenticated provider must later attest its mandatory step succeeded.
+    """
+    need(set(job) <= {'name', 'runs-on', 'steps', 'outputs', 'timeout-minutes'}
+         and job.get('runs-on') == 'ubuntu-24.04', 'Unsupported dynamic graph output producer')
+    steps = job.get('steps')
+    outputs = job.get('outputs')
+    need(isinstance(steps, list) and len(steps) == 1 and isinstance(steps[0], dict)
+         and set(steps[0]) == {'name', 'id', 'run', 'shell'} and steps[0]['shell'] == 'bash'
+         and graph_literal(steps[0]['name']) and match(JOB_KEY, steps[0]['id'])
+         and isinstance(steps[0]['run'], str) and len(steps[0]['run']) <= 8192
+         and isinstance(outputs, dict) and len(outputs) == 1, 'Unsupported dynamic graph output producer step')
+    step = steps[0]
+    name, ref = next(iter(outputs.items()))
+    need(match(JOB_KEY, name) and ref == '${{ steps.' + step['id'] + '.outputs.' + name + ' }}',
+         'Unreviewed dynamic graph output binding')
+    prefix = "printf '%s\\n' '" + name + '='
+    suffix = "' >> \"$GITHUB_OUTPUT\""
+    def literal(command):
+        need(command.startswith(prefix) and command.endswith(suffix), 'Unreviewed dynamic graph output command')
+        raw = command[len(prefix):-len(suffix)]
+        if raw.startswith('{'):
+            graph_matrix({'strategy': {'matrix': dynamic_graph_json(raw)}})
+        else:
+            need(re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', raw) is not None, 'Invalid literal graph output')
+        return raw
+    command = step['run']
+    branch = re.fullmatch(r'if \[ "\$GITHUB_EVENT_NAME" = (push|pull_request) \]; then\n  ([^\n]+)\nelse\n  ([^\n]+)\nfi', command)
+    if branch:
+        first, second = literal(branch[2]), literal(branch[3])
+        value = first if event == branch[1] else second
+    else:
+        value = literal(command)
+    return {name: value}, step['name']
+
+
+def dynamic_graph_json(raw):
+    # Refuse shell delimiters, line breaks, arbitrary strings and excessive JSON
+    # before parsing. graph_matrix subsequently validates the complete roster.
+    need(isinstance(raw, str) and len(raw) <= 4096 and re.fullmatch(r'[A-Za-z0-9_.,:\[\]{}" +\-]+', raw) is not None,
+         'Unsupported dynamic graph JSON')
+    try:
+        value = strict_json(raw)
+    except (ValueError, RecursionError) as exc:
+        raise GitHubActionsError('Invalid dynamic graph JSON') from exc
+    need(isinstance(value, dict), 'Dynamic graph matrix must be an object')
+    return value
+
+
+def dynamic_graph_strategy(job, inputs, event, deps, outputs):
+    if 'strategy' not in job:
+        return {}
+    strategy = graph_expand(job['strategy'], {}, inputs, typed=True)
+    need(isinstance(strategy, dict), 'Unsupported dynamic graph strategy')
+    matrix = strategy.get('matrix')
+    if isinstance(matrix, str):
+        # Support only independently reproducible event selection, literal JSON,
+        # or an explicit needs edge to a reviewed literal producer.
+        m = re.fullmatch(r"\$\{\{\s*fromJSON\(\s*github\.event_name\s*==\s*'(push|pull_request)'\s*&&\s*'([^']*)'\s*\|\|\s*'([^']*)'\s*\)\s*\}\}", matrix)
+        if m:
+            first, second = dynamic_graph_json(m[2]), dynamic_graph_json(m[3])
+            # Both branches must be fully valid, including the nonselected one.
+            graph_matrix({'strategy': {**strategy, 'matrix': first}})
+            graph_matrix({'strategy': {**strategy, 'matrix': second}})
+            value = first if event == m[1] else second
+        else:
+            m = re.fullmatch(r"\$\{\{\s*fromJSON\(\s*'([^']*)'\s*\)\s*\}\}", matrix)
+            if m:
+                value = dynamic_graph_json(m[1])
+            else:
+                m = re.fullmatch(r'\$\{\{\s*fromJSON\(\s*needs\.([A-Za-z_][A-Za-z0-9_-]*)\.outputs\.([A-Za-z_][A-Za-z0-9_-]*)\s*\)\s*\}\}', matrix)
+                need(m is not None and m[1] in deps and m[2] in outputs.get(m[1], {}), 'Unreviewed dynamic graph matrix source')
+                value = dynamic_graph_json(outputs[m[1]][m[2]])
+        strategy = {**strategy, 'matrix': value}
+    return {'strategy': strategy}
+
+
+def graph_for_event(graph, event):
+    need(event in GRAPH_EVENTS, 'Unsupported graph event')
+    return graph['event_graphs'][event] if graph.get('algorithm') == DYNAMIC_GRAPH_ALGORITHM else graph
 
 
 def graph_matrix(job):
@@ -425,7 +563,7 @@ def graph_literal(value):
     return text(value) and '${{' not in value and '$(' not in value
 
 
-def graph_workflow(root, base, head, raw, gates, branch, reusable_pins):
+def _compile_graph(root, base, head, raw, gates, branch, reusable_pins, *, event=None):
     """Compile reviewed workflow bytes to an exact, bounded provider roster.
 
     Local reusable calls are expanded recursively; their blobs are independently
@@ -433,6 +571,7 @@ def graph_workflow(root, base, head, raw, gates, branch, reusable_pins):
     compiled only from previously reviewed policy/workflow bytes.
     """
     nodes = {}; workflow_blobs = {}; used = set(); calls = 0
+    output_producers = {}
     main = gates[0]['workflow_path']
     workflow_blobs[main] = git_object_digest('blob', raw)
     doc = graph_document(raw)
@@ -457,20 +596,28 @@ def graph_workflow(root, base, head, raw, gates, branch, reusable_pins):
             need(isinstance(deps, list) and all(isinstance(d, str) and d in keys and d != key for d in deps)
                  and len(set(deps)) == len(deps), 'Unknown or duplicate graph execution dependency')
             pending[key] = deps
-        results = {}
+        results = {}; outputs = {}
         while pending:
             ready = [key for key, deps in pending.items() if all(d in results for d in deps)]
             need(ready, 'Cyclic graph execution dependencies')
             for key in sorted(ready):
                 job = jobs[key]; deps = pending.pop(key)
                 parents = sorted({n for dep in deps for n in results[dep]} | set(inherited))
-                events = inherited_events & graph_events(graph_expand(job.get('if'), {}, inputs, typed=True))
+                events = inherited_events & (dynamic_graph_condition(job.get('if'), inputs, deps, outputs) if event is not None
+                                             else graph_events(graph_expand(job.get('if'), {}, inputs, typed=True)))
                 for parent in parents:
                     events &= set(nodes[parent]['events'])
                 expanded = []
-                # Inputs may select a literal matrix value, never its structure.
-                strategy_job = {'strategy': graph_expand(job['strategy'], {}, inputs, typed=True)} if 'strategy' in job else {}
+                # Only the opt-in dynamic grammar may select the matrix structure.
+                strategy_job = (dynamic_graph_strategy(job, inputs, event, deps, outputs) if event is not None
+                                else ({'strategy': graph_expand(job['strategy'], {}, inputs, typed=True)} if 'strategy' in job else {}))
                 rows = graph_matrix(strategy_job)
+                if event is not None and 'strategy' in job:
+                    need(event in events, 'Conditional matrix job roster is ambiguous')
+                if event is not None and 'outputs' in job:
+                    need(event in events, 'Conditional dynamic output producer')
+                    outputs[key], producer_step = dynamic_graph_outputs(job, event)
+                    output_producers[prefix + key] = producer_step
                 if 'uses' in job:
                     need(set(job) <= {'name', 'uses', 'needs', 'if', 'strategy', 'with'} and isinstance(job['uses'], str)
                          and job['uses'].startswith('./') and job['uses'][2:] in reusable_pins,
@@ -495,7 +642,8 @@ def graph_workflow(root, base, head, raw, gates, branch, reusable_pins):
                         expanded.extend(compile_jobs(called, child, prefix + call_id + '/', name_prefix + label + ' / ',
                                                      parents, events, (*stack, child), child_inputs))
                 else:
-                    need(set(job) <= {'name', 'runs-on', 'needs', 'if', 'strategy', 'steps', 'timeout-minutes'},
+                    need(set(job) <= ({'name', 'runs-on', 'needs', 'if', 'strategy', 'steps', 'timeout-minutes'}
+                                      | ({'outputs'} if event is not None else set())),
                          'Unsupported graph job configuration')
                     if 'timeout-minutes' in job:
                         need(type(job['timeout-minutes']) is int and 1 <= job['timeout-minutes'] <= 360, 'Invalid graph timeout')
@@ -518,13 +666,15 @@ def graph_workflow(root, base, head, raw, gates, branch, reusable_pins):
                 results[key] = expanded
         return [n for values in results.values() for n in values]
 
-    compile_jobs(doc, main, '', '', [], {'push', 'pull_request'}, (main,), {})
+    compile_jobs(doc, main, '', '', [], {event} if event is not None else set(GRAPH_EVENTS), (main,), {})
     enrolled = {}; uploads = {}; downloads = []
     for gate in gates:
         selected = [(key, node) for key, node in nodes.items() if node['name'] == gate['job']]
         need(len(selected) == 1, 'Enrolled graph job missing or ambiguous')
         key, node = selected[0]
-        need(key not in enrolled and set(node['events']) == {'push', 'pull_request'}, 'Enrolled graph gate is duplicate or conditional')
+        need(key not in enrolled and (event in node['events'] if event is not None else set(node['events']) == set(GRAPH_EVENTS)),
+             'Enrolled graph gate is duplicate or conditional')
+        need(key not in output_producers, 'Dynamic output producer cannot be an enrolled gate')
         upload_step = validate_capsule_steps(node['steps'], gate, graph=True)
         enrolled[key] = {'gate': gate['id'], 'capsule_step': gate['step'], 'upload_step': upload_step}
     for key, node in nodes.items():
@@ -569,8 +719,32 @@ def graph_workflow(root, base, head, raw, gates, branch, reusable_pins):
     graph = {'algorithm': GRAPH_ALGORITHM, 'workflow_path': main, 'workflow_blobs': workflow_blobs,
              'nodes': {key: {k: v for k, v in node.items() if k != 'steps'} for key, node in nodes.items()},
              'qualification_gates': enrolled, 'artifact_transfers': sorted(transfers, key=lambda t: (t['artifact'], t['consumer']))}
+    if event is not None:
+        graph['output_producers'] = output_producers
+    return used, graph, nodes
+
+
+def graph_workflow(root, base, head, raw, gates, branch, reusable_pins, *, dynamic=False):
+    if not dynamic:
+        used, graph, _ = _compile_graph(root, base, head, raw, gates, branch, reusable_pins)
+    else:
+        variants = {}; originals = {}; used = set()
+        for event in GRAPH_EVENTS:
+            pins, variants[event], originals[event] = _compile_graph(root, base, head, raw, gates, branch, reusable_pins, event=event)
+            used.update(pins)
+        graph = {**variants['push'], 'algorithm': DYNAMIC_GRAPH_ALGORITHM, 'event_graphs': variants}
+        # One proof per gate still binds an identical isolated capsule on both
+        # events. Event-dependent prerequisites may differ; capsule identity may not.
+        for key, binding in graph['qualification_gates'].items():
+            other = variants['pull_request']
+            need(other['qualification_gates'].get(key) == binding, 'Dynamic graph gate identity differs between events')
+            left, right = originals['push'][key], originals['pull_request'][key]
+            need({k: v for k, v in left.items() if k not in ('events', 'execution_needs')} ==
+                 {k: v for k, v in right.items() if k not in ('events', 'execution_needs')},
+                 'Dynamic graph capsule differs between events')
+            graph['nodes'] = {**graph['nodes'], key: {**graph['nodes'][key], 'events': sorted(GRAPH_EVENTS)}}
     for gate in gates:
-        node_id = next(key for key, value in enrolled.items() if value['gate'] == gate['id'])
+        node_id = next(key for key, value in graph['qualification_gates'].items() if value['gate'] == gate['id'])
         gate['_workflow_graph'] = graph
         gate['_workflow_node'] = node_id
     return used
@@ -648,7 +822,7 @@ def partial_decisions(policy, results):
 
 
 def graph_provider_job(jobs, gate, rid, attempt, event, *, workflow_conclusion="success"):
-    graph = gate['_workflow_graph']; roster = graph['nodes']
+    graph = graph_for_event(gate['_workflow_graph'], event); roster = graph['nodes']
     need(isinstance(jobs, list) and len(jobs) == len(roster), 'Unreviewed graph provider job inventory')
     by_name = {}; ids = set()
     for job in jobs:
@@ -683,6 +857,9 @@ def graph_provider_job(jobs, gate, rid, attempt, event, *, workflow_conclusion="
         need(len(selected) == 1 and selected[0].get('status') == 'completed'
              and selected[0].get('conclusion') == 'success', 'Mandatory graph step did not succeed')
         return steps.index(selected[0])
+    for node_id, step_name in graph.get('output_producers', {}).items():
+        if conclusions[node_id] == 'success':
+            success_step(node_id, step_name)
     for node_id, binding in graph['qualification_gates'].items():
         if node_id not in closure:
             continue
@@ -723,7 +900,7 @@ def validate_policy(root, base, head, repository, repository_id, branch, old, *,
     """
     need(isinstance(old, bytes) and 0 < len(old) <= 65536, 'Oversized source reuse policy')
     row = strict_json(old)
-    need(isinstance(row, dict) and type(row.get('schema_version')) is int and row['schema_version'] in (1, 2, 3)
+    need(isinstance(row, dict) and type(row.get('schema_version')) is int and row['schema_version'] in (1, 2, 3, 4)
          and set(row) == ({'schema_version', 'repository', 'repository_id', 'base_branch', 'gates'}
                           | ({'reusable_workflows'} if row['schema_version'] >= 2 else set()))
          and match(SLUG, repository) and row['repository'] == repository
@@ -733,7 +910,7 @@ def validate_policy(root, base, head, repository, repository_id, branch, old, *,
     gates = row['gates']
     need(isinstance(gates, list) and 1 <= len(gates) <= 25, 'Invalid source reuse gate inventory')
     graph_mode = row['schema_version'] >= 2
-    partial_mode = row['schema_version'] == 3
+    partial_mode = row['schema_version'] >= 3
     reusable_pins = row.get('reusable_workflows', {})
     need(isinstance(reusable_pins, dict) and len(reusable_pins) <= 32
          and all(match(WORKFLOW, path) and match(HEX, sha) for path, sha in reusable_pins.items()), 'Invalid reusable workflow pins')
@@ -788,7 +965,7 @@ def validate_policy(root, base, head, repository, repository_id, branch, old, *,
     if graph_mode:
         used = set()
         for raw, group in groups.values():
-            used.update(graph_workflow(root, base, head, raw, group, branch, reusable_pins))
+            used.update(graph_workflow(root, base, head, raw, group, branch, reusable_pins, dynamic=row['schema_version'] == 4))
         need(used == set(reusable_pins), 'Unused or missing reusable workflow pin')
     return {'sha256': digest(old), 'repository': repository, 'repository_id': repository_id,
             'base_branch': branch, 'gates': gates, 'policy_git_blob': git_object_digest('blob', old),
@@ -1104,7 +1281,7 @@ def record_binding(policy, gate, source, source_tree, image_id, run, attempt, ev
     return row
 
 
-def merge_binding(client, policy, pr_number, target):
+def merge_binding(client, policy, pr_number, target, *, historical=False):
     slug = policy['repository']
     need(positive(pr_number), 'Invalid source reuse PR identity')
     pr = client._get(f'/repos/{slug}/pulls/{pr_number}')
@@ -1115,7 +1292,8 @@ def merge_binding(client, policy, pr_number, target):
          and match(SHA, head.get('sha')) and match(BRANCH, head.get('ref')),
          'Unqualified source reuse merge', invalidation='IDENTITY_CHANGED')
     identity, parents = commit_identity(client, policy, target)
-    need(client._get(f'/repos/{slug}/branches/{quote(policy["base_branch"], safe="")}')['commit']['sha'] == target, 'Source reuse target branch moved', invalidation='IDENTITY_CHANGED')
+    if not historical:
+        need(client._get(f'/repos/{slug}/branches/{quote(policy["base_branch"], safe="")}')['commit']['sha'] == target, 'Source reuse target branch moved', invalidation='IDENTITY_CHANGED')
     # Merge-commit and synthetic-merge support only. Squash/rebase need fresh tests.
     need(len(parents) == 2 and parents[1] == head['sha'], 'Source reuse requires exact merge parents', invalidation='IDENTITY_CHANGED')
     return {'number': pr_number, 'base': parents[0], 'head': parents[1], 'head_branch': head['ref'], 'tree': identity, 'target': target}
@@ -1126,7 +1304,7 @@ def verify_original(client, policy, gate, merge, image_id, recursive_digest=None
     return _verify_original_evidence(client, policy, gate, merge, image_id, recursive_digest, root=root, fingerprint=fingerprint, destination=destination)
 
 
-def _verify_original_evidence(client, policy, gate, merge, image_id, recursive_digest=None, *, root=None, fingerprint=None, destination=None):
+def _verify_original_evidence(client, policy, gate, merge, image_id, recursive_digest=None, *, root=None, fingerprint=None, destination=None, historical=False):
     """Evidence-only comparison; does not authorize reuse of a fresh-only gate.
 
     The adoption observer uses this read-only path after independently proving
@@ -1153,12 +1331,23 @@ def _verify_original_evidence(client, policy, gate, merge, image_id, recursive_d
         need(identity == merge['tree'], 'Original tested checkout does not match merge tree', invalidation='INPUTS_CHANGED')
     expected = record_binding(policy, gate, tested, identity, image_id, run['id'], 1, 'pull_request', recursive_digest, fingerprint)
     expected.update(mode='executed', pr_number=merge['number'], pr_base=merge['base'], pr_head=head)
+    history = None
+    if not historical and row.get('mode') == 'reused':
+        history = verify_history(root, client, policy, gate, merge['base'], tested, identity, image_id, fingerprint)
+        need(history_review(root, client, policy, gate, merge['base'], merge['target'], merge['tree'])[0]
+             == history['historical_review_sha256'], 'Historical merge review differs', invalidation='POLICY_CHANGED')
+        expected.update(mode='reused', original=history)
+        if artifact_gate(gate):
+            need(history['artifact_outputs'] == evidence['artifact_outputs'], 'Historical PR payload differs', invalidation='EVIDENCE_CORRUPT')
     if artifact_gate(gate):
         expected['artifact_outputs'] = evidence['artifact_outputs']
     need(row == expected, 'Original source reuse proof differs from reviewed input binding', invalidation='EVIDENCE_CORRUPT')
-    need(merge_binding(client, policy, merge['number'], merge['target']) == merge, 'Source reuse merge changed during readback', invalidation='IDENTITY_CHANGED')
+    reread = merge_binding(client, policy, merge['number'], merge['target'], **({'historical': True} if historical else {}))
+    need(reread == merge, 'Source reuse merge changed during readback', invalidation='IDENTITY_CHANGED')
     workflow_identity(client, policy, gate)
     result = {**evidence, 'tested_source_sha': tested, 'source_tree': identity, 'pr_number': merge['number']}
+    if history is not None:
+        result['historical_original'] = history
     if recursive_gate(gate):
         result['recursive_source_sha256'] = recursive_digest
     if fingerprint_gate(gate):
@@ -1170,6 +1359,174 @@ def _verify_original_evidence(client, policy, gate, merge, image_id, recursive_d
     check_trust(policy, gate, result, row, graph_hash(row))
     return result
 
+
+
+def history_review(root, client, policy, gate, base, source, identity):
+    """Independent prior-base admission; no receipt can select its own root."""
+    need(root is not None and fingerprint_gate(gate)
+         and (not partial_gate(gate) or gate['reuse_mode'] == 'equivalent'),
+         'Historical reuse requires an equivalent fingerprint gate', invalidation='FRESH_ONLY')
+    raw = blob(root, base, HISTORY_POLICY)
+    need(raw is not None, 'Historical reuse has no prior-base review', invalidation='POLICY_CHANGED')
+    base_tree, _ = commit_identity(client, policy, base)
+    target_tree, target_parents = commit_identity(client, policy, source)
+    expected = ('100644', 'blob', git_object_digest('blob', raw), len(raw))
+    need(target_tree == identity and target_parents and target_parents[0] == base
+         and provider_tree_inventory(client, policy['repository'], base_tree).get(HISTORY_POLICY) == expected
+         and provider_tree_inventory(client, policy['repository'], target_tree).get(HISTORY_POLICY) == expected,
+         'Historical reuse has no unchanged authenticated prior-base review', invalidation='POLICY_CHANGED')
+    review = strict_json(raw)
+    need(isinstance(review, dict) and set(review) == {'schema', 'repository', 'repository_id', 'base_branch', 'policy_sha256', 'roots'}
+         and review['schema'] == HISTORY_SCHEMA and review['repository'] == policy['repository']
+         and type(review['repository_id']) is int and review['repository_id'] == policy['repository_id']
+         and review['base_branch'] == policy['base_branch'] and review['policy_sha256'] == policy['sha256'],
+         'Historical review identity differs', invalidation='POLICY_CHANGED')
+    roots = review['roots']
+    eligible = {g['id'] for g in policy['gates'] if fingerprint_gate(g)
+                and (not partial_gate(g) or g['reuse_mode'] == 'equivalent')}
+    need(isinstance(roots, dict) and 0 < len(roots) <= 25 and set(roots) <= eligible,
+         'Invalid historical gate roster', invalidation='POLICY_CHANGED')
+    for locator in roots.values():
+        need(isinstance(locator, dict) and match(SHA, locator.get('commit'))
+             and (set(locator) == {'commit', 'event'} and locator['event'] == 'push'
+                  or set(locator) == {'commit', 'event', 'pr_number'} and locator['event'] == 'pull_request'
+                  and positive(locator['pr_number'])), 'Invalid historical execution root', invalidation='POLICY_CHANGED')
+    need(gate['id'] in roots, 'Historical gate is not reviewed', invalidation='FRESH_ONLY')
+    return digest(raw), roots[gate['id']]
+
+
+def history_lineage(root, client, policy, base, anchor):
+    """Bind a bounded first-parent walk to local Git objects and provider reads."""
+    seen = []
+    current = base
+    for _ in range(MAX_HISTORY_DEPTH):
+        identity, parents = commit_identity(client, policy, current)
+        raw = git_bytes(root, 'cat-file', 'commit', current, offline=True)
+        headers = raw.split(b'\n\n', 1)[0].splitlines()
+        local_parents = [line[7:].decode('ascii') for line in headers if line.startswith(b'parent ')]
+        need(git_object_digest('commit', raw) == current and headers[0] == b'tree ' + identity.encode('ascii')
+             and parents == local_parents and current not in {r[0] for r in seen},
+             'Historical ancestry differs', invalidation='IDENTITY_CHANGED')
+        seen.append((current, identity, parents))
+        if current == anchor:
+            return seen
+        need(bool(parents), 'Historical execution is not on reviewed ancestry', invalidation='IDENTITY_CHANGED')
+        current = parents[0]
+    raise ReuseInvalidation('IDENTITY_CHANGED', 'Historical execution exceeds reviewed ancestry bound')
+
+
+def history_intervening_runs(root, client, policy, gate, lineage, fingerprint, *, include_anchor=False):
+    """Do not cross an applicable failed, ambiguous or unproven push execution."""
+    observations = []
+    slug = policy['repository']; branch = policy['base_branch']
+    for commit, identity, parents in (lineage if include_anchor else lineage[:-1]):
+        if not parents:
+            raise ReuseInvalidation('IDENTITY_CHANGED', 'Historical ancestry has no prior base')
+        prior = load_policy(root, parents[0], commit, slug, policy['repository_id'], branch)
+        need(prior is not None and prior['sha256'] == policy['sha256'],
+             'Historical policy transition needs separate review', invalidation='POLICY_CHANGED')
+        prior_gate = next(g for g in prior['gates'] if g['id'] == gate['id'])
+        inputs = provider_build_inputs(root, client, prior, prior_gate, commit, identity)
+        if inputs[1] != fingerprint:
+            continue
+        rows = client.exact_workflow_runs(slug, gate['workflow_id'], commit, branch, event='push')
+        need(len(rows) == 1 and rows[0].get('run_attempt') == 1 and rows[0].get('status') == 'completed'
+             and rows[0].get('conclusion') == 'success', 'Applicable historical push is not uniquely successful',
+             invalidation='EXECUTION_NOT_SUCCESSFUL')
+        run, record, evidence = verify_run(client, prior, prior_gate, rows[0]['id'], 1, 'push', commit, branch)
+        expected = record_binding(prior, prior_gate, commit, identity, prior_gate['image_id'], run['id'], 1, 'push', *inputs)
+        if artifact_gate(prior_gate):
+            expected['artifact_outputs'] = evidence['artifact_outputs']
+        expected['mode'] = record.get('mode')
+        if expected['mode'] == 'reused':
+            need(isinstance(record.get('original'), dict) and record['original'], 'Historical push origin missing', invalidation='EVIDENCE_CORRUPT')
+            expected['original'] = record['original']
+        need(expected['mode'] in ('executed', 'reused') and record == expected,
+             'Historical push identity differs', invalidation='EVIDENCE_CORRUPT')
+        check_trust(policy, gate, record, evidence)
+        observations.append({'tested_source_sha': commit, 'event': 'push', 'run_id': run['id'],
+                             'run_attempt': 1, 'job_id': evidence['job_id'], 'artifact_id': evidence['artifact_id'],
+                             'artifact_sha256': evidence['artifact_sha256'], 'native_proof_sha256': graph_hash(record)})
+    return observations
+
+
+
+def history_current_run(client, policy, gate, run_id, event, head, branch, *, pr_fields):
+    """A retry or a competing execution must never be replaced by history."""
+    rows = client.exact_workflow_runs(policy['repository'], gate['workflow_id'], head, branch, event=event)
+    need(len(rows) == 1, 'Historical target run is missing or ambiguous', invalidation='EVIDENCE_AMBIGUOUS')
+    row = rows[0]
+    need(row.get('id') == run_id and row.get('run_attempt') == 1 and row.get('event') == event
+         and row.get('workflow_id') == gate['workflow_id'] and row.get('path') == gate['workflow_path']
+         and row.get('name') == gate['workflow_name'] and row.get('head_sha') == head and row.get('head_branch') == branch
+         and repository_matches(row.get('repository'), policy) and repository_matches(row.get('head_repository'), policy)
+         and row.get('status') in ('queued', 'in_progress', 'completed')
+         and (row.get('conclusion') is None if row['status'] != 'completed' else row.get('conclusion') == 'success'),
+         'Historical target run is not the current first attempt', invalidation='EXECUTION_NOT_SUCCESSFUL')
+    if event == 'pull_request':
+        associations = row.get('pull_requests')
+        need(isinstance(associations, list) and len(associations) == 1, 'Historical target PR is ambiguous', invalidation='EVIDENCE_AMBIGUOUS')
+        assoc = associations[0]
+        need(assoc.get('number') == pr_fields['pr_number'] and (assoc.get('head') or {}).get('sha') == pr_fields['pr_head']
+             and (assoc.get('base') or {}).get('sha') == pr_fields['pr_base']
+             and (assoc.get('base') or {}).get('ref') == policy['base_branch'], 'Historical target PR differs', invalidation='IDENTITY_CHANGED')
+
+def verify_history(root, client, policy, gate, base, source, identity, image_id, fingerprint, *, destination=None):
+    """Verify an immutable, directly executed historical root; never trust reuse chains.
+
+    The caller supplies only current source context. Origin identity is selected
+    exclusively by the reviewed base policy, independently checked against Git,
+    provider objects, exact run/attempt/job, and retained artifact bytes.
+    """
+    review_digest, locator = history_review(root, client, policy, gate, base, source, identity)
+    need(image_id == gate['image_id'] and match(HEX, fingerprint), 'Missing historical target input binding', invalidation='INPUTS_CHANGED')
+    need(provider_build_inputs(root, client, policy, gate, source, identity)[1] == fingerprint,
+         'Historical target inputs differ', invalidation='INPUTS_CHANGED')
+    anchor = locator['commit']
+    lineage = history_lineage(root, client, policy, base, anchor)
+    _, anchor_tree, parents = lineage[-1]
+    need(bool(parents), 'Historical execution root has no reviewed base', invalidation='IDENTITY_CHANGED')
+    prior = load_policy(root, parents[0], anchor, policy['repository'], policy['repository_id'], policy['base_branch'])
+    need(prior is not None and prior['sha256'] == policy['sha256'],
+         'Historical origin policy differs', invalidation='POLICY_CHANGED')
+    prior_gate = next(g for g in prior['gates'] if g['id'] == gate['id'])
+    inputs = provider_build_inputs(root, client, prior, prior_gate, anchor, anchor_tree)
+    need(inputs[1] == fingerprint, 'Historical origin inputs differ', invalidation='INPUTS_CHANGED')
+    intervening = history_intervening_runs(root, client, policy, gate, lineage, fingerprint, include_anchor=locator['event'] == 'pull_request')
+    if locator['event'] == 'pull_request':
+        merge = merge_binding(client, prior, locator['pr_number'], anchor, historical=True)
+        need(merge['base'] == parents[0] and merge['tree'] == anchor_tree and parents == [merge['base'], merge['head']],
+             'Historical merge differs from lineage', invalidation='IDENTITY_CHANGED')
+        evidence = _verify_original_evidence(client, prior, prior_gate, merge, image_id, inputs[0], root=root,
+                                             fingerprint=fingerprint, destination=destination, historical=True)
+    else:
+        slug = policy['repository']; branch = policy['base_branch']
+        rows = client.exact_workflow_runs(slug, gate['workflow_id'], anchor, branch, event='push')
+        need(len(rows) == 1 and rows[0].get('run_attempt') == 1, 'Historical root run missing, ambiguous or retried',
+             invalidation='EVIDENCE_AMBIGUOUS')
+        run, row, evidence = verify_run(client, prior, prior_gate, rows[0]['id'], 1, 'push', anchor, branch,
+                                        **({'destination': destination} if artifact_gate(gate) else {}))
+        expected = record_binding(prior, prior_gate, anchor, anchor_tree, image_id, run['id'], 1, 'push', *inputs)
+        expected['mode'] = 'executed'
+        if artifact_gate(gate):
+            expected['artifact_outputs'] = evidence['artifact_outputs']
+        need(row == expected, 'Historical root is not directly executed evidence', invalidation='EVIDENCE_CORRUPT')
+        evidence.update(tested_source_sha=anchor, source_tree=anchor_tree, recursive_source_sha256=inputs[0],
+                        build_input_sha256=inputs[1], fingerprint_algorithm=fingerprint_algorithm(gate))
+        if network_gate(gate):
+            evidence['dependency_profile'] = dependency_binding(gate)
+    need(history_review(root, client, policy, gate, base, source, identity) == (review_digest, locator)
+         and history_lineage(root, client, policy, base, anchor) == lineage
+         and history_intervening_runs(root, client, policy, gate, lineage, fingerprint, include_anchor=locator['event'] == 'pull_request') == intervening
+         and provider_build_inputs(root, client, policy, gate, source, identity)[1] == fingerprint,
+         'Historical evidence changed during readback', invalidation='EVIDENCE_CHANGED')
+    workflow_identity(client, policy, gate)
+    result = {**evidence, 'historical_review_sha256': review_digest, 'historical_commit': anchor,
+              'historical_event': locator['event'], 'historical_lineage_sha256': graph_hash(lineage),
+              'intervening_evidence_sha256': graph_hash(intervening), 'intervening_evidence': intervening}
+    check_trust(prior, prior_gate, result, intervening)
+    check_trust(policy, gate, result, intervening, source, identity)
+    return result
 
 def workflow_identity(client, policy, gate):
     row = client.workflow(policy['repository'], str(gate['workflow_id']))
@@ -1222,6 +1579,7 @@ def observe(root, client, binding, merge_proof, push_policy, evidence, *, _mater
                     need(row == {**expected, 'mode': 'executed'}, 'Fresh source proof differs', invalidation='EVIDENCE_CORRUPT')
                     entry.update(state='EXACT_COMMIT_QUALIFIED', **artifact)
                 else:
+                    need(run['run_attempt'] == 1, 'Retried push must execute fresh', invalidation='FRESH_RETRY')
                     original = verify_original(client, policy, gate, merge, image_id, recursive_digest, root=root, fingerprint=fingerprint)
                     if artifact_gate(gate):
                         need(original['artifact_outputs'] == artifact['artifact_outputs'], 'Reused artifact payload differs from original', invalidation='EVIDENCE_CORRUPT')
@@ -2303,6 +2661,45 @@ def execute_capsule(root, commit, gate, image_id, *, recursive_policy=None, expe
         run_capsule(source, Path(tmp) / 'container-id', gate, image_id, gate['argv'], environment, **options)
 
 
+def reuse_candidate(root, client, policy, gate, *, base, source, identity, parents,
+                    event, run, attempt, head, head_branch, pr_fields, image_id,
+                    recursive_digest, fingerprint, destination=None, prospective=False):
+    """One native admission route for hosted execution and read-only planning.
+
+    Prospective calls cannot materialize artifacts or authorize a skip: they
+    authenticate a potential origin before a current run exists. Hosted calls
+    must bind the actual current execution, and revalidate before publication.
+    """
+    need(not prospective or (run is None and destination is None), 'Unsafe prospective reuse request')
+    need(prospective or positive(run), 'Missing current execution identity')
+    if partial_gate(gate) and gate['reuse_mode'] == 'fresh-only':
+        return None, 'FRESH_ONLY', None
+    if attempt != 1:
+        return None, 'FRESH_RETRY', None
+    slug = policy['repository']; branch = policy['base_branch']
+    if event == 'push' and len(parents) == 2:
+        candidates = client.commit_pull_requests(slug, source)
+        need(isinstance(candidates, list) and len(candidates) == 1, 'Missing or ambiguous merge association',
+             invalidation='EVIDENCE_MISSING' if candidates == [] else 'EVIDENCE_AMBIGUOUS')
+        merge = merge_binding(client, policy, candidates[0]['number'], source)
+        need(merge['base'] == base and merge['head'] == parents[1] and merge['tree'] == identity,
+             'Hosted merge checkout differs', invalidation='IDENTITY_CHANGED')
+        original = verify_original(client, policy, gate, merge, image_id, recursive_digest,
+                                   root=root, fingerprint=fingerprint,
+                                   **({'destination': destination} if artifact_gate(gate) else {}))
+        need(client._get(f'/repos/{slug}/branches/{quote(branch, safe="")}')['commit']['sha'] == source,
+             'Hosted target branch moved during proof', invalidation='IDENTITY_CHANGED')
+        return original, None, merge
+    if fingerprint_gate(gate) and (event == 'pull_request' or len(parents) == 1):
+        if blob(root, base, HISTORY_POLICY) is not None:
+            if not prospective:
+                history_current_run(client, policy, gate, run, event, head, head_branch, pr_fields=pr_fields)
+            original = verify_history(root, client, policy, gate, base, source, identity, image_id, fingerprint,
+                                      **({'destination': destination} if artifact_gate(gate) else {}))
+            return original, None, None
+    return None, 'FRESH_ORIGINAL' if event == 'pull_request' else 'NO_ELIGIBLE_ORIGINAL', None
+
+
 def hosted(root, gate_id, output, env, client, *, diagnostics=None):
     need(not Path(__file__).resolve().is_relative_to(root.resolve()), 'Source reuse producer must be installed outside candidate checkout')
     slug = env['GITHUB_REPOSITORY']; rid = int(env['GITHUB_REPOSITORY_ID']); source = env['GITHUB_SHA']
@@ -2338,7 +2735,7 @@ def hosted(root, gate_id, output, env, client, *, diagnostics=None):
     with tempfile.TemporaryDirectory(prefix='devtool-artifact-evidence-') as tmp:
         staging = Path(tmp) / 'payload'; staging.mkdir(mode=0o700)
         if graph_gate(gate):
-            node = gate['_workflow_graph']['nodes'][gate['_workflow_node']]
+            node = graph_for_event(gate['_workflow_graph'], event)['nodes'][gate['_workflow_node']]
             need(env.get('GITHUB_JOB') == node['job_key'] and event in node['events'], 'Hosted graph job identity differs')
         need(repository_matches(client._get('/repos/' + slug), policy), 'Hosted repository identity differs')
         workflow_identity(client, policy, gate)
@@ -2355,28 +2752,20 @@ def hosted(root, gate_id, output, env, client, *, diagnostics=None):
         image_id = capsule_image(gate)
         if fingerprint_gate(gate):
             verify_build_probes(root, source, identity, gate, image_id, policy, recursive_digest)
-        if event == 'push':
-            if partial_gate(gate) and gate['reuse_mode'] == 'fresh-only':
-                fresh_reason = 'FRESH_ONLY'
-            elif attempt != 1:
-                fresh_reason = 'FRESH_RETRY'
-        if (event == 'push' and len(parents) == 2 and attempt == 1
-                and (not partial_gate(gate) or gate['reuse_mode'] == 'equivalent')):
-            try:
-                # Provider association, not a guessed PR number. Only one exact merged PR.
-                candidates = client.commit_pull_requests(slug, source)
-                need(isinstance(candidates, list) and len(candidates) == 1, 'Missing or ambiguous merge association',
-                     invalidation='EVIDENCE_MISSING' if candidates == [] else 'EVIDENCE_AMBIGUOUS')
-                merge = merge_binding(client, policy, candidates[0]['number'], source)
-                need(merge['base'] == base and merge['head'] == parents[1] and merge['tree'] == identity, 'Hosted merge checkout differs', invalidation='IDENTITY_CHANGED')
-                need(client._get(f'/repos/{slug}/branches/{quote(branch, safe="")}')['commit']['sha'] == source, 'Hosted target branch moved', invalidation='IDENTITY_CHANGED')
-                original = verify_original(client, policy, gate, merge, image_id, recursive_digest, root=root, fingerprint=fingerprint, **({'destination': staging} if artifact_gate(gate) else {}))
-                need(client._get(f'/repos/{slug}/branches/{quote(branch, safe="")}')['commit']['sha'] == source, 'Hosted target branch moved during proof', invalidation='IDENTITY_CHANGED')
-            except ERRORS as exc:
-                original = None
-                fresh_reason = invalidation_reason(exc)
-                if artifact_gate(gate):
-                    shutil.rmtree(staging); staging.mkdir(mode=0o700)
+        try:
+            original, fresh_reason, merge = reuse_candidate(
+                root, client, policy, gate, base=base, source=source, identity=identity,
+                parents=[base, head] if event == 'pull_request' else parents,
+                event=event, run=run, attempt=attempt,
+                head=head if event == 'pull_request' else source,
+                head_branch=pr['head']['ref'] if event == 'pull_request' else branch,
+                pr_fields=pr_fields, image_id=image_id, recursive_digest=recursive_digest,
+                fingerprint=fingerprint, destination=staging if artifact_gate(gate) else None)
+        except ERRORS as exc:
+            original = None
+            fresh_reason = invalidation_reason(exc)
+            if artifact_gate(gate):
+                shutil.rmtree(staging); staging.mkdir(mode=0o700)
         if original is None:
             check_trust(policy, gate, source, identity, recursive_digest, fingerprint, {'run_id':run,'run_attempt':attempt})
             if artifact_gate(gate):
@@ -2392,6 +2781,14 @@ def hosted(root, gate_id, output, env, client, *, diagnostics=None):
                  'Build input fingerprint changed during qualification')
         elif recursive_gate(gate):
             need(verified_recursive_checkout(root, source, client, policy, gate, identity) == recursive_digest, 'Recursive source changed during gate')
+        if original is not None and 'historical_original' in original:
+            need(verify_original(client, policy, gate, merge, image_id, recursive_digest, root=root, fingerprint=fingerprint) == original,
+                 'Historical PR origin changed before publication', invalidation='EVIDENCE_CHANGED')
+        if original is not None and 'historical_review_sha256' in original:
+            history_current_run(client, policy, gate, run, event, head if event == 'pull_request' else source,
+                                pr['head']['ref'] if event == 'pull_request' else branch, pr_fields=pr_fields)
+            need(verify_history(root, client, policy, gate, base, source, identity, image_id, fingerprint) == original,
+                 'Historical root changed before publication', invalidation='EVIDENCE_CHANGED')
         row = record_binding(policy, gate, source, identity, image_id, run, attempt, event, recursive_digest, fingerprint)
         row.update(mode='executed' if original is None else 'reused', **pr_fields)
         if original is not None:

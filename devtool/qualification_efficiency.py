@@ -180,11 +180,12 @@ def source_report(native, *, elapsed_ns=None, estimates=None):
                  and _positive(gate['workflow_id']) and action['workflow_id'] == gate['workflow_id']
                  and action['satisfied'] is (decision != 'fresh_required' and not blocked)
                  and action['decision'] == ('FRESH_REQUIRED' if decision == 'fresh_required' else 'PRESERVE_VERIFIED'))
-        origin = _locator(gate['original']) if decision == 'reused' else None
+        original = gate['original'].get('historical_original', gate['original']) if decision == 'reused' else None
+        origin = _locator(original) if original is not None else None
         current = _locator(gate) if decision != 'fresh_required' else None
         members = _members(gate) if current else []
         if origin is not None:
-            _require(origin['run_id'] != current['run_id'] and _members(gate['original']) == members)
+            _require(origin['run_id'] != current['run_id'] and _members(original) == members)
         rows.append(_row(unit, decision, action['satisfied'], action['reason'],
                          origin=origin, current=current, members=members, blocked=blocked))
         rows[-1]['workflow_id'] = gate['workflow_id']
