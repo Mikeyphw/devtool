@@ -19,7 +19,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import launcher_v4_package as p
 from .launcher_contract_v3 import exclusive_write
@@ -117,6 +117,29 @@ def authority(baseline: Path, expected: str, showcase: Path, *, _lineage=()) -> 
     foundation = asset(doc['foundation'], MAX_SMALL)
     runner = asset(doc['runner'], MAX_SMALL)
     runner_version = doc.get('runner_version')
+    # v1.144 admits only the exact locale engine pair, not a new runner or
+    # a general exception to historical carrier compatibility.
+    if 'android_resource_compatibility' in doc:
+        locale = doc['android_resource_compatibility']
+        p.require(expected == 'f582f400fabe666f32ba4be326e693499b34a2f267c6b502e3b34fd7e93e781a'
+                  and isinstance(locale, dict)
+                  and set(locale) == {'schema', 'previous_baseline', 'qualification'}
+                  and locale['schema'] == 'agent.ordenator.android-locale-compatibility.v1',
+                  'unreviewed Android locale authority')
+        previous = locale['previous_baseline']
+        previous_doc = p.strict_json(asset(previous, p.MAX_JSON))
+        prior = authority(showcase / p.safe_name(previous['file']), previous['sha256'], showcase,
+                          _lineage=(*_lineage, expected))
+        changed = {'builder', 'foundation', 'android_resource_compatibility'}
+        p.require({k: v for k, v in doc.items() if k not in changed} ==
+                  {k: v for k, v in previous_doc.items() if k not in changed}
+                  and runner_version == '4.1.13' and p.sha(runner) == prior.runner_sha256,
+                  'Android locale historical authority changed')
+        # The exact qualification archive is independently pinned by the
+        # committed baseline. Its full behavioral verification belongs to
+        # the pinned common qualifier, not this structural author.
+        asset(locale['qualification'])
+        return replace(prior, baseline_sha256=expected, builder=builder, foundation=foundation)
     # A new common runner may be admitted only by a separately authenticated
     # baseline and a complete, versioned successor receipt. Reuse the entire
     # verified predecessor authority; never infer approval semantics from a

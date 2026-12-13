@@ -722,10 +722,14 @@ def _run_main(args) -> int:
             data={**data,**diagnostics.fields(code)}
     except v3.NativeCommandRefused as exc:
         rc=exc.returncode if exc.returncode>=0 else 128-exc.returncode
-        data={'error_type':'NativeCommandRefused','native_exit':rc,'recovery_required':True,
-              **refusal_details(exc,'native-child')}
-        if diagnostics.verified_projection(exc.child_diagnostic) is None:
-            data.update(diagnostics.fields('NATIVE_CHILD_FAILED'))
+        # Select the verified cause independently of the additive evidence.
+        # A generic/operation-only child report cannot override trusted local
+        # dispatch or a separately bound hosted observation.
+        specific = diagnostics.specific_child_projection(exc.child_diagnostic)
+        primary = (refusal_details(exc, 'native-child') if specific is not None
+                   else diagnostics.fields('NATIVE_CHILD_FAILED'))
+        operation = diagnostics.child_operation(getattr(exc, 'operation_stage', None))
+        data={'error_type':'NativeCommandRefused','native_exit':rc,'recovery_required':True}
         if getattr(exc,'apply_failure',None) is not None:
             data['apply_failure']=exc.apply_failure
         if getattr(exc,'hosted_observation',None) is not None:
@@ -735,13 +739,22 @@ def _run_main(args) -> int:
             code=('REQUIRED_CI_CHECKS_FAILED' if state=='CHECKS_FAILED' else
                   'REQUIRED_CI_OBSERVATION_PENDING' if state in ('CHECKS_RUNNING','WAITING_REGISTRATION','CHECKS_EVIDENCE_PENDING') else
                   'REQUIRED_CI_EVIDENCE_UNAVAILABLE')
-            # Retain a more specific verified child refusal. The independent
-            # hosted observation remains separately attached as evidence.
-            if (diagnostics.verified_projection(exc.child_diagnostic) is None
-                    or exc.child_diagnostic['code'] in ('NATIVE_CHILD_FAILED','UNCLASSIFIED_REFUSAL')):
-                data.update(diagnostics.fields(code,causes=['NATIVE_CHILD_FAILED']))
+            if specific is None:
+                primary = diagnostics.fields(code,causes=['NATIVE_CHILD_FAILED'])
         if getattr(exc,'execution_ref',None) is not None: data['execution_ref']=exc.execution_ref
-        print(refusal_line(diagnostics.fields(data['diagnostic']['code'])),file=sys.stderr)
+        # Keep the legacy wire vocabulary until DS04 admits the shared reader.
+        # The locally selected primary and operation cannot be overwritten by
+        # separately attached observation fields.
+        data.update(primary)
+        if operation is not None:
+            data['native_child_operation'] = operation
+        fallback = None
+        if data['diagnostic']['code'] == 'NATIVE_CHILD_FAILED':
+            fallback = diagnostics.child_failure(operation)
+            if fallback is not None:
+                data['native_child_failure'] = fallback
+        terminal = fallback or data['diagnostic']
+        print(refusal_line(diagnostics.fields(terminal['code'])),file=sys.stderr)
     except KeyboardInterrupt:
         rc=130
         data={'error_type':'KeyboardInterrupt','recovery_required':args.action in MUTATING,

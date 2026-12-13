@@ -20,7 +20,7 @@ import stat
 import sys
 import tempfile
 
-from .native_refusal import describe, verified_projection, typed_projection
+from .native_refusal import describe, verified_projection, typed_projection, specific_child_projection
 from .host_capabilities import publish_atomic_noreplace
 
 SCHEMA = 'devtool.native-child-diagnostic.v1'
@@ -131,17 +131,36 @@ class Invocation:
         checked = verified_projection(projection)
         if checked is None:
             return
-        if self.projection is not None and self.projection != checked:
-            # A later wrapper can retain the same primary classification with
-            # a verified, extended cause chain. Unrelated failure claims are
-            # ambiguous and must not select a specific cause by chronology.
-            if (checked['code'] == self.projection['code']
-                    and checked['causes'][:len(self.projection['causes'])] == self.projection['causes']):
-                self.projection = checked
-            else:
-                self.ambiguous = True
-        else:
+        if self.ambiguous:
+            return
+        if self.projection is None:
             self.projection = checked
+            return
+        previous = self.projection
+        if previous == checked:
+            return
+        old_specific = specific_child_projection(previous) is not None
+        new_specific = specific_child_projection(checked) is not None
+        if old_specific != new_specific:
+            # A generic wrapper cannot erase or conflict with an independently
+            # verified cause; a subsequent specific cause can refine a wrapper.
+            if new_specific:
+                self.projection = checked
+            return
+        if not old_specific:
+            # Multiple non-specific records establish no cause.
+            self.projection = describe('NATIVE_CHILD_FAILED')
+            return
+        if checked['code'] == previous['code']:
+            old_causes, new_causes = previous['causes'], checked['causes']
+            if new_causes[:len(old_causes)] == old_causes:
+                self.projection = checked
+                return
+            if old_causes[:len(new_causes)] == new_causes:
+                return
+        # Conflicting specific observations are permanently ambiguous within
+        # this invocation, not resolved by chronology or a generic wrapper.
+        self.ambiguous = True
 
     def finish(self, rc):
         if type(rc) is not int or not 0 < rc <= 255:

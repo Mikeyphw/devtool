@@ -194,7 +194,7 @@ def edges(observation_id, observation):
     yield tokens(native, observation.get('artifact_observations', []), observation.get('verifier_code_sha256'), observation.get('trust_edges', [])), aliases
     def walk(node):
         if isinstance(node, dict):
-            if 'original' in node or 'origin' in node or ('gate' in node and 'artifact_sha256' in node):
+            if 'original' in node or 'historical_original' in node or 'origin' in node or ('gate' in node and 'artifact_sha256' in node):
                 # Exclude origin fields from output selection. Provenance is
                 # directional even when an unrelated sibling shares an aggregate.
                 outputs = tokens(*(node.get(k) for k in ('artifact_sha256', 'archive_sha256', 'native_proof_sha256', 'receipt_sha256', 'artifact_outputs')))

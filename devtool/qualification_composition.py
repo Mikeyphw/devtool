@@ -121,8 +121,8 @@ def _pr_association(run, merge, policy):
 def _source_evidence(root, client, policy, gate, merge, selector):
     """Use native job/closure/step/artifact verification for this exact attempt.
 
-    A PR receipt is executed evidence only. Equivalence to the target is
-    independently established; no arbitrary previous attempt is admitted.
+    A PR receipt is executed evidence or a reviewed direct historical root.
+    Equivalence to the target is independently established.
     A push reuse receipt must still satisfy the existing original verifier.
     """
     event, rid, attempt = (selector[k] for k in ('event', 'run_id', 'run_attempt'))
@@ -147,6 +147,14 @@ def _source_evidence(root, client, policy, gate, merge, selector):
         require(gate['reuse_mode'] == 'equivalent', 'FRESH_ONLY')
         _pr_association(run, merge, policy)
         expected.update(mode='executed', pr_number=merge['number'], pr_base=merge['base'], pr_head=merge['head'])
+        if row.get('mode') == 'reused':
+            require(attempt == 1, 'FRESH_RETRY')
+            origin = s.verify_history(root, client, policy, gate, merge['base'], tested, tested_tree,
+                                      gate['image_id'], inputs[1])
+            require(s.history_review(root, client, policy, gate, merge['base'], target, tree)[0]
+                    == origin['historical_review_sha256'], 'POLICY_CHANGED')
+            require(not s.artifact_gate(gate) or origin['artifact_outputs'] == evidence['artifact_outputs'], 'EVIDENCE_CORRUPT')
+            expected.update(mode='reused', original=origin)
         state = 'INPUT_EQUIVALENT_REUSED'
     else:
         require(tested == target and tested_tree == tree and inputs == target_inputs, 'IDENTITY_CHANGED')
@@ -154,6 +162,7 @@ def _source_evidence(root, client, policy, gate, merge, selector):
             expected['mode'] = 'executed'
             state = 'EXACT_COMMIT_QUALIFIED'
         else:
+            require(attempt == 1, 'FRESH_RETRY')
             origin = s.verify_original(client, policy, gate, merge, gate['image_id'], *target_inputs[:1],
                                        root=root, fingerprint=target_inputs[1])
             require(not s.artifact_gate(gate) or origin['artifact_outputs'] == evidence['artifact_outputs'], 'EVIDENCE_CORRUPT')
@@ -218,7 +227,19 @@ def _stamp_source(root, client, policy, gate, evidence, merge):
 def _source_stamp(root, client, policy, gate, row, merge):
     values = [_stamp_source(root, client, policy, gate, row, merge)]
     if 'original' in row:
-        values.append(_stamp_source(root, client, policy, gate, row['original'], merge))
+        original = row['original']
+        if 'historical_review_sha256' in original:
+            checked = s.verify_history(root, client, policy, gate, merge['base'], row['tested_source_sha'],
+                                       row['source_tree'], gate['image_id'], row['build_input_sha256'])
+            require(checked == original, 'EVIDENCE_CHANGED')
+            values.append(s.graph_hash(checked))
+        else:
+            values.append(_stamp_source(root, client, policy, gate, original, merge))
+            if 'historical_original' in original:
+                checked = s.verify_history(root, client, policy, gate, merge['base'], original['tested_source_sha'],
+                                           original['source_tree'], gate['image_id'], original['build_input_sha256'])
+                require(checked == original['historical_original'], 'EVIDENCE_CHANGED')
+                values.append(s.graph_hash(checked))
     return values
 
 

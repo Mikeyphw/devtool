@@ -74,13 +74,15 @@ class GraphProvider(BuildProvider):
                                   'event': event, 'head_sha': head, 'head_branch': branch, 'status': 'completed', 'conclusion': 'success',
                                   'repository': deepcopy(REPO), 'head_repository': deepcopy(REPO),
                                   'pull_requests': [{'number': 7, 'head': {'sha': f.head}, 'base': {'ref': BRANCH, 'sha': f.base}}] if event == 'pull_request' else []}
-                graph = g['_workflow_graph']; jobs = []
+                graph = reuse.graph_for_event(g['_workflow_graph'], event); jobs = []
                 for i, (node_id, node) in enumerate(graph['nodes'].items()):
                     active = event in node['events']
                     step_names = []
                     if node_id in graph['qualification_gates']:
                         binding = graph['qualification_gates'][node_id]
                         step_names += [binding['capsule_step'], binding['upload_step']]
+                    if node_id in graph.get('output_producers', {}):
+                        step_names.append(graph['output_producers'][node_id])
                     for transfer in graph['artifact_transfers']:
                         if node_id == transfer['producer']:
                             step_names.append(transfer['producer_step'])

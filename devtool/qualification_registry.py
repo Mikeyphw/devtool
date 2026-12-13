@@ -43,11 +43,12 @@ DIGEST_FIELDS = frozenset({'sha256', 'source_sha', 'target_sha', 'tested_source_
     'workflow_run_identity_sha256', 'selection_sha256', 'manifest_sha256',
     'inventory_sha256', 'dependency_sha256', 'dependency_profile_sha256', 'native_receipt_sha256',
     'verifier_code_sha256', 'native_release_sha256', 'producer_digest', 'roster_sha256',
-    'workflow_sha256', 'workflow_graph_sha256', 'artifact_contract_sha256', 'dependency_profile_sha256'})
+    'workflow_sha256', 'workflow_graph_sha256', 'artifact_contract_sha256', 'dependency_profile_sha256',
+    'historical_commit', 'historical_review_sha256', 'historical_lineage_sha256', 'intervening_evidence_sha256'})
 NUMERIC_FIELDS = frozenset({'repository_id', 'workflow_id', 'run_id', 'run_attempt',
     'attempt', 'job_id', 'artifact_id', 'shard', 'pr_number'})
 LABEL_FIELDS = frozenset({'schema', 'gate', 'state', 'decision', 'reason', 'status',
-    'event', 'workflow_conclusion', 'conclusion', 'provider', 'qualification_scope',
+    'event', 'historical_event', 'workflow_conclusion', 'conclusion', 'provider', 'qualification_scope',
     'expires_at', 'repository', 'branch', 'reuse_mode', 'fingerprint_algorithm',
     'artifact_name', 'mode', 'kind', 'availability', 'native_decision', 'artifact_expires_at', 'blocked_by_root', 'blocked_by', 'blocked_by_dependencies', 'fresh_required', 'qualification_needs'})
 REASONS = ('EVIDENCE_REVOKED', 'EVIDENCE_CORRUPT', 'EVIDENCE_EXPIRED', 'POLICY_CHANGED', 'PRODUCER_COMPROMISED')

@@ -266,9 +266,12 @@ class Refused(RuntimeError):
 class NativeCommandRefused(Refused):
     """Structured native child exit for the shared Launcher; legacy CLI unchanged."""
 
-    def __init__(self, message: str, returncode: int):
+    def __init__(self, message: str, returncode: int, *, operation_stage: str | None = None):
         super().__init__(message)
         self.returncode = returncode
+        # Local call-site identity, never inferred from the child message.
+        # Only the native registry can project a reviewed stage publicly.
+        self.operation_stage = operation_stage
         self.child_diagnostic = None
 
 
@@ -460,7 +463,7 @@ def _exec_with_env(argv:list[str], *,stage:str,cwd:Path|None,env:dict[str,str],t
         except (OSError, subprocess.TimeoutExpired) as e:
             raise Refused(f'COMMAND_UNAVAILABLE_OR_TIMED_OUT stage={stage} cause={type(e).__name__}') from e
         if rc:
-            raise NativeCommandRefused(f'NATIVE_COMMAND_FAILED stage={stage} rc={rc} (native output above)', rc)
+            raise NativeCommandRefused(f'NATIVE_COMMAND_FAILED stage={stage} rc={rc} (native output above)', rc, operation_stage=stage)
         say('LAUNCHER_NATIVE_END stage='+stage+' rc=0')
         return ''
     try:
@@ -487,7 +490,7 @@ def _exec_with_env(argv:list[str], *,stage:str,cwd:Path|None,env:dict[str,str],t
             except (ValueError,TypeError):
                 pass
         diagnostic=redact((diagnostic or cp.stdout)[-4000:]).strip()
-        raise NativeCommandRefused(f'NATIVE_COMMAND_FAILED stage={stage} rc={cp.returncode}\n{diagnostic}', cp.returncode)
+        raise NativeCommandRefused(f'NATIVE_COMMAND_FAILED stage={stage} rc={cp.returncode}\n{diagnostic}', cp.returncode, operation_stage=stage)
     return cp.stdout
 
 
