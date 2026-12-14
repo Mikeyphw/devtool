@@ -387,13 +387,14 @@ def partition(nodes, count, tracked):
     return groups
 
 
-def execute(root, directory, review, modules, fd, *, collect=False):
+def execute(root, directory, review, modules, fd, *, collect=False, worker_preflight=None):
     env = isolated_env(review['path'], directory)
     worker = directory / 'checkout'
     tracked = checkout(root, worker, review, env)
     # Child Python commands launched by the tests must see this exact
     # checkout, never the controller's installed/editable source.
     env['PYTHONPATH'] = str(worker)
+    dependency_receipt = worker_preflight(worker, review, env) if worker_preflight is not None else None
     args = ['--collect-only', '-q'] if collect else ['--junitxml=' + str(directory / 'junit.xml'), *modules]
     argv = [review['python'], '-I', '-B', '-c', BOOTSTRAP, str(worker), str(OBSERVER),
             str(directory), *args]
@@ -441,6 +442,8 @@ def execute(root, directory, review, modules, fd, *, collect=False):
     result = {'schema': SCHEMA, 'exit_code': rc, 'timed_out': timed_out,
               'source_unchanged': stable, 'seconds': round(time.monotonic() - started, 3),
               'files': files}
+    if dependency_receipt is not None:
+        result['dependency_preflight'] = dependency_receipt
     return result, tracked
 
 
@@ -557,7 +560,7 @@ def original_timeout(review, directory, *, copy=False):
         sync_dir(directory)
 
 
-def create_plan(repo, output, review, review_pin):
+def create_plan(repo, output, review, review_pin, *, worker_preflight=None):
     agent_only(); review_model(review)
     require(digest(canonical(review)) == review_pin, 'REVIEW_DIGEST_MISMATCH')
     env = current_environment(review)
@@ -569,7 +572,8 @@ def create_plan(repo, output, review, review_pin):
         source(repo, review, env['env'])
         original_timeout(review, root / 'original-timeout', copy=True)
         directory = private(root / 'collection', create=True)
-        result, tracked = execute(repo, directory, review, [], fd, collect=True)
+        result, tracked = execute(repo, directory, review, [], fd, collect=True,
+                                  **({'worker_preflight': worker_preflight} if worker_preflight is not None else {}))
         publish(directory / 'receipt.json', result)
         check_files(directory, result, ('argv.json', 'pytest.log', 'events.jsonl'))
         nodes, rows = events(directory / 'events.jsonl')
@@ -708,7 +712,7 @@ def verify_admission(admission, prior, plan_pin, index):
             'ATTEMPT_ADMISSION_MISMATCH')
 
 
-def run(repo, output, review, review_pin, plan_pin, retry=False, only=None, retry_review=None):
+def run(repo, output, review, review_pin, plan_pin, retry=False, only=None, retry_review=None, *, worker_preflight=None):
     agent_only(); root = private(output)
     with lock(root) as fd:
         plan = load_plan(repo, root, review, review_pin, plan_pin)
@@ -729,7 +733,8 @@ def run(repo, output, review, review_pin, plan_pin, retry=False, only=None, retr
                 private(directory, create=True)
             attempt = private(directory / f'attempt-{len(attempts)+1:03d}', create=True)
             publish(attempt / 'admission.json', admission)
-            result, _ = execute(repo, attempt, review, group['modules'], fd)
+            result, _ = execute(repo, attempt, review, group['modules'], fd,
+                                **({'worker_preflight': worker_preflight} if worker_preflight is not None else {}))
             # Environment/source drift invalidates this attempt, not a prior
             # receipt. Keep the original exit and raw evidence on every retry.
             try:
@@ -772,7 +777,7 @@ def summarize(root, plan, pin, review):
             'hosted_ci24_qualified': False, 'release_qualified': False}
 
 
-def verify(repo, output, review, review_pin, plan_pin):
+def verify(repo, output, review, review_pin, plan_pin, *, worker_preflight=None):
     agent_only(); root = private(output)
     with lock(root) as fd:
         plan = load_plan(repo, root, review, review_pin, plan_pin)
@@ -781,7 +786,8 @@ def verify(repo, output, review, review_pin, plan_pin):
         with tempfile.TemporaryDirectory(prefix='qre20-verify-', dir=root.parent) as name:
             scratch = Path(name)
             scratch.chmod(0o700)
-            observed, tracked = execute(repo, scratch, review, [], fd, collect=True)
+            observed, tracked = execute(repo, scratch, review, [], fd, collect=True,
+                                        **({'worker_preflight': worker_preflight} if worker_preflight is not None else {}))
             check_files(scratch, observed, ('argv.json', 'pytest.log', 'events.jsonl'))
             nodes, rows = events(scratch / 'events.jsonl')
             require(not any(x['kind'] in ('phase', 'subtest') for x in rows) and

@@ -193,8 +193,13 @@ def recover(repo: Path, *, approved: bool = False, manifests: tuple[str, ...] = 
         reasons = [p.get('refusal_code') for p in pending if p.get('refusal_code')]
         if reasons:
             raise PreallocationRefusal(reasons[0])
-        if any(p.get('observer_refusal_code') for p in pending):
-            raise NativeStateRefusal('Native observer evidence remains unproven', code='RECOVERY_OBSERVER_EVIDENCE_UNPROVEN')
+        observer_refusal = next((p for p in pending if p.get('observer_refusal_code')), None)
+        if observer_refusal:
+            from .native_refusal import verified_projection
+            diagnostic = verified_projection(observer_refusal.get('observer_diagnostic'))
+            code = (diagnostic['code'] if diagnostic and diagnostic['code'] == observer_refusal['observer_refusal_code']
+                    else 'RECOVERY_OBSERVER_EVIDENCE_UNPROVEN')
+            raise NativeStateRefusal('Native observer evidence remains unproven', code=code)
         raise NativeStateRefusal('Native terminal effect or dispatch evidence remains unproven', code='RECOVERY_TERMINAL_EFFECT_UNPROVEN')
     observer = next((p for p in pending if p.get('observer_proof')), None)
     if not approved:

@@ -18,7 +18,7 @@ import stat
 import subprocess
 from typing import Any
 
-from .delivery_session import _locked, _write
+from .delivery_session import _locked, _write_atomic_record
 from .ga00_governance_approval import _object
 from .ga01_scoped_auth import AppOperationRefused, issue_for_operation
 from .github_app import AppInstallationProvider, GitHubAppError, _jwt, _repository
@@ -286,7 +286,7 @@ def campaign(root: Path, pins: SelectionPins, phase: str, *, state: Path | None 
         _require(n < 3 and _PHASES[n] == phase, 'P16_EXACT_NEXT_PHASE_REQUIRED')
         record['stages'].append(observe(root, pins, phase))
         record['selection_revocation_qualified'] = len(record['stages']) == 3
-        _write(path, record)
+        _write_atomic_record(path, record)
         observed = _read_record(path, pins)
         _require(observed == record, 'P16_RECEIPT_READBACK_DRIFT')
         return {**observed, 'receipt': str(path), 'live_observation': True}

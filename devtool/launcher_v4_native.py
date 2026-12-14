@@ -140,6 +140,10 @@ def prove_post_tree(repo: Path, manifest: dict, payload: dict[str,bytes], expect
 
 def prove_history(repo: Path, package: Package) -> None:
     """A cumulative data transition proves actual source ancestry, not CI reuse."""
+    if package.protocol == PROJECT_SCHEMA:
+        from .launcher_v4_cumulative import review_lineage
+        review_lineage(repo, package)
+        return
     for old,new in zip(package.entries,package.entries[1:]):
         before,_=package.native(old['id']);after,_=package.native(new['id'])
         start=before['source']['source_sha'];end=after['source']['source_sha']
@@ -609,6 +613,8 @@ def execute(args, package: Package) -> tuple[int,dict]:
         v3.check_source(repo,m)
         prove_post_tree(repo,m,payload,package.entry(entry)['post_tree'])
         prove_history(repo,package)
+        from .launcher_v4_cumulative import verify_applied_prefix
+        cumulative = verify_applied_prefix(repo, package)
         if args.approve_remote:
             policy=v3.required_ci_preflight(repo,runtime,m)
             require(not getattr(args,'merge_after_ci',False) or policy is not None,
@@ -632,7 +638,8 @@ def execute(args, package: Package) -> tuple[int,dict]:
             verify_remote_session(repo,sid)
             rc,observed=_watch(repo,runtime,m,sid,args)
             return rc,{'session':session_for(repo,package,entry,sid),'observation':observed}
-        return 0,{'session':record,'remote_requested':False}
+        return 0,{'session':record,'remote_requested':False,
+                  **({'cumulative':cumulative} if cumulative is not None else {})}
     record=session_for(repo,package,entry,args.session_id)
     if action=='status': return 0,record
     if action=='report': return 0,bound_session(repo,args.session_id,receipt=True)

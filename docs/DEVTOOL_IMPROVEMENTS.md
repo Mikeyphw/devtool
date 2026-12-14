@@ -3108,3 +3108,34 @@ Extend the exact published QRE26–QRE28 PR #88 head, preserving its immutable l
 ### EOR15-HF01 — exact producer and existing-PR observation recovery
 
 DT-20261209-03: independently reviewed PR 87 merge producer `043904c40434879f2ab319a9ee578b33261d0392`, tree `9cb89578f70d07e33db94e6b47c36789b1612715`, CLI SHA-256 `0534f0dd10f7dc46d89235b721230d6af98c5a22d605d3859824ed71d9f01c9d` is appended to the exact legacy observer roster. Both original argv digests, native source, worktree, journal identity, dead-owner checks and absence of other effects remain mandatory. A matching existing PR recorded by native observation before dispatch is accepted without inventing a POST intent; a creation intent, if present, must still satisfy the original confirmed mutation proof. Missing, conflicting or late observation and incomplete push proof refuse. Exact-plan lock and compare-and-swap preserve the original RUN and session; interrupted exit and CI acceptance remain unknown. FutoKeyboardX owner recovery is not inferred from these isolated tests. Older unproven producers remain refused.
+
+### QRE37 — Duration-aware Termux validation placement
+
+Author-side planning now binds independently reviewed timing inputs to exact
+source, environment and selectors; mandatory local validation is immutable,
+optional selectors obey both ceilings, and the entire hosted roster remains
+bound. No new execution timeout or qualification authority. See
+`docs/qre37-duration-aware-placement.md`. Owner latency, exact native delivery
+and broader source/hosted qualification remain separately pending.
+
+Reconciliation: optional expansion now respects the preferred duration ceiling;
+malformed reviews refuse with typed diagnostics. Preserve all merged DS/EOR
+records and retain source and package qualification as separate obligations.
+
+### QRE38 — Incremental cumulative milestone orchestration
+
+Require exact direct-parent native ancestry, ordered milestones, byte-identical prior payloads, and independently reconciled native predecessor session/history/transaction receipts before the current declarative increment. Use the existing native lifecycle, recovery, and rollback, refusing ambiguous or missing evidence rather than replaying. Preserve all QRE01–QRE46 identifiers and follow the dependency order in `docs/qre38-incremental-cumulative-orchestration.md`. Source and native/hosted/device acceptance remain independent. QRE39 is the next source increment after this work; current qualification obligations remain binding.
+
+### QRE39 — Owner-host commit and receipt adoption
+
+Use the actual owner Git commit and independently reviewed original native evidence for cumulative authoring. Verify the exact direct parent, preimage/postimage, original package and correlated native result, session/history/transaction identity, overlay bytes, worktree scope, successor identity and revocation roster. Retain existing native apply/recovery authorization; no automatic import, replay, publication or qualification. See `docs/qre39-owner-commit-adoption.md`. QRE40 follows in the agreed roadmap.
+
+### EOR15-HF02 — DT-20261209-03 scoped inventory and observer refusal recovery
+
+Discover complete canonical and legacy session journals under separate global resource and repository/branch matching limits. The default matching inventory is 4,096 sessions, global scan 16,384 journal files, 65,536 directory entries and 256 MiB of journal bytes. No truncated inventory grants authority. Conflicting copies of any matching session ID remain ambiguous even when the duplicate claims another scope. Validate all encountered journals before filtering, keep the historical reviewed-successor lineage cap of 128 matching sessions, and retain its immutable predecessor seal. Large unrelated histories no longer exhaust the previous observer or successor/write scan bounds. The native observer retains a registry-classified refusal through the exact recovery plan, direct native recovery and Launcher receipt; unknown exceptions use a fixed safe fallback. No exception prose is treated as a code. All original producer, source, command, session, process, lock, plan and CAS requirements remain binding. Local fixtures qualify the source repair only; the real owner RUN, final operator package and independent hosted CI/CI24 remain pending. QRE40 remains next.
+
+Pre-delivery P16 compatibility repair: separate the common atomic record writer from delivery-session inventory and successor sealing. P16 campaigns retain their existing lock, receipt validation and readback, without treating their SHA-256 receipt identifiers as session identities. Native session writes continue enforcing the complete inventory and successor seal. A multi-receipt regression protects this boundary. Qualification on the corrected exact postimage remains separate.
+
+### QRE40 — Dependency-aware qualification preflight
+
+Derive actual local prerequisites from an independently pinned tracked test/gate/workflow roster; exclude hosted-only requirements. Check the real child interpreters, module imports/CLIs, reviewed executable bytes and commands, cryptographic operation, historical Git objects, actual editable-checkout binding, temporary execution and signal delivery before expensive collection or execution. Bind worker-specific receipts to exact source, preflight/environment and worker path; reject incomplete or stale coverage and preserve original environment pins. The opt-in v2 controller does not grant source admission or automatic provisioning/checkpoint reuse. QRE41 is next; see `docs/qre40-dependency-aware-preflight.md`.

@@ -70,6 +70,9 @@ def operate(args, package):
         plan={'disposition':'EXISTING_CANDIDATE','mutation_performed':False}
         read_root=destination
     else:
+        require(package.kind != 'cumulative',
+                'cumulative continuation requires the original registered worktree and native receipts',
+                code='HISTORY_CUMULATIVE_RECEIPT_REQUIRED')
         require(primary is not None,'missing target requires explicit primary repository', code='PRIMARY_REQUIRED')
         plan=candidate_worktree(primary,destination,source,approved=False)
         require(plan['disposition'].startswith('CREATE_'),'missing target preparation refused', code='LIFECYCLE_MISSING_TARGET_PREPARATION_REFUSED')
@@ -132,6 +135,10 @@ def operate(args, package):
     # Preview it only when native recovery has proved the checkout ready;
     # otherwise recovery owns the decision and the final route is rechecked.
     committed_route=None
+    cumulative=None
+    if exists and recovery and recovery.get('ready') is True:
+        from .launcher_v4_cumulative import verify_applied_prefix
+        cumulative=verify_applied_prefix(destination,package)
     if exists and candidate_source!=source['source_sha'] and recovery and recovery.get('ready') is True:
         rows=[r for r in inventory(destination) if r.get('head_sha')==candidate_source]
         require(len(rows)<=1,'ambiguous existing native sessions', code='SESSION_AMBIGUOUS')
@@ -162,6 +169,8 @@ def operate(args, package):
                 'package_protocol':package.protocol,'snapshot_only':args.action=='diagnose'}
     if milestone_review is not None:
         diagnostic['milestone_ledger']=milestone_review
+    if cumulative is not None:
+        diagnostic['cumulative']=cumulative
     if args.action=='diagnose':
         if failure is not None: diagnostic['apply_failure']=failure
         return 0,diagnostic
@@ -220,6 +229,10 @@ def _execute_plan(args, package, manifest, payload, post, destination, primary, 
     with obs.boundary('route') as complete:
         actual=native.current_source(destination,manifest,clean=True)
         graph.confirm_source(actual)
+        from .launcher_v4_cumulative import verify_applied_prefix
+        prefix=verify_applied_prefix(destination,package)
+        if prefix is not None:
+            diagnostic['cumulative']=prefix
         complete(metadata={'head_sha':actual['source_sha']})
     if actual['source_sha']==source['source_sha']:
         graph.authorize('apply')

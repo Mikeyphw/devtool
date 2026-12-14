@@ -140,12 +140,17 @@ def _author_inventory(repo: Path, runtime: Path, config: dict, inventory: list[d
     return raw
 
 
-def author(repo: Path, runtime: Path, config: dict, *, predecessor: p.Package | None = None) -> bytes:
+def author(repo: Path, runtime: Path, config: dict, *, predecessor: p.Package | None = None,
+           owner_adoption: dict | None = None) -> bytes:
     _validate_config(config)
     target=identity(repo,clean=True); repository=p.token(config['repository'],p.REPO,'repository')
     p.require(target['repository'].casefold()==repository.casefold() and target['branch']==config['branch']
               and target['source_sha']==p.token(config['post_commit'],p.GIT,'post commit')
               and target['source_tree']==p.token(config['post_tree'],p.GIT,'post tree'), 'reviewed authoring checkout differs')
+    if owner_adoption is not None:
+        p.require(predecessor is not None, 'owner adoption requires the original predecessor package')
+        from .launcher_v4_owner_adoption import verify_adoption
+        verify_adoption(repo, predecessor, config, **owner_adoption)
     inventory,payload=committed_delta(repo,config['base_commit'],target['source_sha'])
     result=_author_inventory(repo,runtime,config,inventory,payload,predecessor=predecessor)
     p.require(identity(repo,clean=True)==target,'authoring source changed during package construction')
@@ -246,6 +251,12 @@ def main(argv=None) -> int:
     parser.add_argument('--reviewed-merge-sha256')
     parser.add_argument('--merge-bundle',type=Path)
     parser.add_argument('--merge-bundle-sha256')
+    parser.add_argument('--owner-observation', type=Path)
+    parser.add_argument('--owner-observation-sha256')
+    parser.add_argument('--owner-review', type=Path)
+    parser.add_argument('--owner-review-sha256')
+    parser.add_argument('--owner-qualification', type=Path)
+    parser.add_argument('--owner-artifact', type=Path)
     a=parser.parse_args(argv)
     try:
         p.require(bool(a.predecessor)==bool(a.predecessor_sha256),'independent predecessor digest required')
@@ -253,6 +264,13 @@ def main(argv=None) -> int:
         old=p.load(a.predecessor,a.predecessor_sha256) if a.predecessor else None
         p.require(bool(a.workflow_recovery)==bool(a.workflow_recovery_sha256),'independent workflow recovery digest required')
         report=None
+        adoption_inputs=(a.owner_observation, a.owner_observation_sha256, a.owner_review,
+                         a.owner_review_sha256, a.owner_qualification, a.owner_artifact)
+        p.require(not any(adoption_inputs) or (all(adoption_inputs) and old is not None and
+                  a.reviewed_merge is None and a.workflow_recovery is None),
+                  'owner adoption requires exact predecessor and all independent evidence pins')
+        adoption = dict(zip(('observation_path', 'observation_sha256', 'review_path', 'review_sha256',
+                            'qualification_path', 'artifact_path'), adoption_inputs)) if all(adoption_inputs) else None
         merge_inputs=(a.reviewed_merge,a.reviewed_merge_sha256,a.merge_bundle,a.merge_bundle_sha256)
         p.require(not any(merge_inputs) or all(merge_inputs),'reviewed merge requires independent manifest and bundle pins')
         if a.reviewed_merge:
@@ -267,7 +285,7 @@ def main(argv=None) -> int:
                 print(json.dumps({'schema':'devtool.launcher-workflow-recovery.v1','status':'ALREADY_PRESENT','report':report,'qualified':False,'published':False},sort_keys=True))
                 return 0
         else:
-            raw=author(a.repo,a.runtime,config,predecessor=old)
+            raw=author(a.repo,a.runtime,config,predecessor=old,owner_adoption=adoption)
         p.require(separate(a.output.resolve(),a.repo.resolve()) and separate(a.output.resolve(),a.runtime.resolve()),'output overlaps source')
         v3.exclusive_write(a.output,raw)
         p.load(a.output,p.sha(raw))
