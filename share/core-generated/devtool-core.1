@@ -1442,7 +1442,67 @@ M7 credential health and guided recovery
 .TP
 .B credentials postrecreate
 M7 credential health and guided recovery
+.TP
+.B git campaign roadmap\\-plan
+Inspect the exact committed milestone ledger and advisory dependency plan
+.TP
+.B git campaign lane\\-plan
+Inspect same\\-repository lane registration without writing state
+.TP
+.B git campaign lane\\-start
+Register reviewed lanes and private generation refs; requires \\-\\-yes
+.TP
+.B git campaign lane\\-status
+Inspect registered lane identities, generations and pending transition
+.TP
+.B git campaign lane\\-checkpoint
+Authenticate a completed native increment; requires \\-\\-yes
+.TP
+.B git campaign lane\\-reconcile
+Reconcile original lane transition without replay; requires \\-\\-yes
+.TP
+.B git campaign execution\\-plan
+Inspect dependency readiness and conflict\\-aware candidate waves
+.TP
+.B git campaign execution\\-status
+Inspect durable native execution intent without replay
+.TP
+.B git campaign execution\\-apply
+Execute exactly one reviewed native lane increment; requires \\-\\-yes
+.TP
+.B git campaign execution\\-reconcile
+Observe a completed native execution intent; requires \\-\\-yes
+.TP
+.B git campaign integration\\-plan
+Plan ordered selected lane integration without mutation
+.TP
+.B git campaign integration\\-status
+Inspect private integration pointer and remaining lanes
+.TP
+.B git campaign integration\\-prepare
+Prepare a registered integration candidate worktree; requires \\-\\-yes
+.TP
+.B git campaign integration\\-review
+Review actual merge ancestry, inventory and obligations
+.TP
+.B git campaign integration\\-apply
+Advance only the reviewed private integration ref; requires \\-\\-yes
+.TP
+.B git campaign integration\\-rollback
+Roll back only the active private integration pointer; requires \\-\\-yes
+.TP
+.B git campaign integration\\-reconcile
+Reconcile observed integration transition; requires \\-\\-yes
+.TP
+.B git campaign execution\\-wave\\-plan
+Review exact partitioned native package pair without dispatch
+.TP
+.B git campaign execution\\-wave\\-apply
+Execute one reviewed two\\-lane native wave; requires \\-\\-yes
+.TP
+.B git campaign execution\\-wave\\-reconcile
+Reconcile both original native wave intents without replay; requires \\-\\-yes
 .SH GENERATED CONTRACT
-Registry digest: 66cdbad4e9a8802d732b64a1548691be7e06b6555acb76561647fcc1e951a8e2
+Registry digest: d16a3d0c7bcd662df6b69d9b545f0afcbf0d231c87ec00d877af1e7d8394827f
 .SH SEE ALSO
 devtool(1)

@@ -43383,9 +43383,1345 @@
       ],
       "stability": "experimental",
       "summary": "M7 credential health and guided recovery"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.roadmap-plan",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.roadmap-plan.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "source_commit",
+          "help": "Exact committed source SHA",
+          "hidden": false,
+          "id": "cli.option.git.campaign.roadmap-plan.source_commit",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--source-commit"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.roadmap-plan.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "roadmap-plan"
+      ],
+      "stability": "experimental",
+      "summary": "Inspect the exact committed milestone ledger and advisory dependency plan"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.lane-plan",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-plan.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "lanes_file",
+          "help": "Bounded JSON array of reviewed lane specifications",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-plan.lanes_file",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--lanes-file"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-plan.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "lane-plan"
+      ],
+      "stability": "experimental",
+      "summary": "Inspect same-repository lane registration without writing state"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.lane-start",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-start.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "lanes_file",
+          "help": "Bounded JSON array of reviewed lane specifications",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-start.lanes_file",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--lanes-file"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "plan_sha256",
+          "help": "Independently reviewed exact plan SHA-256",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-start.plan_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--plan-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-start.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "lane-start"
+      ],
+      "stability": "experimental",
+      "summary": "Register reviewed lanes and private generation refs; requires --yes"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.lane-status",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-status.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-status.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "lane-status"
+      ],
+      "stability": "experimental",
+      "summary": "Inspect registered lane identities, generations and pending transition"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.lane-checkpoint",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-checkpoint.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "lane_id",
+          "help": "Exact lane identifier",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-checkpoint.lane_id",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--lane-id"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "state_sha256",
+          "help": "Exact current state digest",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-checkpoint.state_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--state-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "expected_revision",
+          "help": "Exact campaign revision",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-checkpoint.expected_revision",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--expected-revision"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "expected_generation",
+          "help": "Exact lane generation",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-checkpoint.expected_generation",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--expected-generation"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "package",
+          "help": "Exact native package file",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-checkpoint.package",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--package"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "package_sha256",
+          "help": "Independently pinned native package SHA-256",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-checkpoint.package_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--package-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-checkpoint.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "lane-checkpoint"
+      ],
+      "stability": "experimental",
+      "summary": "Authenticate a completed native increment; requires --yes"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.lane-reconcile",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-reconcile.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "journal_sha256",
+          "help": "Exact pending transition journal digest",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-reconcile.journal_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--journal-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.lane-reconcile.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "lane-reconcile"
+      ],
+      "stability": "experimental",
+      "summary": "Reconcile original lane transition without replay; requires --yes"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.execution-plan",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-plan.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [
+            "sequential",
+            "parallel",
+            "hybrid"
+          ],
+          "dest": "mode",
+          "help": "Scheduling mode; actual native mutation remains guarded and serial",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-plan.mode",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--mode"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "max_parallel",
+          "help": "Candidate scheduling wave limit, not mutation authorization",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-plan.max_parallel",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--max-parallel"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-plan.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "execution-plan"
+      ],
+      "stability": "experimental",
+      "summary": "Inspect dependency readiness and conflict-aware candidate waves"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.execution-status",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-status.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-status.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "execution-status"
+      ],
+      "stability": "experimental",
+      "summary": "Inspect durable native execution intent without replay"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.execution-apply",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "plan_sha256",
+          "help": "Independently reviewed exact plan SHA-256",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.plan_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--plan-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "lane_id",
+          "help": "Exact lane identifier",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.lane_id",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--lane-id"
+          ]
+        },
+        {
+          "choices": [
+            "sequential",
+            "parallel",
+            "hybrid"
+          ],
+          "dest": "mode",
+          "help": "Scheduling mode; actual native mutation remains guarded and serial",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.mode",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--mode"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "max_parallel",
+          "help": "Candidate scheduling wave limit, not mutation authorization",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.max_parallel",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--max-parallel"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "package",
+          "help": "Exact native package file",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.package",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--package"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "package_sha256",
+          "help": "Independently pinned native package SHA-256",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.package_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--package-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "runtime",
+          "help": "Independently reviewed native runtime checkout",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.runtime",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--runtime"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "runtime_commit",
+          "help": "Exact runtime commit SHA",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.runtime_commit",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--runtime-commit"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "runtime_tree",
+          "help": "Exact runtime tree SHA",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.runtime_tree",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--runtime-tree"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "launcher_sha256",
+          "help": "Independently pinned launcher build SHA-256",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.launcher_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--launcher-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-apply.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "execution-apply"
+      ],
+      "stability": "experimental",
+      "summary": "Execute exactly one reviewed native lane increment; requires --yes"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.execution-reconcile",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-reconcile.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "intent_sha256",
+          "help": "Exact pending execution intent digest",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-reconcile.intent_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--intent-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "package",
+          "help": "Exact native package file",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-reconcile.package",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--package"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-reconcile.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "execution-reconcile"
+      ],
+      "stability": "experimental",
+      "summary": "Observe a completed native execution intent; requires --yes"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.integration-plan",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-plan.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "lane",
+          "help": "Selected lane ID; repeat in integration order",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-plan.lane",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--lane"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "gate",
+          "help": "Required qualification obligation; repeat",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-plan.gate",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--gate"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-plan.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "integration-plan"
+      ],
+      "stability": "experimental",
+      "summary": "Plan ordered selected lane integration without mutation"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.integration-status",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-status.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-status.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "integration-status"
+      ],
+      "stability": "experimental",
+      "summary": "Inspect private integration pointer and remaining lanes"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.integration-prepare",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-prepare.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "proposal_file",
+          "help": "Exact integration-plan JSON file",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-prepare.proposal_file",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--proposal-file"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "plan_sha256",
+          "help": "Independently reviewed exact plan SHA-256",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-prepare.plan_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--plan-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "destination",
+          "help": "Separate candidate worktree destination",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-prepare.destination",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--destination"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "branch",
+          "help": "Exact candidate branch",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-prepare.branch",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--branch"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-prepare.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "integration-prepare"
+      ],
+      "stability": "experimental",
+      "summary": "Prepare a registered integration candidate worktree; requires --yes"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.integration-review",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-review.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "proposal_file",
+          "help": "Exact integration-plan JSON file",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-review.proposal_file",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--proposal-file"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "candidate_root",
+          "help": "Registered reviewed candidate worktree",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-review.candidate_root",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--candidate-root"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "merge_commit",
+          "help": "Exact ordered merge commit; repeat in integration order",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-review.merge_commit",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--merge-commit"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-review.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "integration-review"
+      ],
+      "stability": "experimental",
+      "summary": "Review actual merge ancestry, inventory and obligations"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.integration-apply",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-apply.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "proposal_file",
+          "help": "Exact integration-plan JSON file",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-apply.proposal_file",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--proposal-file"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "candidate_root",
+          "help": "Registered reviewed candidate worktree",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-apply.candidate_root",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--candidate-root"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "merge_commit",
+          "help": "Exact ordered merge commit; repeat in integration order",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-apply.merge_commit",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--merge-commit"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "review_sha256",
+          "help": "Independently reviewed exact integration review digest",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-apply.review_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--review-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-apply.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "integration-apply"
+      ],
+      "stability": "experimental",
+      "summary": "Advance only the reviewed private integration ref; requires --yes"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.integration-rollback",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-rollback.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "state_sha256",
+          "help": "Exact current state digest",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-rollback.state_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--state-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-rollback.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "integration-rollback"
+      ],
+      "stability": "experimental",
+      "summary": "Roll back only the active private integration pointer; requires --yes"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.integration-reconcile",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-reconcile.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "journal_sha256",
+          "help": "Exact pending transition journal digest",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-reconcile.journal_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--journal-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.integration-reconcile.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "integration-reconcile"
+      ],
+      "stability": "experimental",
+      "summary": "Reconcile observed integration transition; requires --yes"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.execution-wave-plan",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-wave-plan.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "wave_file",
+          "help": "Bounded reviewed native wave specification JSON",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-wave-plan.wave_file",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--wave-file"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-wave-plan.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "execution-wave-plan"
+      ],
+      "stability": "experimental",
+      "summary": "Review exact partitioned native package pair without dispatch"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.execution-wave-apply",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-wave-apply.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "wave_file",
+          "help": "Bounded reviewed native wave specification JSON",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-wave-apply.wave_file",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--wave-file"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "plan_sha256",
+          "help": "Independently reviewed exact native wave plan SHA-256",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-wave-apply.plan_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--plan-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-wave-apply.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "execution-wave-apply"
+      ],
+      "stability": "experimental",
+      "summary": "Execute one reviewed two-lane native wave; requires --yes"
+    },
+    {
+      "adoption_source": "core-registry",
+      "aliases": [],
+      "domain": "git",
+      "id": "cli.command.git.campaign.execution-wave-reconcile",
+      "options": [
+        {
+          "choices": [],
+          "dest": "help",
+          "help": "show this help message and exit",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-wave-reconcile.help",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "-h",
+            "--help"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "intent_sha256",
+          "help": "Exact original pending wave intent digest",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-wave-reconcile.intent_sha256",
+          "nargs": null,
+          "required": true,
+          "spellings": [
+            "--intent-sha256"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "json",
+          "help": "Emit exact native JSON (also the default)",
+          "hidden": false,
+          "id": "cli.option.git.campaign.execution-wave-reconcile.json",
+          "nargs": 0,
+          "required": false,
+          "spellings": [
+            "--json"
+          ]
+        }
+      ],
+      "path": [
+        "git",
+        "campaign",
+        "execution-wave-reconcile"
+      ],
+      "stability": "experimental",
+      "summary": "Reconcile both original native wave intents without replay; requires --yes"
     }
   ],
-  "digest": "a4c7fa83404d100f523a49bba3f67aa6dfd3070825fa1fab32aaea07d2911204",
+  "digest": "b51ed5beead60bb61960adf119109c0fffbc9335344f5c15d977a6666fca2fdf",
   "kind": "devtool.machine-help",
   "parser_parity": {
     "covered": [
@@ -43698,8 +45034,28 @@
       "git bisect",
       "git campaign",
       "git campaign checkpoint",
+      "git campaign execution-apply",
+      "git campaign execution-plan",
+      "git campaign execution-reconcile",
+      "git campaign execution-status",
+      "git campaign execution-wave-apply",
+      "git campaign execution-wave-plan",
+      "git campaign execution-wave-reconcile",
+      "git campaign integration-apply",
+      "git campaign integration-plan",
+      "git campaign integration-prepare",
+      "git campaign integration-reconcile",
+      "git campaign integration-review",
+      "git campaign integration-rollback",
+      "git campaign integration-status",
+      "git campaign lane-checkpoint",
+      "git campaign lane-plan",
+      "git campaign lane-reconcile",
+      "git campaign lane-start",
+      "git campaign lane-status",
       "git campaign range-diff",
       "git campaign restore-dirty",
+      "git campaign roadmap-plan",
       "git campaign rollback",
       "git campaign seal",
       "git campaign start",
@@ -43970,11 +45326,11 @@
     "missing_options": [],
     "option_extra_count": 0,
     "option_missing_count": 0,
-    "parser_command_count": 572,
-    "registry_command_count": 443
+    "parser_command_count": 592,
+    "registry_command_count": 463
   },
   "performance_budget_ms": 5000,
-  "registry_digest": "66cdbad4e9a8802d732b64a1548691be7e06b6555acb76561647fcc1e951a8e2",
+  "registry_digest": "d16a3d0c7bcd662df6b69d9b545f0afcbf0d231c87ec00d877af1e7d8394827f",
   "registry_schema_version": 1,
   "schema_version": 1
 }

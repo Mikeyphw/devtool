@@ -178,9 +178,11 @@ def execute_merge(args,package):
               _git(runtime,'rev-parse',pin['source_sha']+':devtool/launcher_contract_v3.py')==pin['module_blob'] and
               _git(runtime,'rev-parse',pin['source_sha']+':devtool/core_cli_schema.json')==pin['schema_blob'],'original runtime provenance differs', code='RUNTIME_PROVENANCE_MISMATCH')
     from .execution_identity import bind_runtime
+    from .partition_publication import require_runtime_reader
     bind_runtime(attested)
     if action not in ('diagnose','lifecycle'):
         merge.verify_checkout(repo,b)
+        require_runtime_reader(repo,b,runtime,attested.commit)
         if action=='inventory':return 0,execution_inventory(repo)
         if action=='capabilities':
             from .host_capabilities import observe
@@ -229,6 +231,7 @@ def execute_merge(args,package):
     with tempfile.TemporaryDirectory(prefix='devtool-merge-carrier-') as temp:
         snapshot=Path(temp)/'source.bundle';snapshot.write_bytes(bundle)
         with merge.reviewed_bundle_objects(read_root,b,snapshot,descriptor['bundle_sha256']) as isolated:
+            require_runtime_reader(isolated,b,runtime,attested.commit)
             policy=reviewed_ci_policy(isolated,manifest,{},required=args.approve_remote)
             p.require(not getattr(args,'merge_after_ci',False) or policy['status']=='REVIEWED_SOURCE',
                       'Guarded merge requires committed required CI policy', code='MERGE_GUARDED_MERGE_REQUIRES_COMMITTED_REQUIRED_CI_POLICY')

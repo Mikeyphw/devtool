@@ -69,6 +69,12 @@ def verify_objects(repo: Path, binding: dict) -> None:
     if m['schema'] == p.MERGE_SUCCESSOR_SCHEMA:
         from .milestone_ledger import reviewed_successor_continuity
         reviewed_successor_continuity(repo,m)
+    else:
+        # Historical create-only readers remain unchanged for nonpartitioned
+        # repositories. A partitioned source must pass the independent reader
+        # policy even when the requested branch does not yet exist.
+        from .partition_publication import reviewed_merge
+        reviewed_merge(repo, m)
 
 
 @contextmanager

@@ -539,6 +539,7 @@ def recover_pr_intent(identity: str, key: str, prior_intent_id: str, *, approved
             raise DeliverySessionError('PR recovery source drift or historical PR already journaled', code='DELIVERY_PR_RECOVERY_SOURCE_DRIFT_OR_HISTORICAL_PR_ALREADY_JOURNALED')
         if _git(Path(record['repo_root']),'status','--porcelain'):
             raise DeliverySessionError('PR recovery requires clean source', code='DELIVERY_PR_RECOVERY_REQUIRES_CLEAN_SOURCE')
+        _partition_publication_review(record)
         if (not _intents_terminal_and_valid([x for x in record['intents'] if x is not old]) or
                 any(c.get('phase')!='confirmed' for c in record.get('check_publications',[]))):
             raise DeliverySessionError('Other unresolved mutation prohibits PR recovery', code='DELIVERY_OTHER_UNRESOLVED_MUTATION_PROHIBITS_PR_RECOVERY')
@@ -765,6 +766,16 @@ def pr_merge_key(record: Mapping[str, Any]) -> str:
     return _digest({'repository': record['repository'], 'number': number, 'head': head, 'base': base, 'method': 'merge'})
 
 
+def _partition_publication_review(record):
+    """Fail closed before reserving a source publication intent."""
+    from .partition_publication import session_review
+    try:
+        return session_review(record)
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise DeliverySessionError('Partition publication reader or source continuity refused',
+                                   code='MILESTONE_LEDGER_PREFLIGHT_REFUSED') from exc
+
+
 def record_intent(identity: str, operation: str, key: str, *, approved: bool,
                   state_root: Path | None = None,
                   push_observation: dict[str, Any] | None = None,
@@ -789,6 +800,8 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
             current["git_dir"] != record["git_dir"] or
             current["repository"] != record["repository"]):
             raise DeliverySessionError("Source drift: refusing to create a mutation intent", code='DELIVERY_SOURCE_DRIFT_REFUSING_TO_CREATE_A_MUTATION_INTENT')
+        if operation in ('push', 'pr_create', 'pr_merge'):
+            _partition_publication_review(record)
         if 'reviewed_merge' in record:
             from .native_merge_delivery import verify_checkout
             verify_checkout(Path(record['repo_root']), record['reviewed_merge'])
@@ -860,6 +873,7 @@ def recover_push_intent(identity: str, key: str, prior_intent_id: str, *,
         current = _identity(Path(record['repo_root']), head=record['head'], base=record['base'])
         if any(current[k] != record[k] for k in ('head_sha','git_dir','repository')):
             raise DeliverySessionError('Push recovery source binding changed', code='DELIVERY_PUSH_RECOVERY_SOURCE_BINDING_CHANGED')
+        _partition_publication_review(record)
         # Single-parent remediation is deliberately narrow: remote is exactly
         # the previous source, not an arbitrary ancestor or different PR.
         parents = _git(Path(record['repo_root']), 'rev-list', '--parents', '-n', '1', 'HEAD').split()

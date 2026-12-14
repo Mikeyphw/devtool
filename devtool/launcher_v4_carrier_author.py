@@ -544,7 +544,9 @@ def review_consumer(raw: bytes, expected_sha256: str, auth: Authority, runtime: 
         p.require(post==descriptor['binding']['merge_commit'],'consumer merge commit differs')
         with tempfile.TemporaryDirectory(prefix='merge-review-',dir=scratch) as directory:
             path=_stage(Path(directory),'source.bundle',bundle)
-            with reviewed_bundle_objects(repo,descriptor['binding'],path,descriptor['bundle_sha256']):pass
+            with reviewed_bundle_objects(repo,descriptor['binding'],path,descriptor['bundle_sha256']) as isolated:
+                from .partition_publication import require_runtime_reader
+                require_runtime_reader(isolated,descriptor['binding'],runtime,descriptor['devtool']['source_sha'])
         placement={'status':'INDEPENDENT_SOURCE_QUALIFICATION_REQUIRED','hosted_acceptance':'PENDING'}
     else:
         inventory, payload = committed_delta(repo, source['source_sha'], post)

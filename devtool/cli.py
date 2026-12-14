@@ -13673,6 +13673,14 @@ def _main_impl(argv: list[str] | None = None) -> int:
     parse_argv, universal_json = extract_universal_json_flag(parse_argv)
     parser = build_parser()
     args = parser.parse_args(parse_argv)
+    # Same-repository campaign observation/approval must precede workspace,
+    # catalog, HUD, and remote runner initialization. The canonical schema
+    # has already parsed all options; native campaign code owns mutations.
+    if args.command == "git" and getattr(args, "git_command", "") == "campaign":
+        from .git_campaign_cli import ACTIONS, run as run_campaign
+        campaign_action = getattr(args, "git_campaign_command", "")
+        if campaign_action in ACTIONS:
+            return run_campaign(args, campaign_action, parser=parser, passthrough=passthrough_args)
     if args.command == 'credentials':
         from .m7_credential_cli import run as m7_credentials_run
         return m7_credentials_run(args)

@@ -417,6 +417,26 @@ Launch the GTK4 Devtool Control Center.
 .TP
 .B ipc-server
 Run or start the local Control Center IPC broker.
+.TP
+.B git campaign roadmap-plan | lane-plan | lane-status | execution-plan | execution-status
+Inspect a committed roadmap, registered same-repository lanes, readiness and pending native execution. Require explicit global
+.B --repo
+with the primary checkout. Plans are advisory and never authorize qualification or dispatch.
+.TP
+.B git campaign lane-start | lane-checkpoint | lane-reconcile | execution-apply | execution-reconcile
+Register or advance exactly one reviewed native lane increment, or reconcile the original transition or execution intent without replay. Require explicit
+.B --yes
+and the command-specific exact plan, state, package, runtime or journal pins. Native mutation remains guarded and serial.
+.TP
+.B git campaign integration-plan | integration-status | integration-review
+Inspect exact ordered lane inputs, Git merge ancestry, candidate inventory and required qualification gates without mutation.
+.TP
+.B git campaign integration-prepare | integration-apply | integration-rollback | integration-reconcile
+Prepare the reviewed separate integration checkout or advance, rewind or reconcile only the private integration pointer. Require explicit approval and exact reviewed digests. Primary and independent lane refs are preserved; source review is not qualification or delivery.
+.PP
+New same-repository campaign commands emit exact JSON on stdout, with or without
+.B --json .
+Global runner, force, dry-run and machine-file overrides are refused; use the read-only plan commands. Clipboard copy is explicit and stdout is the fallback. Existing federation campaign commands retain their original semantics.
 .SH GLOBAL PROJECT OPTIONS
 .TP
 .BR -r , " --repo" " PATH"

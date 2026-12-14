@@ -174,6 +174,10 @@ def _successor_predecessor(item):
 
 
 def _reviewed_remote(item, probe, observed):
+    from .delivery_session import _partition_publication_review
+    partition = _partition_publication_review(item)
+    if partition is not None and probe(item['repo_root'], item['base']) != item['base_sha']:
+        raise DeliverySessionError('Partition publication base moved; independent reader review must be renewed')
     if item.get('reviewed_merge') is None:
         return
     if probe(item['repo_root'],item['base']) != item['base_sha']:
@@ -331,10 +335,16 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
             raise DeliverySessionError('Remote changed during negative push reconciliation')
         if current is None and remote_probe(item['repo_root'],item['base']) != item['base_sha']:
             raise DeliverySessionError('Remote base changed during negative push reconciliation')
+        from .delivery_session import _partition_publication_review
+        if _partition_publication_review(item) is not None and remote_probe(item['repo_root'], item['base']) != item['base_sha']:
+            raise DeliverySessionError('Partition publication base moved before recovery intent')
         intent=recover_push_intent(session_id,key,recovery_intent_id,
                                    remote_old_sha=current,approved=True,state_root=state_root,
                                    prior_branch_absent=prior_branch_absent)
     else:
+        from .delivery_session import _partition_publication_review
+        if _partition_publication_review(item) is not None and remote_probe(item['repo_root'], item['base']) != item['base_sha']:
+            raise DeliverySessionError('Partition publication base moved before write intent')
         intent=record_intent(session_id,'push',key,approved=True,state_root=state_root,
                              push_observation={'remote_head_sha':current})
         if not intent['new']:
@@ -505,6 +515,8 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
        client: GitHubActionsClient | None = None, recovery_intent_id: str = '',
        prior_process_finished: bool = False, acknowledge_original_request: bool = False) -> dict[str, Any]:
     item = _checked(session_id, state_root=state_root)
+    from .delivery_session import _partition_publication_review
+    partition_review = _partition_publication_review(item)
     slug, head, base, sha = (item[x] for x in ('repository','head','base','head_sha'))
     base_repo = _slug(item.get('base_repository') or slug)
     head_repo = _slug(item.get('head_repository') or slug)
@@ -653,6 +665,8 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
         intent=recover_pr_intent(session_id,key,recovery_intent_id,approved=True,prior_process_finished=True,
             acknowledge_original_request=acknowledge_original_request,request_sha256=request_digest,observations=observations,state_root=state_root)
     else:
+        if partition_review is not None and _remote_head(client, base_repo, base) != pinned_base:
+            raise DeliverySessionError('Partition publication base moved before PR write intent')
         intent=record_intent(session_id,'pr_create',key,approved=True,state_root=state_root,request_sha256=request_digest)
     if not intent['new']:
         raise DeliverySessionError('Previous PR creation outcome unresolved; reconcile, do not retry')

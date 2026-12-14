@@ -22254,6 +22254,823 @@
         "state": "UPDATED",
         "reason": "Document QRE40 reviewed preflight, historical evidence boundary, and QRE41–QRE42 dependency."
       }
+    },
+    {
+      "milestone": "QRE38-HF01-HF08",
+      "base": "848f25f6e25378889c3d449dc382259ef258e8ca",
+      "scope": "QRE38 corrective structured ledger, campaign lanes, transactional integration, native interfaces, failed-successor recovery, reviewed successor re-authoring, bounded concurrent partition waves, and independent reader/publication checks; local qualification is not live admission.",
+      "issues": [
+        {
+          "id": "DT-20261121-08",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Native milestone inventory gate and append-only roadmap ledger",
+          "next": "Verify installed native gate and final operator"
+        },
+        {
+          "id": "DT-20261209-03",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Retains reviewed producer and existing-PR evidence. Separate 16384 journal, 4096 matching-session, 65536 entry and 256 MiB byte limits; integrity-checked scope filtering; conflicting canonical/legacy identities refused; typed observer/native/Launcher refusals preserved without exception prose. Original owner incident remains unproven.",
+          "next": "Qualify exact cumulative native operator package and current shared reader; deploy only through approved native route, reobserve original owner RUN and exact plan; no replay, deletion, forced retirement or inferred CI24."
+        },
+        {
+          "id": "DT-20261209-02",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Bound stage-specific fallback promoted by forward Launcher and private common candidates; original native receipt and historical reader compatibility preserved. No published common successor or final package yet.",
+          "next": "DS05 full common/route controls and DS06 exact source/package qualification, admission, delivery; historical owner cause remains unproven."
+        },
+        {
+          "id": "DT-20261208-07",
+          "state": "DEFERRED",
+          "reason": "Compatible companion reserves native terminal ownership and imports exact legacy claim evidence. Immutable older APKs without the reservation protocol and independent unbound HUD identities may still coexist with native fallback; no suppression based on package presence.",
+          "next": "EOR19 common admission, compatible companion and actual hosted Android/device acceptance; immutable old APK/unbound limitations remain"
+        },
+        {
+          "id": "EOR07-carrier",
+          "state": "DEFERRED",
+          "reason": "Portable common successor rebuilt deterministically, historical candidate reproduced; local route and upgrade tests added; committed common admission still pending.",
+          "next": "Independent common qualification and committed admission before operator use"
+        },
+        {
+          "id": "EOR13-hosted",
+          "state": "DEFERRED",
+          "reason": "Actual hosted OCI and consumer enrollment unverified",
+          "next": "EOR19 and separate consumer review"
+        },
+        {
+          "id": "DT-20261209-RECEIPT-HARDLINK",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Transcript and legacy refusal writers depended unconditionally on os.link, which Android Python may omit. Atomic native no-replace rename with exclusive link fallback preserves the primary result and refuses unsupported publication.",
+          "next": "Exact package qualification and actual Android publication capability acceptance"
+        },
+        {
+          "id": "DT-20261209-PORTABLE-CARRIER-PIN",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Portable shared pin changed inner bootstrap bytes but runner kept predecessor bootstrap digest, losing tmux job identity. Exact derived bootstrap hash now pinned; real detached regression passes.",
+          "next": "Final exact portable carrier and independent admission"
+        },
+        {
+          "id": "DT-20261209-01",
+          "state": "OPEN",
+          "reason": "QRE01–QRE08 add reviewed recursive inputs, fingerprints, graphs, partial qualification, dependency staging, artifact provenance, APK release reuse and native CI24 shard reuse with exact target campaign and independent signing. QRE09 adds bounded invalidation causes, targeted remediation and independent evidence preservation. QRE10 adds native reviewed consumer migration and shadow qualification. QRE11 adds advisory native efficiency reporting and retained observations. QRE12 composes independently verified stage-specific proof with dependency-complete obligation inventory, without upgrading failed workflows. QRE13 retains native observations in an immutable, durable, searchable cross-repository index with expiry and advisory exclusion; no proof authority. QRE14 coordinates exact compatible native execution, preserving uncertainty and separate qualification authority.",
+          "next": "QRE15 interrupted campaign recovery; independent live consumer pin review, owner publication, hosted and release acceptance pending."
+        },
+        {
+          "id": "QRE10-HF01-CI24",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "PR 85 CI24 shard 10 unclassified cleanup calls in three QRE modules. Exact expression and occurrence review added without changing scanner or production.",
+          "next": "Run hosted CI24 on new PR head; do not merge on previous failed campaign."
+        },
+        {
+          "id": "DOTCLI-TERMUX-HF01",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Typed DotCLI CI24 provider and lightweight targeted tests; local timeout classification corrected.",
+          "next": "Exact native package qualification; shared reader admission and hosted acceptance."
+        },
+        {
+          "id": "QRE11-BASE-CI24-PIN",
+          "state": "OPEN",
+          "reason": "Merged PR86 changes CI24 receiver producer digest; prior reviewed consumer producer pins are not silently upgraded. Source and release producer pins remain unchanged.",
+          "next": "Independently review new producer identity and run hosted CI24 on exact new PR head."
+        },
+        {
+          "id": "QRE15-DISPATCH-RECOVERY",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Lost correlated response between ACTIONS-02 journal and CI24 slot, unpersisted first observed attempt, cancelled/timed-out independently successful shards; exact native recovery and no-replay guards added.",
+          "next": "Owner-host recovery observation and exact hosted CI24; review successor producer pins."
+        },
+        {
+          "id": "QRE15-LEDGER-HISTORY",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Cumulative fixture evolution previously conflicted with older source pins. Retain original content-addressed bytes and explicitly pin successor tests; historical evidence never establishes current acceptance.",
+          "next": "Use successor native ledger validator for final cumulative review; independently qualify owner native admission."
+        },
+        {
+          "id": "QRE16-TRUST-REVOCATION",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Independently reviewed deny policies and owner-local immutable exclusions propagate through native evidence and derived artifacts; reject compromised dependencies, revoked provenance, environment, producer and untrusted PR run attempts; preserve original receipt and privilege boundaries.",
+          "next": "Review successor producer pins, native cumulative admission, actual hosted security policy and privileged/device acceptance."
+        },
+        {
+          "id": "QRE17-POLICY-HISTORY",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Historical source proof verifies original policy, producer, schema, algorithm, provider and original receipt with independently reviewed compatibility decisions; registry projection retains original verifier and receipt identity. Current native admission remains strict.",
+          "next": "Review successor producer pins and live consumer policy; qualify current native admission and exact hosted campaign."
+        },
+        {
+          "id": "QRE18-ARTIFACT-RETENTION",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Native registry-bound artifact selection, hash-verified content-addressed private archival storage, durable hold references, per-artifact availability and targeted regeneration/reverification; original native verdict and current qualification authority remain independent.",
+          "next": "Final native admission, exact new-head hosted CI24, live archive/consumer policy and device/release acceptance pending."
+        },
+        {
+          "id": "QRE-HF02-READER-AUTHORITY",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Author now recursively verifies additive EOR reader successors and exact selected digest-size bootstrap, retaining immutable historical profiles and current runtime binding.",
+          "next": "Independent exact package verification; owner hosted and external acceptance remain pending."
+        },
+        {
+          "id": "QRE-HF04-REVIEWED-SUCCESSOR",
+          "state": "OPEN",
+          "reason": "Native successor implementation exercised in fixtures; separately governed common reader and carrier admission not yet complete.",
+          "next": "Qualify independent common reader and bootstrap against existing branch, then exact-byte carrier and hosted CI24."
+        },
+        {
+          "id": "QRE-HF05-LEGACY-BASE-PIN",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Legacy ordinary sessions can have null base_sha and a saved independently observed PR base. Successor guard now validates the exact saved PR, confirmed push and PR creation evidence and ancestry to both reviewed parents; original journal remains immutable.",
+          "next": "Qualify exact carrier and observe owner admission; missing or conflicting evidence remains a native refusal."
+        },
+        {
+          "id": "DOTCLI-CI24-PRODUCER-TRANSITION",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Prospective approved producer successor can now author and preflight without premature provider admission; existing remote identity and coverage checks preserved.",
+          "next": "Exact native package qualification, owner runtime adoption and approved DotCLI producer review; hosted CI24 pending."
+        },
+        {
+          "id": "DT-20261211-02",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Reviewed original producer and acquisition-attempt proof, exact transfer and safe resume implemented; no qualification verdict inferred.",
+          "next": "Exact final package qualification, publication and reviewed HookLab enrollment; hosted acceptance pending."
+        },
+        {
+          "id": "DT-20261211-01",
+          "state": "OPEN",
+          "reason": "Partition runner and candidate generic-Python timeout bridge staged; shared qualifier admission not yet established.",
+          "next": "Independently qualify exact cumulative source and committed Agent Contracts integration."
+        },
+        {
+          "id": "DOTCLI-STANDALONE-JS",
+          "state": "OPEN",
+          "reason": "Reviewed standalone JS evidence adapter implemented; pinned shared qualifier still refuses unsupported layout; live browser and exact M34 acceptance pending.",
+          "next": "Independently qualify exact consumer source and reviewed shared adapter integration."
+        },
+        {
+          "id": "QRE20-ENVIRONMENT-RECOVERY",
+          "state": "OPEN",
+          "reason": "Global environment drift invalidates prior campaign plans, and missing durable partition evidence cannot be reconstructed. Reviewed additive candidate recovery protocol implemented; no authority to replace pinned v1.140 gates.",
+          "next": "Qualify and independently admit candidate protocol; preserve exact checkpoints and complete cumulative native qualification."
+        },
+        {
+          "id": "QRE28-LEDGER-PREFLIGHT",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Cumulative private source omitted enrolled native milestone ledger append; actual package preflight refused. Append-only inventory and regression pins now included.",
+          "next": "Verify final source, native package and owner-host acceptance independently."
+        },
+        {
+          "id": "QRE37-DURATION-PLACEMENT",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Prior local selector count ceiling did not constrain observed duration; reviewed upper bounds and explicit exceptions added without dropping mandatory local tests.",
+          "next": "Complete applicable exact-source and native qualification; measure actual Termux execution."
+        },
+        {
+          "id": "QRE38-CUMULATIVE-LINEAGE",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Previously native cumulative admission established matching ancestry without requiring direct predecessor commit and original native receipts. New declarative guards bind lineage, roadmap sequence and predecessor receipts; no owner adoption or remote acceptance inferred.",
+          "next": "Complete independent source and real native sequential apply/rollback qualification, then qualify the exact final cumulative package."
+        },
+        {
+          "id": "QRE39-OWNER-ADOPTION",
+          "state": "SOURCE_FIXED_PENDING_ACCEPTANCE",
+          "reason": "Native receipt and original package correlation, actual owner commit/tree/parent, reviewed artifact bytes, revocation and successor binding implemented.",
+          "next": "Complete cumulative source qualification, exact operator package and real owner-host acceptance."
+        },
+        {
+          "id": "QRE38-PARTITION-READER-ADMISSION",
+          "state": "DEFERRED",
+          "reason": "Partition reader and publication route implemented; independently approved live base policy, common carrier admission and full final operator qualification remain pending.",
+          "next": "Qualify current source and carrier; separately review and enroll policy before using partition publication."
+        }
+      ],
+      "no_new_defects": false,
+      "regression": [
+        {
+          "path": "tests/test_qre38_campaign_cli.py",
+          "sha256": "716d7a68178e150a7c92d9099ec9ff3997164ac117a008fe77c81bd629a5789e",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        },
+        {
+          "path": "tests/test_qre38_campaign_execution.py",
+          "sha256": "9ef2fe72cc40c3b58c6df1c6c778be4032ff084ee1e5e47ac1a13b71050a0349",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        },
+        {
+          "path": "tests/test_qre38_campaign_integration.py",
+          "sha256": "35ecf54c795938dcca5b1946dd57d5aa4c158c1c5ffb1aff373a7379c83d9488",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        },
+        {
+          "path": "tests/test_qre38_campaign_lanes.py",
+          "sha256": "c5945d470044a37a115322015e665b99a5c99dc6baf280db4b6b6325eb6d9fd3",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        },
+        {
+          "path": "tests/test_qre38_campaign_rollback.py",
+          "sha256": "0e0b023aea64a8284669cd74e0041812039b999d113b32a30b53a468dab54b2b",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        },
+        {
+          "path": "tests/test_qre38_campaign_successor.py",
+          "sha256": "e06bc0ed7c7de2a1fd203f35b104d4b36b1f3e3cc87c466f630b822f28c217ff",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        },
+        {
+          "path": "tests/test_qre38_cumulative.py",
+          "sha256": "41538225a41bf567ccf9c51e2b13e523887e4352a7079314c39777093e3aca99",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        },
+        {
+          "path": "tests/test_qre38_multi_roadmap_hotfix.py",
+          "sha256": "a655b3afb722265a3d1960ed7f658900dd1b18d2e3d6f9211bdfe2213df0580a",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        },
+        {
+          "path": "tests/test_qre38_native_wave.py",
+          "sha256": "874e7459e923d779147a815109a4c2e5e6fe7373bd24d31eca180345a54aae86",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        },
+        {
+          "path": "tests/test_qre38_partition_publication.py",
+          "sha256": "f3d14e021b44dffd27671eff5b7a7ad51414f07729545713b1f5206c309bd919",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        },
+        {
+          "path": "tests/test_qre38_partitioned_ledger.py",
+          "sha256": "6249afddaadca9b25febc71c13a66c11c27abda876bbcd5cee19bed7660ffbb9",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        },
+        {
+          "path": "tests/test_qre38_structured_ledger.py",
+          "sha256": "aa43b35a59d1fe4c9c62b2c5961ebf2264297c31e9db22a0504106c9c6d3be65",
+          "scope": "QRE38 corrective source regression definition; executed evidence remains separately bound."
+        }
+      ],
+      "roadmap": [
+        {
+          "id": "EOR01",
+          "name": "Unittest root repair",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR02",
+          "name": "Structured counters",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR03",
+          "name": "Exact-run CI24 handoff",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR04",
+          "name": "Receipt identity and recovery",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR05",
+          "name": "Unified CI observation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR06",
+          "name": "Automatic guarded merge",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR07",
+          "name": "Execution identity",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Exact identity handoff and private common carrier verified; committed common admission and owner acceptance pending"
+        },
+        {
+          "id": "EOR08",
+          "name": "Centralized log indexing",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR09",
+          "name": "Complete transcript coverage",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR10",
+          "name": "Native refusal diagnostics",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward and legacy structured diagnostics and private common carrier projection verified; committed common admission pending"
+        },
+        {
+          "id": "EOR11",
+          "name": "Centralized notification broker",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR12",
+          "name": "Android notification isolation and fallback",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Compatible legacy HUD input ownership implemented in EOR17; immutable old APK and hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR13",
+          "name": "Consolidated hosted CI efficiency",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Hosted OCI and consumer enrollment pending"
+        },
+        {
+          "id": "EOR14",
+          "name": "Native ledger and roadmap integration",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent native/hosted/device acceptance pending"
+        },
+        {
+          "id": "EOR15",
+          "name": "Interrupted CI observation RUN recovery",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward proof and reviewed legacy producer route; original pre-EOR07 incident cannot be proven from available historical records; owner acceptance pending"
+        },
+        {
+          "id": "EOR16",
+          "name": "Complete legacy subprocess diagnostic propagation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Forward typed diagnostic transport qualified; immutable non-emitting runtimes retain generic refusal; independent carrier and operator acceptance pending"
+        },
+        {
+          "id": "EOR17",
+          "name": "Legacy companion notification ownership and deduplication",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Forward exact ownership, legacy markers and delayed HUD inputs qualified; immutable legacy APK/unbound identity and hosted Android/device acceptance pending"
+        },
+        {
+          "id": "EOR18",
+          "name": "Compatible Ordenator successor integration",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Common v4.1.10 candidate and native author integration locally qualified; independent full common compatibility qualification and committed admission remain pending before delivery"
+        },
+        {
+          "id": "EOR19",
+          "name": "Cumulative integration and operator qualification",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Cumulative route and regression qualification; final native package and committed common admission still required. Separate owner, hosted and device acceptance."
+        },
+        {
+          "id": "QRE01",
+          "name": "Recursive Git submodule equivalence",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed recursive offline source equivalence locally qualified; real hosted and consumer acceptance pending"
+        },
+        {
+          "id": "QRE02",
+          "name": "Complete build-input fingerprinting",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed offline v3 fingerprint/projection contract, local and provider recomputation, toolchain probes and source regressions; network execution profiles (QRE05), actual hosted/consumer acceptance pending."
+        },
+        {
+          "id": "QRE03",
+          "name": "Multi-job and multi-workflow reuse",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed static graph source and targeted provider-boundary tests; real hosted graph/consumer acceptance pending. Existing exact push, CI24, release gates retained."
+        },
+        {
+          "id": "QRE04",
+          "name": "Partial qualification reuse",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed graph policy v3 and v5 receipt, independent partial fresh/reuse decisions and prerequisite satisfaction; real hosted/consumer acceptance pending. Exact target workflow, CI24 and release gates remain independent."
+        },
+        {
+          "id": "QRE05",
+          "name": "Reviewed network-dependent build environments",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed pinned-dependencies v4 input contract and v6 proof; actual local TLS and offline wheel behavioral tests, profile admission and provider/capsule boundary regressions. Hosted Android/Flutter/Python/Rust/Node/Kotlin and custom enrollment remain independently pending."
+        },
+        {
+          "id": "QRE06",
+          "name": "Native artifact reuse and provenance",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed artifact roster, v7 receipts, exact archive/member digest and provenance, bounded binary capture and native materialization, independent prerequisite closure. Hosted OCI/provider and consumer enrollment pending; no signing or release verdict."
+        },
+        {
+          "id": "QRE07",
+          "name": "Release and signing integration",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed direct single-owner protected first-attempt APK v2/v3 profile, exact merged inputs and push roster, v7 byte lineage, separate fresh signing and exact certificate run invocation, independent final APK continuity; actual hosted and consumer acceptance pending."
+        },
+        {
+          "id": "QRE08",
+          "name": "Generalized CI24 reuse",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed CI24 v2 opt-in shard profile, stable case roster and isolated input fingerprint; original fresh proof verification, mandatory job steps, fresh fallback, pinned dependencies, complete exact target campaign. Real hosted and consumer acceptance pending."
+        },
+        {
+          "id": "QRE09",
+          "name": "Automatic invalidation and fallback",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Typed causes, transitive prerequisite roots, absolute expiry, producer fresh fallback, durable read-only CI24 invalidation and targeted regressions. Existing exact target roster, independent signing and authorization preserved. Hosted/consumer acceptance pending."
+        },
+        {
+          "id": "QRE10",
+          "name": "Consumer adoption and migration",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Read-only authenticated workflow/protection audit, fresh-only candidate, native shadow verification and separately reviewed activation/rollback; no automatic consumer enrollment. Real hosted and consumer acceptance pending."
+        },
+        {
+          "id": "QRE11",
+          "name": "Efficiency reporting and observability",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Native source/CI24 advisory projections, provenance, pinned counterfactual estimates, measured observation duration and exclusive local output; actual hosted and consumer acceptance pending."
+        },
+        {
+          "id": "QRE12",
+          "name": "Cross-run qualification composition",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Prior-base-reviewed source v3 gates and reviewed exact-source CI24 v2 manual route; current attempt native proof and full roster required. Live consumer review, hosted and release acceptance pending."
+        },
+        {
+          "id": "QRE13",
+          "name": "Canonical qualification evidence registry",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Native canonical registry with verified evidence discovery, historical immutable receipts, expiry, sticky scoped advisory exclusion and durable atomic index; live consumer use and hosted acceptance pending."
+        },
+        {
+          "id": "QRE14",
+          "name": "Concurrent execution deduplication",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Exact native compatibility and dispatch journal, bounded ownership coordination, independent run observation, shared local merge/release preparation; live consumer review and hosted acceptance pending."
+        },
+        {
+          "id": "QRE15",
+          "name": "Interrupted qualification and campaign recovery",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Exact reserved native dispatch recovery, attempt checkpoint and advisory incomplete campaign proof; independently reviewed cancelled/timed-out origins, successor consumer pins and actual hosted/device acceptance pending."
+        },
+        {
+          "id": "QRE16",
+          "name": "Evidence trust revocation and security",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Exact reviewed policy and private immutable owner-local denials, native guard and transitive registry links; successor source/CI24/release producer pins and live consumer qualification pending."
+        },
+        {
+          "id": "QRE17",
+          "name": "Qualification policy compatibility and evolution",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Exact prior-base reviewed compatibility rules, versioned source readers and immutable registry history; independent native current admission and hosted consumer acceptance pending."
+        },
+        {
+          "id": "QRE18",
+          "name": "Artifact retention and recoverability",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Explicit SHA-pinned native artifact retention plan, release hold projection, authenticated bounded archive acquisition and no-clobber recovery, exact affected-only regeneration/reverification, historical verdict and current admission separation. Live archive, consumer and hosted acceptance pending."
+        },
+        {
+          "id": "QRE10-HF01",
+          "name": "QRE10 hosted destructive inventory correction",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "New exact-head CI24 and native acceptance pending; this is a hotfix, not QRE11."
+        },
+        {
+          "id": "DOTCLI-TERMUX-HF01",
+          "name": "DotCLI hosted validation provider and Termux admission",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Shared reader admission and hosted CI24 acceptance"
+        },
+        {
+          "id": "QRE-HF02",
+          "name": "Additive reader-successor authority support",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Exact committed v1.138 original and successor readers, independent scope and refusal controls; no changed governance or external acceptance."
+        },
+        {
+          "id": "QRE-HF04",
+          "name": "Existing reviewed-merge successor reconciliation",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Native source fixture and real two-parent ledger verification; independently admitted common successor and final carrier required."
+        },
+        {
+          "id": "QRE-HF05",
+          "name": "Legacy unpinned predecessor session reconciliation",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Exact candidate admission and owner journal proof; hosted CI24 and remote acceptance separate."
+        },
+        {
+          "id": "CI24-PRODUCER-TRANSITION-HF01",
+          "name": "Reviewed native CI24 producer-transition repair",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Exact final native carrier qualification and owner deployment; remote producer admission and hosted CI24 remain independent."
+        },
+        {
+          "id": "QRE19",
+          "name": "Native inherited-attempt artifact recovery",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Exact package, owner publication and consumer enrollment with independently observed hosted producer evidence."
+        },
+        {
+          "id": "QRE20",
+          "name": "Partitioned resumable source qualification",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Independent complete exact-source qualification and reviewed Agent Contracts bridge admission."
+        },
+        {
+          "id": "QRE21",
+          "name": "Reviewed standalone JavaScript qualification",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Shared qualification authority admission and exact consumer source/live browser validation."
+        },
+        {
+          "id": "QRE22",
+          "name": "Reviewed partition environment closure",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Explicit external-input scope and conservative shared runtime identity; independent dependency review and complete final campaign remain required."
+        },
+        {
+          "id": "QRE23",
+          "name": "Reviewed qualification environment transitions",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Exact source and roster, pinned predecessor checkpoints, per-partition invalidation and independent reconciliation; shared admission pending."
+        },
+        {
+          "id": "QRE24",
+          "name": "Durable qualification checkpoint recovery",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Atomic evidence-only checkpoints, pinned portable export/import, immutable historical paths; external store operation and admission pending."
+        },
+        {
+          "id": "QRE25",
+          "name": "Subprocess-aware qualification preflight",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Real child interpreter/import/tool and signal probes; final native qualification remains required."
+        },
+        {
+          "id": "QRE26",
+          "name": "Cross-PR and cross-commit qualification reuse",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Independent reviewed historical enrollment; hosted and consumer acceptance pending."
+        },
+        {
+          "id": "QRE27",
+          "name": "Native qualification impact planning",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Read-only gate planning; actual execution and evidence admission remain authoritative."
+        },
+        {
+          "id": "QRE28",
+          "name": "Reviewed dynamic workflow graph admission",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Bounded versioned grammar; independent provider verification; hosted and consumer acceptance pending."
+        },
+        {
+          "id": "QRE37",
+          "name": "Duration-aware Termux validation placement",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Critical; QRE11, QRE27, QRE28; explicit measured costs and native mandatory local test placement."
+        },
+        {
+          "id": "QRE38",
+          "name": "Incremental cumulative milestone orchestration",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Expanded corrective implementation retained; bounded two-lane concurrent native fixtures and reviewed publication fixture passed on retained revisions. Independent reader admission, final-source/operator and live acceptance pending."
+        },
+        {
+          "id": "QRE39",
+          "name": "Owner-host commit and receipt adoption",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Real retained native fixture and refusal controls pass; independent exact cumulative qualification and real owner adoption pending."
+        },
+        {
+          "id": "QRE40",
+          "name": "Dependency-aware qualification preflight",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed v2 dependency roster and actual worker checks implemented; full cumulative source, final package and owner acceptance pending."
+        },
+        {
+          "id": "QRE41",
+          "name": "Selective qualification invalidation",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "High; QRE02, QRE09, QRE23, QRE27, QRE39–40; gate/input-level invalidation with independent proof."
+        },
+        {
+          "id": "QRE42",
+          "name": "Automatic partition recovery and worker provisioning",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Critical; QRE20, QRE22–25, QRE40–41; reviewed native recovery orchestration and safe provisioning."
+        },
+        {
+          "id": "QRE43",
+          "name": "Language-neutral composite qualification admission",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Critical; QRE20–21, QRE42; derive the exact language-native gate inventory from reviewed source plans."
+        },
+        {
+          "id": "QRE29",
+          "name": "Reviewed emulator environments",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed environment provenance and native device execution required."
+        },
+        {
+          "id": "DS01",
+          "name": "Preserve native child operation identity",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Native source complete; independent final package acceptance pending."
+        },
+        {
+          "id": "DS02",
+          "name": "Stage-specific fallback diagnostics",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Native source complete; additive native receipt fallback; old shared primary diagnostic unchanged pending DS04."
+        },
+        {
+          "id": "DS03",
+          "name": "Preserve more specific verified child refusals",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Native precedence and transport regression tests; independent shared reader and final package acceptance pending."
+        },
+        {
+          "id": "DS04",
+          "name": "End-to-end Launcher and Ordenator propagation",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Source promotion and private common runner candidate implemented; committed shared admission and full route qualification pending."
+        },
+        {
+          "id": "DS05",
+          "name": "Captured, live, TTY, detached and recovery regressions",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Final carrier route and negative controls."
+        },
+        {
+          "id": "DS06",
+          "name": "Final native qualification and delivery",
+          "implementation": "PARTIAL",
+          "acceptance": "PENDING",
+          "dependency": "Exact full-source, native package, final decision and independent termination gates pending."
+        },
+        {
+          "id": "EOR15-HF01",
+          "name": "Reviewed observer producer and existing-PR recovery",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Exact native recovery and owner proof; hosted CI/CI24 remain independent"
+        },
+        {
+          "id": "QRE30",
+          "name": "Instrumentation and visual reuse",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed device environment and independently verified evidence."
+        },
+        {
+          "id": "QRE31",
+          "name": "Performance qualification reuse",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed execution environment and measurements."
+        },
+        {
+          "id": "QRE32",
+          "name": "Qualification-aware scheduling",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Native impact planning and dependency evidence."
+        },
+        {
+          "id": "QRE33",
+          "name": "Evidence-aware policy transitions",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Reviewed policy transition identity and revocation."
+        },
+        {
+          "id": "QRE34",
+          "name": "Historical evidence adoption",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Independent historical enrollment and admission."
+        },
+        {
+          "id": "QRE44",
+          "name": "Qualification-aware cumulative publication",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "High; QRE08, QRE32–34, QRE38–39, QRE41–43; publish one reviewed cumulative head, reconcile required checks and CI24."
+        },
+        {
+          "id": "QRE35",
+          "name": "Reusable consumer integration",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Native reviewed consumer enrollment."
+        },
+        {
+          "id": "QRE45",
+          "name": "Historical test-skip reconciliation",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "High; QRE19–20, QRE24, QRE40, QRE42–43; classify and resolve skipped evidence without rewriting history."
+        },
+        {
+          "id": "QRE46",
+          "name": "Qualification performance telemetry",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "High; QRE11, QRE37, QRE42; durable per-test/environment timings, resource and reuse metrics."
+        },
+        {
+          "id": "QRE36",
+          "name": "Qualification cost optimization",
+          "implementation": "PLANNED",
+          "acceptance": "PENDING",
+          "dependency": "Measured verified execution and reuse evidence."
+        },
+        {
+          "id": "EOR15-HF02",
+          "name": "Scoped observer inventory and typed recovery refusals",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "DT-20261209-03 P1; full cumulative source and native package qualification, actual owner recovery and hosted CI24 independent."
+        },
+        {
+          "id": "QRE38-HF01-HF08",
+          "name": "QRE38 structured ledger and multi-roadmap orchestration corrective batch",
+          "implementation": "SOURCE_COMPLETE",
+          "acceptance": "PENDING",
+          "dependency": "Bounded two-lane partition admission and native publication locally exercised; larger waves and independent common/profile admission not claimed."
+        }
+      ],
+      "next": "QRE41",
+      "improvements": {
+        "state": "UPDATED",
+        "reason": "Record corrective source scope and retained qualification boundaries without claiming final delivery."
+      }
     }
   ]
 }
