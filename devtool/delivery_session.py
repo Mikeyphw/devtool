@@ -26,6 +26,12 @@ _SHA = re.compile(r"[0-9a-f]{40}\Z")
 _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 _OPERATIONS = frozenset({"push", "pr_create", "dispatch", "rerun", "pr_comment", "pr_labels", "commit_status", "pr_body_set", "pr_labels_replace", "pr_merge"})
 _MAX_RECORD = 512 * 1024
+# Separate complete global discovery from the repository/branch result roster.
+# Limits bound directory enumeration, validated journals and actual bytes read.
+_MAX_INVENTORY_ENTRIES = 65536
+_MAX_INVENTORY_JOURNALS = 16384
+_MAX_INVENTORY_BYTES = 256 * 1024 * 1024
+_MAX_MATCHING_SESSIONS = 4096
 _M8_CONFIRM_OPERATIONS = frozenset({"pr_comment", "pr_labels", "commit_status",
                                     "pr_body_set", "pr_labels_replace"})
 
@@ -126,20 +132,24 @@ def _write(path: Path, record: dict[str, Any]) -> None:
         # callbacks must not mutate its receipt after the source generation ends.
         from .xdg import state_roots
         folders = {path.parent, *(root/'delivery'/'sessions' for root in state_roots())}
-        count = 0
-        for folder in folders:
-            if not folder.exists() and not folder.is_symlink():
+        for candidate, saved in _inventory_records(folders):
+            if candidate == path:
                 continue
-            _directory(folder, create=False)
-            for candidate in folder.glob('*.json'):
-                count += 1
-                if count > 1024:
-                    raise DeliverySessionError('Reviewed successor session inventory exceeds bound', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
-                if candidate == path:
-                    continue
-                linked = _read(candidate).get('reviewed_predecessor')
-                if isinstance(linked, dict) and linked.get('session_id') == path.stem:
-                    raise DeliverySessionError('Historical predecessor journal is sealed by reviewed successor', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
+            linked = saved.get('reviewed_predecessor')
+            if isinstance(linked, dict) and linked.get('session_id') == path.stem:
+                raise DeliverySessionError('Historical predecessor journal is sealed by reviewed successor', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
+    _write_atomic_record(path, record)
+
+
+def _write_atomic_record(path: Path, record: dict[str, Any]) -> None:
+    """Persist a private checksummed record, without session lineage policy.
+
+    Callers outside the delivery-session schema (P16 selection campaigns)
+    validate their own record identity and hold their own directory lock.
+    Delivery-session updates must use _write to enforce successor sealing.
+    """
+    if path.is_symlink():
+        raise DeliverySessionError("Delivery journal is a symlink", code='DELIVERY_DELIVERY_JOURNAL_IS_A_SYMLINK')
     document = dict(record)
     document.pop("integrity_sha256", None)
     document["integrity_sha256"] = _digest(document)
@@ -166,7 +176,7 @@ def _write(path: Path, record: dict[str, Any]) -> None:
             os.unlink(temp)
 
 
-def _read(path: Path) -> dict[str, Any]:
+def _read(path: Path, *, byte_budget: list[int] | None = None) -> dict[str, Any]:
     if path.is_symlink():
         raise DeliverySessionError("Delivery journal is a symlink", code='DELIVERY_DELIVERY_JOURNAL_IS_A_SYMLINK')
     try:
@@ -178,7 +188,12 @@ def _read(path: Path) -> dict[str, Any]:
                 raise DeliverySessionError("Delivery journal is not a bounded regular file", code='DELIVERY_DELIVERY_JOURNAL_IS_NOT_A_BOUNDED_REGULAR_FILE')
             if os.name == "posix" and (meta.st_mode & 0o077 or meta.st_uid != os.geteuid() or meta.st_nlink != 1):
                 raise DeliverySessionError("Delivery journal permissions are not private", code='DELIVERY_DELIVERY_JOURNAL_PERMISSIONS_ARE_NOT_PRIVATE')
-            data = stream.read(_MAX_RECORD + 1)
+            if byte_budget is not None:
+                if meta.st_size > byte_budget[0]:
+                    raise DeliverySessionError('Delivery inventory byte budget exhausted', code='DELIVERY_INVENTORY_BYTE_BUDGET_EXHAUSTED')
+                byte_budget[0] -= meta.st_size
+            # Bound the actual read as well, including growth after fstat.
+            data = stream.read(meta.st_size + 1)
             after = os.fstat(stream.fileno())
             if len(data) != meta.st_size or (meta.st_size, meta.st_mtime_ns, meta.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
                 raise ValueError("Delivery journal changed during read")
@@ -599,37 +614,78 @@ def status(identity: str, *, state_root: Path | None = None, inspect_git: bool =
 
 
 
-def inventory(repo: Path, *, limit: int = 1024) -> list[dict[str, Any]]:
-    """Read-only canonical session inventory, scoped by repository and branch.
+def _inventory_records(folders):
+    """Stream the complete integrity-checked inventory, never a truncated prefix.
 
-    A moved checkout or a duplicate journal is evidence requiring reconciliation,
-    not an invitation to create a new session.
+    Callers must exhaust the iterator before granting authority. Unrelated
+    journals consume only global resource budgets, not a scoped result slot.
     """
-    from .xdg import state_roots
-    identity = _identity(repo, head=None, base='main')
-    found = []
-    seen = set()
-    scanned = 0
-    for directory in dict.fromkeys(root / 'delivery' / 'sessions' for root in state_roots()):
+    entries = scanned = 0
+    budget = [_MAX_INVENTORY_BYTES]
+    for directory in sorted(set(folders)):
         if not directory.exists() and not directory.is_symlink():
             continue
-        _directory(directory,create=False)
-        for path in sorted(directory.glob('*.json')):
-            scanned += 1
-            if scanned > limit:
-                raise DeliverySessionError('Delivery inventory exceeds bounded session count', code='DELIVERY_DELIVERY_INVENTORY_EXCEEDS_BOUNDED_SESSION_COUNT')
-            if not _HEX32.fullmatch(path.stem):
-                raise DeliverySessionError('Unexpected native session identity', code='DELIVERY_UNEXPECTED_NATIVE_SESSION_IDENTITY')
-            record = _read(path)
-            if record.get('repository','').casefold()!=identity['repository'].casefold() or record.get('head')!=identity['head']:
-                continue
-            if path.stem in seen:
-                raise DeliverySessionError('Conflicting canonical and legacy delivery journals', code='DELIVERY_CONFLICTING_CANONICAL_AND_LEGACY_DELIVERY_JOURNALS')
-            seen.add(path.stem)
-            row = _status_record(record)
-            if record.get('repo_root')!=identity['repo_root'] or record.get('git_dir')!=identity['git_dir']:
-                row['source_binding']='conflicting-worktree'; row['resumable']=False
-            found.append(row)
+        _directory(directory, create=False)
+        try:
+            with os.scandir(directory) as paths:
+                for entry in paths:
+                    entries += 1
+                    if entries > _MAX_INVENTORY_ENTRIES:
+                        raise DeliverySessionError('Delivery inventory directory entry budget exhausted', code='DELIVERY_INVENTORY_ENTRY_BUDGET_EXHAUSTED')
+                    if not entry.name.endswith('.json'):
+                        continue
+                    scanned += 1
+                    if scanned > _MAX_INVENTORY_JOURNALS:
+                        raise DeliverySessionError('Delivery inventory global journal budget exhausted', code='DELIVERY_INVENTORY_GLOBAL_BUDGET_EXHAUSTED')
+                    path = directory / entry.name
+                    if not _HEX32.fullmatch(path.stem):
+                        raise DeliverySessionError('Unexpected native session identity', code='DELIVERY_UNEXPECTED_NATIVE_SESSION_IDENTITY')
+                    yield path, _read(path, byte_budget=budget)
+        except OSError as exc:
+            raise DeliverySessionError('Delivery inventory directory scan unavailable', code='DELIVERY_INVENTORY_SCAN_UNAVAILABLE') from exc
+
+
+def _scoped_inventory_records(folders, repository: str, branch: str, *, limit: int):
+    if type(limit) is not int or not 1 <= limit <= _MAX_MATCHING_SESSIONS:
+        raise DeliverySessionError('Invalid matching-session limit', code='DELIVERY_INVENTORY_INVALID_MATCH_LIMIT')
+    seen = set()
+    duplicates = set()
+    found = {}
+    for path, record in _inventory_records(folders):
+        sid = path.stem
+        if sid in seen:
+            duplicates.add(sid)
+        seen.add(sid)
+        slug, head = record.get('repository'), record.get('head')
+        if not isinstance(slug, str) or not _REPO.fullmatch(slug) or not isinstance(head, str) or not head:
+            raise DeliverySessionError('Delivery journal scope invalid', code='DELIVERY_INVENTORY_JOURNAL_SCOPE_INVALID')
+        if slug.casefold() != repository.casefold() or head != branch:
+            continue
+        if sid in found:
+            raise DeliverySessionError('Conflicting canonical and legacy delivery journals', code='DELIVERY_CONFLICTING_CANONICAL_AND_LEGACY_DELIVERY_JOURNALS')
+        if len(found) >= limit:
+            raise DeliverySessionError('Delivery inventory exceeds bounded session count', code='DELIVERY_DELIVERY_INVENTORY_EXCEEDS_BOUNDED_SESSION_COUNT')
+        found[sid] = record
+    # A second copy of a matching ID is ambiguous even when its recorded scope
+    # differs. Do not allow a contradictory copy to disappear behind filtering.
+    if duplicates.intersection(found):
+        raise DeliverySessionError('Conflicting canonical and legacy delivery journals', code='DELIVERY_CONFLICTING_CANONICAL_AND_LEGACY_DELIVERY_JOURNALS')
+    return [found[sid] for sid in sorted(found)]
+
+
+def inventory(repo: Path, *, limit: int = _MAX_MATCHING_SESSIONS) -> list[dict[str, Any]]:
+    """Read-only complete session discovery scoped to repository and branch."""
+    from .xdg import state_roots
+    identity = _identity(repo, head=None, base='main')
+    records = _scoped_inventory_records(
+        (root / 'delivery' / 'sessions' for root in state_roots()),
+        identity['repository'], identity['head'], limit=limit)
+    found = []
+    for record in records:
+        row = _status_record(record)
+        if record.get('repo_root') != identity['repo_root'] or record.get('git_dir') != identity['git_dir']:
+            row['source_binding'] = 'conflicting-worktree'; row['resumable'] = False
+        found.append(row)
     return found
 
 def _m8_pending(record: Mapping[str, Any], operation: str, key: str,

@@ -183,6 +183,13 @@ _register(
     'refusal', None, 'after-reviewed-remediation')
 
 _register(
+    'HISTORY_CUMULATIVE_MILESTONE_ORDER '
+    'HISTORY_CUMULATIVE_TARGET_CHANGED '
+    'HISTORY_CUMULATIVE_DIRECT_PARENT_REQUIRED '
+    'HISTORY_CUMULATIVE_RECEIPT_REQUIRED '
+    'HISTORY_CUMULATIVE_RECEIPT_MISMATCH '
+    'HISTORY_CUMULATIVE_SESSION_UNRESOLVED '
+    'HISTORY_OWNER_ADOPTION_REFUSED '
     'HISTORY_HISTORIC_ANCESTRY_UNAVAILABLE_OR_EXCEEDS_BOUND '
     'HISTORY_HISTORIC_POSTIMAGE_ANCESTRY_AMBIGUOUS_OR_UNPROVEN '
     'HISTORY_HISTORIC_SOURCE_TREE_DIFFERS '
@@ -761,6 +768,9 @@ _register(
     'VALIDATION_DECLARED_UNITTEST_MODULE_DELETED_FROM_REVIEWED_POSTIMAGE '
     'VALIDATION_DUPLICATE_LOCAL_SELECTOR_REASON '
     'VALIDATION_EMPTY_CHANGED_SCOPE '
+    'VALIDATION_DURATION_REVIEW_REFUSED '
+    'VALIDATION_DURATION_REVIEW_REQUIRED '
+    'VALIDATION_DURATION_OPTIONAL_ROSTER_INVALID '
     'VALIDATION_EVERY_TARGETED_SELECTOR_REQUIRES_AN_EXPLICIT_BOUNDED_LOCAL_REASON '
     'VALIDATION_EXPLICIT_REVIEWED_MANDATORY_REGRESSION_ROSTER_REQUIRED '
     'VALIDATION_FORWARD_VALIDATION_CONTRACT_DIFFERS '
@@ -1170,6 +1180,41 @@ for _stage, _code in _CHILD_OPERATIONS.items():
     _register(_code, _stage,
               'Inspect the original native operation receipt and exit before retrying; do not replay.',
               'operational-failure', None, 'review-original-result')
+
+# DT-20261209-03: scope and resource refusals are actionable, fixed text.
+_register('DELIVERY_INVENTORY_GLOBAL_BUDGET_EXHAUSTED DELIVERY_INVENTORY_ENTRY_BUDGET_EXHAUSTED DELIVERY_INVENTORY_BYTE_BUDGET_EXHAUSTED',
+          'delivery-inventory', 'Review canonical and legacy inventory size with the maintainer; preserve all journals and use a reviewed bounded discovery repair.',
+          'refusal', None, 'after-reviewed-remediation')
+_register('DELIVERY_INVENTORY_INVALID_MATCH_LIMIT DELIVERY_INVENTORY_JOURNAL_SCOPE_INVALID DELIVERY_INVENTORY_SCAN_UNAVAILABLE',
+          'delivery-inventory', 'Inspect the requested scope and private canonical and legacy state roots; preserve original journals.',
+          'refusal', None, 'after-reviewed-remediation')
+_register('OBSERVER_NATIVE_EVIDENCE_UNAVAILABLE', 'observer-recovery',
+          'Inspect the original native RUN and session evidence through a read-only diagnostic; do not replay or retire.',
+          'refusal', None, 'after-reviewed-remediation')
+_register(
+    'OBSERVER_CI_SNAPSHOT_UNPROVEN '
+    'OBSERVER_COMPETING_RUN '
+    'OBSERVER_DISPATCH_BINDING_DRIFT '
+    'OBSERVER_EVENT_ROSTER_UNPROVEN '
+    'OBSERVER_LEGACY_COMMAND_UNPROVEN '
+    'OBSERVER_LEGACY_PRODUCER_UNPROVEN '
+    'OBSERVER_LEGACY_SESSION_AMBIGUOUS '
+    'OBSERVER_MUTATION_EVIDENCE_UNPROVEN '
+    'OBSERVER_MUTATION_INTENTS_UNPROVEN '
+    'OBSERVER_NON_OBSERVATION_CHANGED '
+    'OBSERVER_PR_OBSERVATION_UNPROVEN '
+    'OBSERVER_PR_UNPROVEN '
+    'OBSERVER_RUN_RELATED_EFFECT '
+    'OBSERVER_RUN_UNPROVEN '
+    'OBSERVER_SESSION_CREATED_AFTER_DISPATCH '
+    'OBSERVER_SESSION_ID_UNPROVEN '
+    'OBSERVER_SESSION_LOCATION_CHANGED '
+    'OBSERVER_SESSION_SOURCE_OR_INTENTS_UNPROVEN '
+    'OBSERVER_TIMESTAMP_UNPROVEN '
+    'OBSERVER_TYPED_BINDING_UNPROVEN '
+    , 'observer-recovery',
+          'Review the original RUN, producer, command and native session binding; do not replay or retire.',
+          'refusal', None, 'after-reviewed-remediation')
 
 SPECS = MappingProxyType(_SPECS)
 

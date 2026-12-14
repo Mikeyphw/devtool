@@ -15,6 +15,7 @@ import sys
 
 from . import launcher_v4_package as package
 from . import ci24_profiles as ci
+from . import launcher_v4_cost as cost
 from .native_source_identity import git_bytes
 from .native_repository import identity
 from .native_runtime_preflight import _git
@@ -116,7 +117,10 @@ def verify_dotcli_placement(root,source,repository,profile,payload,deleted,*,man
 
 def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget: int,
          dependencies: list[str]|None=None, targeted: bool=False,
-         reasons: dict[str,str]|None=None) -> dict:
+         reasons: dict[str,str]|None=None, optional: list[str]|None=None,
+         timing_review: bytes|None=None, timing_review_sha256: str|None=None,
+         termux_environment_sha256: str|None=None, time_budget_ms: int|None=None,
+         budget_exception: str|None=None) -> dict:
     package.token(base,package.GIT,'base');package.token(post,package.GIT,'post')
     actual=identity(root,clean=True)
     package.require(actual['source_sha']==post and _git(root,'rev-list','--parents','-n','1',post)==post+' '+base,
@@ -138,7 +142,8 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
         ci.bind(root,base,provider);ci.bind(root,post,provider)
     provider_id=package.DOTCLI_CI24_PROVIDER if dotcli else provider.id
     package.require(type(local_budget) is int and 1<=local_budget<=128,'local budget outside finite contract', code='VALIDATION_LOCAL_BUDGET_OUTSIDE_FINITE_CONTRACT')
-    package.require(isinstance(mandatory,list) and mandatory and len(mandatory)==len(set(mandatory)),
+    package.require(isinstance(mandatory,list) and mandatory and all(isinstance(n,str) for n in mandatory)
+                    and len(mandatory)==len(set(mandatory)),
                     'explicit reviewed mandatory regression roster required', code='VALIDATION_EXPLICIT_REVIEWED_MANDATORY_REGRESSION_ROSTER_REQUIRED')
     production_root='dotcli' if dotcli else 'devtool'
     rows=ci.tree_entries(root,post,production_root,'tests')
@@ -148,15 +153,33 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
         package.require(tests==set(prospective),'CI24 provider roster differs', code='VALIDATION_ROSTER_MISSING')
     changed=set(x.decode('utf-8') for x in git_bytes(root,'diff-tree','--no-commit-id','--no-renames','--name-only','-r','-z',base,post).split(b'\0') if x)
     package.require(bool(changed),'empty changed scope', code='VALIDATION_EMPTY_CHANGED_SCOPE')
+    duration_requested = any(v is not None for v in (optional, timing_review, timing_review_sha256,
+                                                        termux_environment_sha256, time_budget_ms, budget_exception))
+    package.require(not duration_requested or (targeted and timing_review is not None
+                    and timing_review_sha256 is not None and termux_environment_sha256 is not None),
+                    'duration planning requires targeted placement and independently pinned timing review and environment',
+                    code='VALIDATION_DURATION_REVIEW_REQUIRED')
+    cost_report = None
     if targeted:
-        package.require(isinstance(reasons,dict) and set(reasons)==set(mandatory)
+        optional = [] if optional is None else optional
+        package.require(isinstance(optional,list) and all(isinstance(n,str) for n in optional)
+                        and len(optional)<=1024 and len(optional)==len(set(optional)) and not set(mandatory)&set(optional),
+                        'optional selectors must be distinct from mandatory local selectors', code='VALIDATION_DURATION_OPTIONAL_ROSTER_INVALID')
+        candidates = set(mandatory)|set(optional)
+        package.require(isinstance(reasons,dict) and set(reasons)==candidates
                         and all(isinstance(v,str) and 0<len(v.strip())<=240
                                 and all(c.isprintable() for c in v) for v in reasons.values()),
                         'every targeted selector requires an explicit bounded local reason', code='VALIDATION_EVERY_TARGETED_SELECTOR_REQUIRES_AN_EXPLICIT_BOUNDED_LOCAL_REASON')
-        for selector in mandatory:
+        for selector in sorted(candidates):
             _review_node(root,post,selector,tests)
         local=set(mandatory)
         package.require(len(local)<=local_budget,'mandatory selectors exceed local budget; review, never drop them', code='VALIDATION_MANDATORY_SELECTORS_EXCEED_LOCAL_BUDGET_REVIEW_NEVER_DROP_THEM')
+        if duration_requested:
+            local, cost_report = cost.select(raw=timing_review, reviewed_sha256=timing_review_sha256,
+                repository=actual['repository'], base=base, post=post, tree=actual['source_tree'],
+                environment_sha256=termux_environment_sha256, mandatory=set(mandatory), optional=set(optional),
+                local_budget=local_budget, time_budget_ms=cost.DEFAULT_BUDGET_MS if time_budget_ms is None else time_budget_ms,
+                exception=budget_exception)
         # CI24 owns the complete module roster, including modules from which
         # a safety-critical node is selected locally. Budget is a ceiling, not
         # a quota. Never promote a whole module just because it changed.
@@ -192,6 +215,11 @@ def plan(root: Path, base: str, post: str, *, mandatory: list[str], local_budget
                       local_reasons={key:reasons[key] for key in sorted(local)},
                       hosted_workflow=provider.workflow_for('pull_request') if dotcli else provider.workflow_for(),
                       local_argv=validation['validation']['tests'][0]['command'])
+    if cost_report is not None:
+        result.update(selection_mode='duration-aware-targeted',
+                      selection_proxy='independently pinned reviewed duration upper bounds',
+                      duration_plan=cost_report,
+                      candidate_reasons={key:reasons[key] for key in sorted(candidates)})
     return result
 
 
@@ -202,11 +230,22 @@ def main(argv=None):
     p.add_argument('--dependency',action='append')
     p.add_argument('--targeted',action='store_true',help='Use only reviewed exact node selectors; CI24 retains full module coverage')
     p.add_argument('--local-reason',action='append',nargs=2,metavar=('SELECTOR','REASON'))
+    p.add_argument('--optional',action='append',help='Reviewed optional exact selector; may be placed in CI24')
+    p.add_argument('--timing-review',type=Path,help='Reviewed bounded Termux timing input JSON')
+    p.add_argument('--timing-review-sha256',help='Independent digest of the timing review')
+    p.add_argument('--termux-environment-sha256',help='Independent reviewed Termux environment identity')
+    p.add_argument('--time-budget-ms',type=int,help='Planning ceiling in milliseconds (default 60000); never a timeout')
+    p.add_argument('--budget-exception',help='Explicit reason to retain required local tests with unknown or excessive cost')
     a=p.parse_args(argv)
     try:
         reasons=dict(a.local_reason) if a.local_reason is not None else None
         package.require(a.local_reason is None or len(reasons)==len(a.local_reason),'duplicate local selector reason', code='VALIDATION_DUPLICATE_LOCAL_SELECTOR_REASON')
-        print(json.dumps(plan(a.repo,a.base,a.post,mandatory=a.mandatory,local_budget=a.local_budget,dependencies=a.dependency,targeted=a.targeted,reasons=reasons),sort_keys=True))
+        timing = cost.read_review(a.timing_review,a.timing_review_sha256) if a.timing_review is not None else None
+        print(json.dumps(plan(a.repo,a.base,a.post,mandatory=a.mandatory,local_budget=a.local_budget,
+            dependencies=a.dependency,targeted=a.targeted,reasons=reasons,optional=a.optional,
+            timing_review=timing,timing_review_sha256=a.timing_review_sha256,
+            termux_environment_sha256=a.termux_environment_sha256,time_budget_ms=a.time_budget_ms,
+            budget_exception=a.budget_exception),sort_keys=True))
         return 0
     except (OSError,ValueError,RuntimeError,KeyError,TypeError) as e:
         print('TEST_PLACEMENT_REFUSED: '+str(e),file=sys.stderr);return 2

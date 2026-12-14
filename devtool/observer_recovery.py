@@ -16,6 +16,7 @@ import subprocess
 from . import delivery_session as ds
 from .execution_identity import command_digest, validate as validate_identity
 from .native_repository import identity
+from .native_refusal import ClassifiedRefusal
 from .preallocation_recovery import _no_other_effects
 
 SCHEMA = 'devtool.ci-observer-dispatch.v1'
@@ -52,13 +53,13 @@ REVIEWED_LEGACY = {
 }
 
 
-class ObserverRefusal(ValueError):
+class ObserverRefusal(ClassifiedRefusal, ValueError):
     pass
 
 
 def need(condition, code):
     if not condition:
-        raise ObserverRefusal(code)
+        raise ObserverRefusal(code, code=code)
 
 
 def digest(value):
@@ -203,12 +204,12 @@ def _legacy_session(repo, row):
     try:
         data = validate_identity({k: v for k, v in value.items() if k not in ('command_sha256', 'native_stage')})
     except (ValueError, TypeError, KeyError) as exc:
-        raise ObserverRefusal('OBSERVER_LEGACY_PRODUCER_UNPROVEN') from exc
+        raise ObserverRefusal('OBSERVER_LEGACY_PRODUCER_UNPROVEN', code='OBSERVER_LEGACY_PRODUCER_UNPROVEN') from exc
     need(value.get('native_stage') == 'native-source-bound-ci' and 'launcher_invocation_id' in data
          and REVIEWED_LEGACY.get(data.get('runtime_commit')) == (data.get('runtime_tree'), data.get('cli_sha256'))
          and isinstance(value.get('command_sha256'), str) and HEX64.fullmatch(value['command_sha256']),
          'OBSERVER_LEGACY_PRODUCER_UNPROVEN')
-    sessions = ds.inventory(repo, limit=128)
+    sessions = ds.inventory(repo)
     current = identity(repo, clean=True)
     candidates = [s for s in sessions if s.get('head_sha') == current['source_sha']]
     need(len(candidates) == 1 and candidates[0].get('repo_root') == str(repo), 'OBSERVER_LEGACY_SESSION_AMBIGUOUS')
@@ -219,7 +220,7 @@ def _legacy_session(repo, row):
             argv = prefix + ['--checks', str(checks), '--interval', str(interval)]
             if semantic(argv) == row['operation_id'] and command_digest(argv) == value['command_sha256']:
                 return sid, data['runtime_commit']
-    raise ObserverRefusal('OBSERVER_LEGACY_COMMAND_UNPROVEN')
+    raise ObserverRefusal('OBSERVER_LEGACY_COMMAND_UNPROVEN', code='OBSERVER_LEGACY_COMMAND_UNPROVEN')
 
 
 def observe(repo, catalog, row):

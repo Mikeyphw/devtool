@@ -196,3 +196,31 @@ def test_new_source_cannot_reuse_old_campaign(fixture):
     with pytest.raises(p16.SelectionRefusal,match='EXACT_NEXT_PHASE'):
         p16.campaign(root,new,'restored',state=state)
     assert old.read_bytes()==raw
+
+
+def test_p16_campaign_writes_are_not_delivery_session_inventory(fixture, monkeypatch):
+    """A 64-hex P16 campaign receipt is not a 32-hex delivery session."""
+    from devtool import delivery_session as ds
+
+    root, pins, transport, state = fixture
+    original_scan = ds._inventory_records
+    scans = []
+
+    def track(folders):
+        scans.append(tuple(folders))
+        return original_scan(folders)
+
+    monkeypatch.setattr(ds, '_inventory_records', track)
+    baseline = p16.campaign(root, pins, 'baseline', state=state)
+    path = Path(baseline['receipt'])
+    other = state / ('f' * 64 + '.json')
+    other.write_bytes(path.read_bytes())
+    other.chmod(0o600)
+    before = other.read_bytes()
+    transport.removed = True
+    p16.campaign(root, pins, 'denied', state=state)
+    transport.removed = False
+    restored = p16.campaign(root, pins, 'restored', state=state)
+    assert restored['selection_revocation_qualified'] is True
+    assert other.read_bytes() == before
+    assert scans == []

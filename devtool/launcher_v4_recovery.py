@@ -94,7 +94,11 @@ def recover_package(repo: Path, manifest: dict, payload: dict[str,bytes], post_t
                 'native recovery result differs', code='RECOVERY_RESULT_MISMATCH')
         return {**result,'run_id':rid,'next_action':'apply','replay_authorized':False}
     if observed.get('observer_refusal_code'):
-        require(False, 'native observer evidence remains unproven', code='RECOVERY_OBSERVER_EVIDENCE_UNPROVEN')
+        from .native_refusal import verified_projection
+        diagnostic = verified_projection(observed.get('observer_diagnostic'))
+        code = (diagnostic['code'] if diagnostic and diagnostic['code'] == observed['observer_refusal_code']
+                else 'RECOVERY_OBSERVER_EVIDENCE_UNPROVEN')
+        require(False, 'native observer evidence remains unproven', code=code)
     require(observed['owner']=='dead' and row.get('command_id')=='apply' and row.get('repo_root')==str(repo)
             and not observed['relations'],'foreign or live native RUN', code='RECOVERY_RUN_OWNERSHIP_UNPROVEN')
     archive,digest,meta=_scaffold_for_run(repo,manifest,payload,observed['operation_id'])

@@ -315,13 +315,15 @@ def _plan(repo: Path, catalog: RunCatalog, run_id: str, *, preallocation: dict |
                 classification = "native_transaction_or_session_review"
             elif (row.get('command_id') == 'delivery' and row.get('dispatch_state') == 'dispatched'
                   and recovery.get('read_only') is True and recovery.get('life', {}).get('catalog') == 'read_only'):
-                from .observer_recovery import observe, ObserverRefusal
+                from .observer_recovery import observe
+                from .native_refusal import typed_projection
                 try:
                     observer_effect = observe(repo, catalog, row)
-                except ObserverRefusal as exc:
-                    observer_refusal = str(exc)
-                except (OSError, ValueError, RuntimeError, TypeError, KeyError, AttributeError, OverflowError, subprocess.SubprocessError):
-                    observer_refusal = 'OBSERVER_NATIVE_EVIDENCE_UNAVAILABLE'
+                except Exception as exc:
+                    # Read-only evidence boundary: a classified origin survives;
+                    # arbitrary exception text never becomes a refusal code.
+                    diagnostic = typed_projection(exc)
+                    observer_refusal = diagnostic['code'] if diagnostic else 'OBSERVER_NATIVE_EVIDENCE_UNAVAILABLE'
                 else:
                     classification = 'verified_interrupted_ci_observer'
             elif preallocation is not None and row.get('dispatch_state') == 'dispatched':
@@ -344,6 +346,9 @@ def _plan(repo: Path, catalog: RunCatalog, run_id: str, *, preallocation: dict |
               "replay_authorized": False}
     if observer_effect is not None or observer_refusal is not None:
         result.update(observer_proof=observer_effect, observer_refusal_code=observer_refusal)
+        if observer_refusal:
+            from .native_refusal import describe
+            result['observer_diagnostic'] = describe(observer_refusal)
     if preallocation is not None:
         result.update(preallocation_proof=preallocation_effect, refusal_code=refusal)
     result["plan_sha256"] = _digest(result)

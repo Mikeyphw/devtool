@@ -57,24 +57,13 @@ def _journal_rows(repo, binding, folders):
     """Validate a single linear immutable source generation chain, not just a head."""
     current = ds._identity(repo, head=binding['branch'], base=binding['base_branch'])
     rows = {}
-    count = 0
-    for folder in folders:
-        if not folder.exists() and not folder.is_symlink():
-            continue
-        ds._directory(folder, create=False)
-        for path in sorted(folder.glob('*.json')):
-            count += 1
-            p.require(count <= 1024, 'reviewed successor session inventory exceeds bound', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
-            row = ds._read(path)
-            if row['repository'].casefold() != binding['repository'].casefold() or row['head'] != binding['branch']:
-                continue
-            p.require(row['id'] not in rows, 'ambiguous reviewed successor session identity', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
-            p.require(row['repo_root'] == current['repo_root'] and row['git_dir'] == current['git_dir']
-                      and row['base'] == binding['base_branch']
-                      and all(str(row.get(k, '')).casefold() == binding['repository'].casefold()
-                              for k in ('head_repository', 'base_repository')),
-                      'reviewed successor session worktree or repository differs', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
-            rows[row['id']] = row
+    for row in ds._scoped_inventory_records(folders, binding['repository'], binding['branch'], limit=128):
+        p.require(row['repo_root'] == current['repo_root'] and row['git_dir'] == current['git_dir']
+                  and row['base'] == binding['base_branch']
+                  and all(str(row.get(k, '')).casefold() == binding['repository'].casefold()
+                          for k in ('head_repository', 'base_repository')),
+                  'reviewed successor session worktree or repository differs', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')
+        rows[row['id']] = row
     if not rows:
         return None
     p.require(len(rows) <= 128, 'reviewed successor lineage exceeds bound', code='REVIEWED_SUCCESSOR_RECONCILIATION_REQUIRED')

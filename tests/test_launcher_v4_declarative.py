@@ -118,7 +118,8 @@ def runtime(tmp_path_factory):
     # arbitrary untracked files or silently omit required native interfaces.
     added_modules=('launcher_v4_author','launcher_v4_recovery','launcher_v4_migrate',
                    'launcher_v4_lifecycle','launcher_v4_lifecycle_graph','launcher_v4_plan','ci24_profiles','ci24_hooklab','native_lifecycle_events',
-                   'launcher_v4_failure',
+                   'launcher_v4_failure', 'launcher_v4_cost', 'launcher_v4_cumulative',
+                   'launcher_v4_owner_adoption',
                    # EOR modules are present in an applied overlay before its
                    # native commit, but not yet listed in the preimage index.
                    'ci24_receipts','delivery_merge_after_ci','execution_identity',

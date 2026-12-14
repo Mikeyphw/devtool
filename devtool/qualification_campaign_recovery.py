@@ -23,6 +23,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from devtool import local_source_qualification as q
+from devtool import qualification_dependency_preflight as dependency
 
 SCHEMA = 'devtool.local-source-recovery.v1'
 REVIEW = 'devtool.local-source-recovery-review.v1'
@@ -59,9 +60,17 @@ def absolute(value):
 
 def preflight_model(spec, spec_pin):
     pinned(spec, spec_pin)
-    q.require(isinstance(spec, dict) and set(spec) == {'schema', 'runner_sha256',
-              'python_aliases', 'modules', 'module_cli', 'tools', 'review_sha256'} and spec['schema'] == PREFLIGHT and
-              spec['runner_sha256'] == q.file_hash(RUNNER)[0], 'INVALID_PREFLIGHT_REVIEW')
+    q.require(isinstance(spec, dict), 'INVALID_PREFLIGHT_REVIEW')
+    if spec.get('schema') == dependency.SCHEMA:
+        q.require(set(spec) == {'schema', 'runner_sha256', 'dependency_sha256', 'review_sha256', 'python_aliases', 'roster'},
+                  'INVALID_PREFLIGHT_REVIEW')
+        q.require(spec['dependency_sha256'] == q.file_hash(Path(dependency.__file__))[0],
+                  'PREFLIGHT_DEPENDENCY_RUNNER_CHANGED')
+        spec = dependency.normalize(spec)
+    else:
+        q.require(set(spec) == {'schema', 'runner_sha256', 'python_aliases', 'modules', 'module_cli',
+                  'tools', 'review_sha256'} and spec.get('schema') == PREFLIGHT, 'INVALID_PREFLIGHT_REVIEW')
+    q.require(spec['runner_sha256'] == q.file_hash(RUNNER)[0], 'INVALID_PREFLIGHT_REVIEW')
     for name in ('python_aliases', 'modules', 'module_cli', 'tools'):
         values = spec[name]
         q.require(isinstance(values, list) and len(values) <= 128 and
@@ -71,6 +80,7 @@ def preflight_model(spec, spec_pin):
               'pytest' in spec['modules'] and 'pytest' in spec['module_cli'] and
               set(spec['module_cli']) <= set(spec['modules']) and 'git' in spec['tools'],
               'PREFLIGHT_REQUIRED_CAPABILITIES_MISSING')
+    return spec
 
 
 PROBE = '''import importlib, importlib.metadata, json, os, signal, sys, sysconfig
@@ -95,16 +105,32 @@ while True: signal.pause()
 
 def preflight(repo, review, spec, spec_pin):
     """Exercise the actual subprocess resolution and signal path before collection."""
-    q.agent_only(); q.review_model(review); preflight_model(spec, spec_pin)
+    q.agent_only(); q.review_model(review); spec = preflight_model(spec, spec_pin)
     q.require(spec['review_sha256'] == pin(review), 'PREFLIGHT_SOURCE_REVIEW_MISMATCH')
     env_identity = q.current_environment(review)
     repo = Path(repo).resolve(strict=True)
-    q.source(repo, review, env_identity['env'])
+    tracked = q.source(repo, review, env_identity['env'])
+    reviewed_dependencies = spec['schema'] == dependency.SCHEMA
+    if reviewed_dependencies:
+        dependency.bind_roster(spec, tracked)
+    dependency_receipt = None
     with tempfile.TemporaryDirectory(prefix='qre25-preflight-') as name:
         Path(name).chmod(0o700)
         root = q.private(Path(name))
         env = q.isolated_env(review['path'], root)
         env['PYTHONPATH'] = str(repo)
+        if reviewed_dependencies:
+            dependency_receipt = dependency.child_checks(repo, review, spec, env)
+            executable = root / 'execution-probe'
+            executable.write_bytes(b'#!/bin/sh\nexit 0\n')
+            executable.chmod(0o700)
+            try:
+                ran = subprocess.run([str(executable)], cwd=root, env=env, capture_output=True,
+                                     timeout=10, check=False)
+                q.require(ran.returncode == 0, 'PREFLIGHT_TEMP_EXECUTION_FAILED')
+            except (OSError, subprocess.SubprocessError):
+                raise q.Refusal('PREFLIGHT_TEMP_EXECUTION_FAILED') from None
+            dependency_receipt['temporary_execution'] = True
         def probe(exe, isolated):
             argv = [exe, *(['-I'] if isolated else []), '-B', '-c', PROBE, *spec['modules']]
             result = subprocess.run(argv, cwd=repo, env=env, capture_output=True,
@@ -150,7 +176,8 @@ def preflight(repo, review, spec, spec_pin):
         for tool in spec['tools']:
             path = shutil.which(tool, path=env['PATH'])
             q.require(path is not None, 'PREFLIGHT_EXECUTABLE_MISSING')
-            res = subprocess.run([path, '--version'], env=env, cwd=root, capture_output=True,
+            version_args = dependency.TOOL_ARGV[tool] if reviewed_dependencies else ('--version',)
+            res = subprocess.run([path, *version_args], env=env, cwd=root, capture_output=True,
                                  timeout=30, check=False, umask=0o022)
             q.require(res.returncode == 0, 'PREFLIGHT_EXECUTABLE_FAILED')
             tools[tool] = {'path': path, 'sha256': q.file_hash(Path(path))[0],
@@ -179,7 +206,8 @@ def preflight(repo, review, spec, spec_pin):
     return {'schema': PREFLIGHT, 'status': 'PREFLIGHT_PASS', 'review_sha256': spec_pin,
             'environment_sha256': review['environment_sha256'], 'interpreter': direct,
             'isolated_interpreter': isolated, 'children': children, 'tools': tools, 'module_cli': module_cli,
-            'signals': signals, 'source_admitted': False}
+            'signals': signals, 'source_admitted': False,
+            **({'dependency_preflight': dependency_receipt} if reviewed_dependencies else {})}
 
 
 def historical_plan(root, origin, observer, review_pin, plan_pin, tracked):
@@ -711,12 +739,32 @@ def controller_lock(store):
         yield
 
 
+def reviewed_worker_options(repo, root, review, review_pin, plan_pin, spec, spec_pin):
+    if spec['schema'] != dependency.SCHEMA:
+        return {}
+    plan = q.load_plan(repo, root, review, review_pin, plan_pin)
+    dependency.bind_collection(spec, plan)
+    dependency.verify_worker_receipt(q.load(root / 'collection' / 'receipt.json'), spec, spec_pin, review,
+                                     root / 'collection' / 'checkout')
+    # The new review cannot silently adopt earlier evidence without its exact
+    # worker probe. Recovery across preflight revisions needs independent review.
+    for index in range(1, len(plan['groups']) + 1):
+        for attempt in q.attempt_roster(root / f'partition-{index:03d}'):
+            receipt = attempt / 'receipt.json'
+            if receipt.is_file():
+                dependency.verify_worker_receipt(q.load(receipt), spec, spec_pin, review, attempt / 'checkout')
+    return {'worker_preflight': dependency.worker_check(spec, spec_pin)}
+
+
 def run(repo, root, store, review, review_pin, plan_pin, spec, spec_pin, preflight_spec, preflight_pin,
         *, only=None, retry=False, retry_review=None):
     q.agent_only(); q.require(spec['preflight_sha256'] == preflight_pin, 'PREFLIGHT_REVIEW_PIN_MISMATCH')
     store = q.private(store)
     with controller_lock(store):
         pre = preflight(repo, review, preflight_spec, preflight_pin)
+        worker_options = reviewed_worker_options(repo, root, review, review_pin, plan_pin, preflight_spec, preflight_pin)
+        if worker_options:
+            q.require(not spec['checkpoint_pins'], 'PREFLIGHT_REVIEWED_CHECKPOINT_ADMISSION_REQUIRED')
         state = reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin)
         q.require(only is None or type(only) is int and 1 <= only <= len(state['partitions']), 'UNKNOWN_PARTITION')
         q.require(retry_review is None or retry and only == retry_review.get('partition'), 'RETRY_REVIEW_SCOPE_REQUIRED')
@@ -730,24 +778,29 @@ def run(repo, root, store, review, review_pin, plan_pin, spec, spec_pin, preflig
                 continue
             try:
                 q.run(repo, root, review, review_pin, plan_pin, retry=retry, only=i,
-                      retry_review=retry_review if only == i else None)
+                      retry_review=retry_review if only == i else None, **worker_options)
             finally:
                 # Persist each attempt, including a terminal refusal or
                 # interruption. Never overwrite a predecessor checkpoint.
                 checkpoints.append(checkpoint(repo, root, store, review, review_pin, plan_pin))
         result = reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin)
+        if worker_options:
+            reviewed_worker_options(repo, root, review, review_pin, plan_pin, preflight_spec, preflight_pin)
         return {**result, 'preflight': pre, 'checkpoints': checkpoints}
 
 
 def verify(repo, root, store, review, review_pin, plan_pin, spec, spec_pin, preflight_spec, preflight_pin):
     q.require(spec['preflight_sha256'] == preflight_pin, 'PREFLIGHT_REVIEW_PIN_MISMATCH')
     pre = preflight(repo, review, preflight_spec, preflight_pin)
+    worker_options = reviewed_worker_options(repo, root, review, review_pin, plan_pin, preflight_spec, preflight_pin)
+    if worker_options:
+        q.require(not spec['checkpoint_pins'], 'PREFLIGHT_REVIEWED_CHECKPOINT_ADMISSION_REQUIRED')
     admitted = admission(q.private(store), plan_pin)
     q.require(admitted is not None and admitted['review_sha256'] == spec_pin, 'RECOVERY_ADMISSION_REQUIRED')
     # Independent full collection (not execution) plus v1 evidence validation.
     # Its incomplete status is retained; only the independently reviewed union
     # can be complete. No native or shared qualifier result is rewritten.
-    current = q.verify(repo, root, review, review_pin, plan_pin)
+    current = q.verify(repo, root, review, review_pin, plan_pin, **worker_options)
     result = reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin)
     return {**result, 'current_epoch': current, 'preflight': pre}
 
@@ -789,7 +842,11 @@ def main(argv=None):
             result = preflight(args.repo, review, ps, args.preflight_review_sha256)
         elif args.action == 'plan':
             pre = preflight(args.repo, review, ps, args.preflight_review_sha256)
-            result = {**q.create_plan(args.repo, args.output, review, args.review_sha256), 'preflight': pre}
+            options = ({'worker_preflight': dependency.worker_check(ps, args.preflight_review_sha256)}
+                       if ps['schema'] == dependency.SCHEMA else {})
+            result = {**q.create_plan(args.repo, args.output, review, args.review_sha256, **options), 'preflight': pre}
+            if ps['schema'] == dependency.SCHEMA:
+                dependency.bind_collection(ps, q.load(args.output / 'plan.json', result['plan_sha256']))
         elif args.action == 'checkpoint':
             result = checkpoint(args.repo, args.output, args.store, review, args.review_sha256, args.plan_sha256)
         elif args.action == 'export':
