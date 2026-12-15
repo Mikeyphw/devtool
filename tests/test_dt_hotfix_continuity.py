@@ -31,13 +31,30 @@ def existing(tmp_path):
     return repo,state,rec,key,old,head,original['intent_id']
 
 
+def _recovery_probe(record, base, head_observations, probes):
+    """Observe the provider base separately from the changing feature ref."""
+    def probe(root, branch):
+        assert Path(root) == Path(record['repo_root'])
+        probes.append(branch)
+        if branch == record['base']:
+            return base
+        assert branch == record['head']
+        return next(head_observations)
+    return probe
+
+
+def _assert_recovery_probes(record, probes):
+    assert probes == [record['head'], record['head'], record['base'], record['head']]
+
+
 def test_completed_reconciliation_allows_followup_pr_intent(existing):
     root,state,record,key,old,head,prior=existing
-    seq=iter([old,old,head]);writes=[]
-    out=d.push(record['id'],yes=True,state_root=state,remote_probe=lambda *_:next(seq),
+    seq=iter([old,old,head]);writes=[];probes=[]
+    out=d.push(record['id'],yes=True,state_root=state,remote_probe=_recovery_probe(record,old,seq,probes),
                git_push=lambda *_:writes.append('push') or 0,recovery_intent_id=prior,
                prior_process_finished=True)
     assert out['state']=='PUSH_VERIFIED' and writes==['push']
+    _assert_recovery_probes(record,probes)
     status=s.status(record['id'],state_root=state)
     assert status['resumable'] is True
     assert [x['state'] for x in status['intents']]==['reconciled_no_remote_change','confirmed']
@@ -50,12 +67,13 @@ def test_completed_reconciliation_allows_followup_pr_intent(existing):
 
 def test_unknown_attempt_does_not_replay_or_claim_terminal(existing):
     root,state,rec,key,old,head,prior=existing
-    seq=iter([old,old,old]);writes=[]
+    seq=iter([old,old,old]);writes=[];probes=[]
     with pytest.raises(s.DeliverySessionError,match='Push outcome uncertain'):
-        d.push(rec['id'],yes=True,state_root=state,remote_probe=lambda *_:next(seq),
+        d.push(rec['id'],yes=True,state_root=state,remote_probe=_recovery_probe(rec,old,seq,probes),
                git_push=lambda *_:writes.append('one') or SimpleNamespace(returncode=1,stderr='non-fast-forward',stdout=''),
                recovery_intent_id=prior,prior_process_finished=True)
     assert writes==['one']
+    _assert_recovery_probes(rec,probes)
     status=s.status(rec['id'],state_root=state)
     assert status['resumable'] is False
     assert [x['state'] for x in status['intents']]==['reconciled_no_remote_change','unresolved']
@@ -108,11 +126,12 @@ def test_duplicate_diagnostic_is_refused(existing):
 
 def test_diagnostic_never_persists_secret(existing):
     root,state,rec,key,old,head,prior=existing
-    seq=iter([old,old,old]);secret='ghp_verysecret'
+    seq=iter([old,old,old]);secret='ghp_verysecret';probes=[]
     with pytest.raises(s.DeliverySessionError,match='GIT_WORKFLOW_PERMISSION_REJECTED'):
-        d.push(rec['id'],yes=True,state_root=state,remote_probe=lambda *_:next(seq),
+        d.push(rec['id'],yes=True,state_root=state,remote_probe=_recovery_probe(rec,old,seq,probes),
                git_push=lambda *_:SimpleNamespace(returncode=1,stderr='workflow permission '+secret,stdout=''),
                recovery_intent_id=prior,prior_process_finished=True)
+    _assert_recovery_probes(rec,probes)
     raw=(state/(rec['id']+'.json')).read_text()
     assert secret not in raw
     assert 'GIT_WORKFLOW_PERMISSION_REJECTED' in raw
@@ -159,3 +178,15 @@ def test_generic_source_has_no_pinned_old_qg01_exception():
     assert '038f9f9beade4bda9715979c79fdb699226b226b' not in src
     assert 'resume_pretransport_guard_push_intent' not in src
     assert 'pretransport_guard_refusal' not in inspect.getsource(delivery_github)
+
+
+def test_unexpected_publication_base_observation_has_typed_refusal(existing):
+    from devtool.native_refusal import typed_projection
+    root,state,rec,key,old,head,prior=existing
+    journal=state/(rec['id']+'.json')
+    before=journal.read_bytes()
+    with pytest.raises(s.DeliverySessionError,match='Unexpected publication base observation') as err:
+        s.record_intent(rec['id'],'dispatch','invalid-publication-base',approved=True,
+                        state_root=state,publication_base_sha=old)
+    assert typed_projection(err.value)['code']=='DELIVERY_INVALID_DELIVERY_OPERATION_IDENTITY'
+    assert journal.read_bytes()==before

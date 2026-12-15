@@ -802,7 +802,8 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
             current["repository"] != record["repository"]):
             raise DeliverySessionError("Source drift: refusing to create a mutation intent", code='DELIVERY_SOURCE_DRIFT_REFUSING_TO_CREATE_A_MUTATION_INTENT')
         if publication_base_sha is not None and operation not in ('push', 'pr_create', 'pr_merge'):
-            raise DeliverySessionError('Unexpected publication base observation')
+            raise DeliverySessionError('Unexpected publication base observation',
+                                       code='DELIVERY_INVALID_DELIVERY_OPERATION_IDENTITY')
         if operation in ('push', 'pr_create', 'pr_merge'):
             # The remote gate supplies its freshly observed exact base; the
             # journal independently rechecks the object, not just a verdict.

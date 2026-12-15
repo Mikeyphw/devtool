@@ -86,10 +86,10 @@ def test_failed_successor_recovers_without_replay(registered, runtime, monkeypat
     assert campaign.inspect_lane_campaign(cid)['state'] == prior
     original = execution.os.replace
     with monkeypatch.context() as patch:
-        def interrupted(src, dst):
+        def interrupted(src, dst, **kwargs):
             if src == execution._pending(cid):
                 raise OSError('interrupted before archive')
-            return original(src, dst)
+            return original(src, dst, **kwargs)
         patch.setattr(execution.os, 'replace', interrupted)
         with pytest.raises(OSError, match='interrupted before archive'):
             campaign.reconcile_lane_execution(cid, intent_sha256=intent['digest'], package_path=bad, approved=True)

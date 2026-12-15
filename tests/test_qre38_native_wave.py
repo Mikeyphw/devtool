@@ -99,10 +99,10 @@ def test_native_wave_independent_rollback_and_archive_recovery(wave_case, monkey
         campaign.dispatch_lane_wave(cid,spec=spec,plan_sha256=plan['digest'],approved=False)
     assert not execution._pending(cid).exists()
     original=wave.os.replace
-    def interrupt_archive(src,dst):
+    def interrupt_archive(src,dst, **kwargs):
         if str(dst).split('/')[-1].startswith('lane-execution-wave-'):
             raise OSError('simulated interruption before terminal wave archive')
-        return original(src,dst)
+        return original(src,dst, **kwargs)
     monkeypatch.setattr(wave.os,'replace',interrupt_archive)
     with pytest.raises(OSError,match='simulated interruption'):
         campaign.dispatch_lane_wave(cid,spec=spec,plan_sha256=plan['digest'],approved=True)

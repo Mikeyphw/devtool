@@ -191,10 +191,10 @@ def test_real_native_dispatch_and_checkpoint(registered, runtime, monkeypatch, i
             campaign.dispatch_lane_execution('native-campaign', **args)
         original = execution.os.replace
         with monkeypatch.context() as patch:
-            def interrupted_archive(src, dst):
+            def interrupted_archive(src, dst, **kwargs):
                 if src == execution._pending('native-campaign'):
                     raise OSError('interrupted after checkpoint')
-                return original(src, dst)
+                return original(src, dst, **kwargs)
             patch.setattr(execution.os, 'replace', interrupted_archive)
             with pytest.raises(OSError, match='interrupted after checkpoint'):
                 campaign.reconcile_lane_execution('native-campaign', intent_sha256=intent['digest'], package_path=archive, approved=True)
