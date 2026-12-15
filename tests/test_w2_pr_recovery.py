@@ -4,7 +4,6 @@ import subprocess
 from urllib.parse import parse_qs, urlparse
 import pytest
 from devtool import delivery_github as g, delivery_session as s
-BASE='b'*40
 
 def git(repo,*args):
     return subprocess.check_output(['git','-C',str(repo),*args],text=True).strip()
@@ -12,14 +11,15 @@ def git(repo,*args):
 @pytest.fixture
 def recovery(tmp_path,monkeypatch):
     repo=tmp_path/'repo';repo.mkdir();git(repo,'init','-b','main');git(repo,'config','user.name','Fixture');git(repo,'config','user.email','fixture@example.invalid');(repo/'a').write_text('base');git(repo,'add','.');git(repo,'commit','-m','base');git(repo,'switch','-c','feature/recovery');git(repo,'remote','add','origin','https://github.com/Owner/repo.git')
-    root=tmp_path/'sessions';item=s.start(repo,state_root=root,base_sha=BASE)
+    base=git(repo,'rev-parse','main');root=tmp_path/'sessions';item=s.start(repo,state_root=root,base_sha=base)
     sid=item['id'];sha=item['head_sha']
     class Provider:
         _token='fixture'
-        posts=0;reads=0;outcome='uncertain';rows=[];base=BASE
+        posts=0;reads=0;outcome='uncertain';rows=[]
+        base=item['base_sha']
         def _get(self,path):return {'commit':{'sha':self.base if path.endswith('/main') else sha}}
         def row(self,state='open'):
-            return {'number':1,'state':state,'head':{'sha':sha,'ref':item['head'],'label':'Owner:'+item['head'],'repo':{'full_name':'Owner/repo'}},'base':{'sha':BASE,'ref':'main','repo':{'full_name':'Owner/repo'}}}
+            return {'number':1,'state':state,'head':{'sha':sha,'ref':item['head'],'label':'Owner:'+item['head'],'repo':{'full_name':'Owner/repo'}},'base':{'sha':item['base_sha'],'ref':'main','repo':{'full_name':'Owner/repo'}}}
         def request(self,client,method,path,payload=None):
             if method=='GET':
                 scope=parse_qs(urlparse(path).query)['state'][0]

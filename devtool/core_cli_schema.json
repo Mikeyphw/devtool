@@ -7820,6 +7820,450 @@
         "cli.option.credentials.postrecreate.previous_repository_id.credential_previous_repo_id"
       ],
       "stable_id": "cli.command.credentials.postrecreate"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "roadmap-plan"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Inspect the exact committed milestone ledger and advisory dependency plan",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.roadmap-plan.help",
+        "cli.option.git.campaign.roadmap-plan.source_commit",
+        "cli.option.git.campaign.roadmap-plan.json"
+      ],
+      "stable_id": "cli.command.git.campaign.roadmap-plan"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "lane-plan"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Inspect same-repository lane registration without writing state",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.lane-plan.help",
+        "cli.option.git.campaign.lane-plan.lanes_file",
+        "cli.option.git.campaign.lane-plan.json"
+      ],
+      "stable_id": "cli.command.git.campaign.lane-plan"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "lane-start"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Register reviewed lanes and private generation refs; requires --yes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.lane-start.help",
+        "cli.option.git.campaign.lane-start.lanes_file",
+        "cli.option.git.campaign.lane-start.plan_sha256",
+        "cli.option.git.campaign.lane-start.json"
+      ],
+      "stable_id": "cli.command.git.campaign.lane-start"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "lane-status"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Inspect registered lane identities, generations and pending transition",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.lane-status.help",
+        "cli.option.git.campaign.lane-status.json"
+      ],
+      "stable_id": "cli.command.git.campaign.lane-status"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "lane-checkpoint"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Authenticate a completed native increment; requires --yes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.lane-checkpoint.help",
+        "cli.option.git.campaign.lane-checkpoint.lane_id",
+        "cli.option.git.campaign.lane-checkpoint.state_sha256",
+        "cli.option.git.campaign.lane-checkpoint.expected_revision",
+        "cli.option.git.campaign.lane-checkpoint.expected_generation",
+        "cli.option.git.campaign.lane-checkpoint.package",
+        "cli.option.git.campaign.lane-checkpoint.package_sha256",
+        "cli.option.git.campaign.lane-checkpoint.json"
+      ],
+      "stable_id": "cli.command.git.campaign.lane-checkpoint"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "lane-reconcile"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Reconcile original lane transition without replay; requires --yes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.lane-reconcile.help",
+        "cli.option.git.campaign.lane-reconcile.journal_sha256",
+        "cli.option.git.campaign.lane-reconcile.json"
+      ],
+      "stable_id": "cli.command.git.campaign.lane-reconcile"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "execution-plan"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Inspect dependency readiness and conflict-aware candidate waves",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.execution-plan.help",
+        "cli.option.git.campaign.execution-plan.mode",
+        "cli.option.git.campaign.execution-plan.max_parallel",
+        "cli.option.git.campaign.execution-plan.json"
+      ],
+      "stable_id": "cli.command.git.campaign.execution-plan"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "execution-status"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Inspect durable native execution intent without replay",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.execution-status.help",
+        "cli.option.git.campaign.execution-status.json"
+      ],
+      "stable_id": "cli.command.git.campaign.execution-status"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "execution-apply"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Execute exactly one reviewed native lane increment; requires --yes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.execution-apply.help",
+        "cli.option.git.campaign.execution-apply.plan_sha256",
+        "cli.option.git.campaign.execution-apply.lane_id",
+        "cli.option.git.campaign.execution-apply.mode",
+        "cli.option.git.campaign.execution-apply.max_parallel",
+        "cli.option.git.campaign.execution-apply.package",
+        "cli.option.git.campaign.execution-apply.package_sha256",
+        "cli.option.git.campaign.execution-apply.runtime",
+        "cli.option.git.campaign.execution-apply.runtime_commit",
+        "cli.option.git.campaign.execution-apply.runtime_tree",
+        "cli.option.git.campaign.execution-apply.launcher_sha256",
+        "cli.option.git.campaign.execution-apply.json"
+      ],
+      "stable_id": "cli.command.git.campaign.execution-apply"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "execution-reconcile"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Observe a completed native execution intent; requires --yes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.execution-reconcile.help",
+        "cli.option.git.campaign.execution-reconcile.intent_sha256",
+        "cli.option.git.campaign.execution-reconcile.package",
+        "cli.option.git.campaign.execution-reconcile.json"
+      ],
+      "stable_id": "cli.command.git.campaign.execution-reconcile"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "integration-plan"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Plan ordered selected lane integration without mutation",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.integration-plan.help",
+        "cli.option.git.campaign.integration-plan.lane",
+        "cli.option.git.campaign.integration-plan.gate",
+        "cli.option.git.campaign.integration-plan.json"
+      ],
+      "stable_id": "cli.command.git.campaign.integration-plan"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "integration-status"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Inspect private integration pointer and remaining lanes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.integration-status.help",
+        "cli.option.git.campaign.integration-status.json"
+      ],
+      "stable_id": "cli.command.git.campaign.integration-status"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "integration-prepare"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Prepare a registered integration candidate worktree; requires --yes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.integration-prepare.help",
+        "cli.option.git.campaign.integration-prepare.proposal_file",
+        "cli.option.git.campaign.integration-prepare.plan_sha256",
+        "cli.option.git.campaign.integration-prepare.destination",
+        "cli.option.git.campaign.integration-prepare.branch",
+        "cli.option.git.campaign.integration-prepare.json"
+      ],
+      "stable_id": "cli.command.git.campaign.integration-prepare"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "integration-review"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Review actual merge ancestry, inventory and obligations",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.integration-review.help",
+        "cli.option.git.campaign.integration-review.proposal_file",
+        "cli.option.git.campaign.integration-review.candidate_root",
+        "cli.option.git.campaign.integration-review.merge_commit",
+        "cli.option.git.campaign.integration-review.json"
+      ],
+      "stable_id": "cli.command.git.campaign.integration-review"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "integration-apply"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Advance only the reviewed private integration ref; requires --yes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.integration-apply.help",
+        "cli.option.git.campaign.integration-apply.proposal_file",
+        "cli.option.git.campaign.integration-apply.candidate_root",
+        "cli.option.git.campaign.integration-apply.merge_commit",
+        "cli.option.git.campaign.integration-apply.review_sha256",
+        "cli.option.git.campaign.integration-apply.json"
+      ],
+      "stable_id": "cli.command.git.campaign.integration-apply"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "integration-rollback"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Roll back only the active private integration pointer; requires --yes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.integration-rollback.help",
+        "cli.option.git.campaign.integration-rollback.state_sha256",
+        "cli.option.git.campaign.integration-rollback.json"
+      ],
+      "stable_id": "cli.command.git.campaign.integration-rollback"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "integration-reconcile"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Reconcile observed integration transition; requires --yes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.integration-reconcile.help",
+        "cli.option.git.campaign.integration-reconcile.journal_sha256",
+        "cli.option.git.campaign.integration-reconcile.json"
+      ],
+      "stable_id": "cli.command.git.campaign.integration-reconcile"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "execution-wave-plan"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Review exact partitioned native package pair without dispatch",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.execution-wave-plan.help",
+        "cli.option.git.campaign.execution-wave-plan.wave_file",
+        "cli.option.git.campaign.execution-wave-plan.json"
+      ],
+      "stable_id": "cli.command.git.campaign.execution-wave-plan"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "execution-wave-apply"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Execute one reviewed two-lane native wave; requires --yes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.execution-wave-apply.help",
+        "cli.option.git.campaign.execution-wave-apply.wave_file",
+        "cli.option.git.campaign.execution-wave-apply.plan_sha256",
+        "cli.option.git.campaign.execution-wave-apply.json"
+      ],
+      "stable_id": "cli.command.git.campaign.execution-wave-apply"
+    },
+    {
+      "aliases": [],
+      "canonical_path": [
+        "git",
+        "campaign",
+        "execution-wave-reconcile"
+      ],
+      "metadata": {
+        "authority": "canonical-schema",
+        "domain": "git",
+        "stability": "experimental",
+        "summary": "Reconcile both original native wave intents without replay; requires --yes",
+        "wrapper_native": false
+      },
+      "options": [
+        "cli.option.git.campaign.execution-wave-reconcile.help",
+        "cli.option.git.campaign.execution-wave-reconcile.intent_sha256",
+        "cli.option.git.campaign.execution-wave-reconcile.json"
+      ],
+      "stable_id": "cli.command.git.campaign.execution-wave-reconcile"
     }
   ],
   "kind": "devtool.canonical-cli-schema",
@@ -72578,6 +73022,1902 @@
       "sensitive": false,
       "stable_id": "cli.option.credentials.postrecreate.previous_repository_id.credential_previous_repo_id",
       "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "roadmap-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign roadmap-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.roadmap-plan.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--source-commit",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "source_commit",
+        "help": "Exact committed source SHA",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "roadmap-plan"
+        ],
+        "required": true
+      },
+      "scope": "git campaign roadmap-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.roadmap-plan.source_commit",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "roadmap-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign roadmap-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.roadmap-plan.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "lane-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign lane-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-plan.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--lanes-file",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "lanes_file",
+        "help": "Bounded JSON array of reviewed lane specifications",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "lane-plan"
+        ],
+        "required": true
+      },
+      "scope": "git campaign lane-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-plan.lanes_file",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "lane-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign lane-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-plan.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "lane-start"
+        ],
+        "required": false
+      },
+      "scope": "git campaign lane-start",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-start.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--lanes-file",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "lanes_file",
+        "help": "Bounded JSON array of reviewed lane specifications",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "lane-start"
+        ],
+        "required": true
+      },
+      "scope": "git campaign lane-start",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-start.lanes_file",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--plan-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "plan_sha256",
+        "help": "Independently reviewed exact plan SHA-256",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "lane-start"
+        ],
+        "required": true
+      },
+      "scope": "git campaign lane-start",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-start.plan_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "lane-start"
+        ],
+        "required": false
+      },
+      "scope": "git campaign lane-start",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-start.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "lane-status"
+        ],
+        "required": false
+      },
+      "scope": "git campaign lane-status",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-status.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "lane-status"
+        ],
+        "required": false
+      },
+      "scope": "git campaign lane-status",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-status.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "lane-checkpoint"
+        ],
+        "required": false
+      },
+      "scope": "git campaign lane-checkpoint",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-checkpoint.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--lane-id",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "lane_id",
+        "help": "Exact lane identifier",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "lane-checkpoint"
+        ],
+        "required": true
+      },
+      "scope": "git campaign lane-checkpoint",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-checkpoint.lane_id",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--state-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "state_sha256",
+        "help": "Exact current state digest",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "lane-checkpoint"
+        ],
+        "required": true
+      },
+      "scope": "git campaign lane-checkpoint",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-checkpoint.state_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--expected-revision",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "expected_revision",
+        "help": "Exact campaign revision",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "lane-checkpoint"
+        ],
+        "required": true
+      },
+      "scope": "git campaign lane-checkpoint",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-checkpoint.expected_revision",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--expected-generation",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "expected_generation",
+        "help": "Exact lane generation",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "lane-checkpoint"
+        ],
+        "required": true
+      },
+      "scope": "git campaign lane-checkpoint",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-checkpoint.expected_generation",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--package",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "package",
+        "help": "Exact native package file",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "lane-checkpoint"
+        ],
+        "required": true
+      },
+      "scope": "git campaign lane-checkpoint",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-checkpoint.package",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--package-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "package_sha256",
+        "help": "Independently pinned native package SHA-256",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "lane-checkpoint"
+        ],
+        "required": true
+      },
+      "scope": "git campaign lane-checkpoint",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-checkpoint.package_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "lane-checkpoint"
+        ],
+        "required": false
+      },
+      "scope": "git campaign lane-checkpoint",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-checkpoint.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "lane-reconcile"
+        ],
+        "required": false
+      },
+      "scope": "git campaign lane-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-reconcile.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--journal-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "journal_sha256",
+        "help": "Exact pending transition journal digest",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "lane-reconcile"
+        ],
+        "required": true
+      },
+      "scope": "git campaign lane-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-reconcile.journal_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "lane-reconcile"
+        ],
+        "required": false
+      },
+      "scope": "git campaign lane-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.lane-reconcile.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-plan.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--mode",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [
+          "sequential",
+          "parallel",
+          "hybrid"
+        ],
+        "dest": "mode",
+        "help": "Scheduling mode; actual native mutation remains guarded and serial",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-plan.mode",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--max-parallel",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "max_parallel",
+        "help": "Candidate scheduling wave limit, not mutation authorization",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-plan.max_parallel",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-plan.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-status"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-status",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-status.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-status"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-status",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-status.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--plan-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "plan_sha256",
+        "help": "Independently reviewed exact plan SHA-256",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.plan_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--lane-id",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "lane_id",
+        "help": "Exact lane identifier",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.lane_id",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--mode",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [
+          "sequential",
+          "parallel",
+          "hybrid"
+        ],
+        "dest": "mode",
+        "help": "Scheduling mode; actual native mutation remains guarded and serial",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.mode",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--max-parallel",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "max_parallel",
+        "help": "Candidate scheduling wave limit, not mutation authorization",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.max_parallel",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--package",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "package",
+        "help": "Exact native package file",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.package",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--package-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "package_sha256",
+        "help": "Independently pinned native package SHA-256",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.package_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--runtime",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "runtime",
+        "help": "Independently reviewed native runtime checkout",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.runtime",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--runtime-commit",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "runtime_commit",
+        "help": "Exact runtime commit SHA",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.runtime_commit",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--runtime-tree",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "runtime_tree",
+        "help": "Exact runtime tree SHA",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.runtime_tree",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--launcher-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "launcher_sha256",
+        "help": "Independently pinned launcher build SHA-256",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.launcher_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-apply"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-apply.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-reconcile"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-reconcile.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--intent-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "intent_sha256",
+        "help": "Exact pending execution intent digest",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-reconcile"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-reconcile.intent_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--package",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "package",
+        "help": "Exact native package file",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-reconcile"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-reconcile.package",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-reconcile"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-reconcile.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-plan.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--lane",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "lane",
+        "help": "Selected lane ID; repeat in integration order",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-plan"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-plan.lane",
+      "value_kind": "_AppendAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--gate",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "gate",
+        "help": "Required qualification obligation; repeat",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-plan"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-plan.gate",
+      "value_kind": "_AppendAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-plan.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-status"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-status",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-status.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-status"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-status",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-status.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-prepare"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-prepare",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-prepare.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--proposal-file",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "proposal_file",
+        "help": "Exact integration-plan JSON file",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-prepare"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-prepare",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-prepare.proposal_file",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--plan-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "plan_sha256",
+        "help": "Independently reviewed exact plan SHA-256",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-prepare"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-prepare",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-prepare.plan_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--destination",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "destination",
+        "help": "Separate candidate worktree destination",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-prepare"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-prepare",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-prepare.destination",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--branch",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "branch",
+        "help": "Exact candidate branch",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-prepare"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-prepare",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-prepare.branch",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-prepare"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-prepare",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-prepare.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-review"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-review",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-review.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--proposal-file",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "proposal_file",
+        "help": "Exact integration-plan JSON file",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-review"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-review",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-review.proposal_file",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--candidate-root",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "candidate_root",
+        "help": "Registered reviewed candidate worktree",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-review"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-review",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-review.candidate_root",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--merge-commit",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "merge_commit",
+        "help": "Exact ordered merge commit; repeat in integration order",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-review"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-review",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-review.merge_commit",
+      "value_kind": "_AppendAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-review"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-review",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-review.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-apply"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-apply.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--proposal-file",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "proposal_file",
+        "help": "Exact integration-plan JSON file",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-apply.proposal_file",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--candidate-root",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "candidate_root",
+        "help": "Registered reviewed candidate worktree",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-apply.candidate_root",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--merge-commit",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "merge_commit",
+        "help": "Exact ordered merge commit; repeat in integration order",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-apply.merge_commit",
+      "value_kind": "_AppendAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--review-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "review_sha256",
+        "help": "Independently reviewed exact integration review digest",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-apply.review_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-apply"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-apply.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-rollback"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-rollback",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-rollback.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--state-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "state_sha256",
+        "help": "Exact current state digest",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-rollback"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-rollback",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-rollback.state_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-rollback"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-rollback",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-rollback.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-reconcile"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-reconcile.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--journal-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "journal_sha256",
+        "help": "Exact pending transition journal digest",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "integration-reconcile"
+        ],
+        "required": true
+      },
+      "scope": "git campaign integration-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-reconcile.journal_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "integration-reconcile"
+        ],
+        "required": false
+      },
+      "scope": "git campaign integration-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.integration-reconcile.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-wave-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-wave-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-wave-plan.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--wave-file",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "wave_file",
+        "help": "Bounded reviewed native wave specification JSON",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-wave-plan"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-wave-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-wave-plan.wave_file",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-wave-plan"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-wave-plan",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-wave-plan.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-wave-apply"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-wave-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-wave-apply.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--wave-file",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "wave_file",
+        "help": "Bounded reviewed native wave specification JSON",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-wave-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-wave-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-wave-apply.wave_file",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--plan-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "plan_sha256",
+        "help": "Independently reviewed exact native wave plan SHA-256",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-wave-apply"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-wave-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-wave-apply.plan_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-wave-apply"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-wave-apply",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-wave-apply.json",
+      "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [
+        "--help"
+      ],
+      "canonical": "-h",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "help",
+        "help": "show this help message and exit",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-wave-reconcile"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-wave-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-wave-reconcile.help",
+      "value_kind": "_HelpAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--intent-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "intent_sha256",
+        "help": "Exact original pending wave intent digest",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "git",
+          "campaign",
+          "execution-wave-reconcile"
+        ],
+        "required": true
+      },
+      "scope": "git campaign execution-wave-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-wave-reconcile.intent_sha256",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--json",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "json",
+        "help": "Emit exact native JSON (also the default)",
+        "hidden": false,
+        "nargs": 0,
+        "path": [
+          "git",
+          "campaign",
+          "execution-wave-reconcile"
+        ],
+        "required": false
+      },
+      "scope": "git campaign execution-wave-reconcile",
+      "sensitive": false,
+      "stable_id": "cli.option.git.campaign.execution-wave-reconcile.json",
+      "value_kind": "_StoreTrueAction"
     }
   ],
   "parser": {
@@ -105764,6 +108104,1787 @@
                             "defaults": {},
                             "description": null,
                             "epilog": null,
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Inspect the exact committed milestone ledger and advisory dependency plan",
+                          "help_present": true,
+                          "name": "roadmap-plan",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "source_commit",
+                                "group": null,
+                                "help": "Exact committed source SHA",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--source-commit"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Inspect the exact committed milestone ledger and advisory dependency plan",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Inspect same-repository lane registration without writing state",
+                          "help_present": true,
+                          "name": "lane-plan",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "lanes_file",
+                                "group": null,
+                                "help": "Bounded JSON array of reviewed lane specifications",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--lanes-file"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Inspect same-repository lane registration without writing state",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Register reviewed lanes and private generation refs; requires --yes",
+                          "help_present": true,
+                          "name": "lane-start",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "lanes_file",
+                                "group": null,
+                                "help": "Bounded JSON array of reviewed lane specifications",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--lanes-file"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "plan_sha256",
+                                "group": null,
+                                "help": "Independently reviewed exact plan SHA-256",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--plan-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Register reviewed lanes and private generation refs; requires --yes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Inspect registered lane identities, generations and pending transition",
+                          "help_present": true,
+                          "name": "lane-status",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Inspect registered lane identities, generations and pending transition",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Authenticate a completed native increment; requires --yes",
+                          "help_present": true,
+                          "name": "lane-checkpoint",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "lane_id",
+                                "group": null,
+                                "help": "Exact lane identifier",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--lane-id"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "state_sha256",
+                                "group": null,
+                                "help": "Exact current state digest",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--state-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "expected_revision",
+                                "group": null,
+                                "help": "Exact campaign revision",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--expected-revision"
+                                ],
+                                "required": true,
+                                "type": "int"
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "expected_generation",
+                                "group": null,
+                                "help": "Exact lane generation",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--expected-generation"
+                                ],
+                                "required": true,
+                                "type": "int"
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "package",
+                                "group": null,
+                                "help": "Exact native package file",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--package"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "package_sha256",
+                                "group": null,
+                                "help": "Independently pinned native package SHA-256",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--package-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Authenticate a completed native increment; requires --yes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Reconcile original lane transition without replay; requires --yes",
+                          "help_present": true,
+                          "name": "lane-reconcile",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "journal_sha256",
+                                "group": null,
+                                "help": "Exact pending transition journal digest",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--journal-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Reconcile original lane transition without replay; requires --yes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Inspect dependency readiness and conflict-aware candidate waves",
+                          "help_present": true,
+                          "name": "execution-plan",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": [
+                                  "sequential",
+                                  "parallel",
+                                  "hybrid"
+                                ],
+                                "const": null,
+                                "default": "sequential",
+                                "dest": "mode",
+                                "group": null,
+                                "help": "Scheduling mode; actual native mutation remains guarded and serial",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--mode"
+                                ],
+                                "required": false,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": 2,
+                                "dest": "max_parallel",
+                                "group": null,
+                                "help": "Candidate scheduling wave limit, not mutation authorization",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--max-parallel"
+                                ],
+                                "required": false,
+                                "type": "int"
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Inspect dependency readiness and conflict-aware candidate waves",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Inspect durable native execution intent without replay",
+                          "help_present": true,
+                          "name": "execution-status",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Inspect durable native execution intent without replay",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Execute exactly one reviewed native lane increment; requires --yes",
+                          "help_present": true,
+                          "name": "execution-apply",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "plan_sha256",
+                                "group": null,
+                                "help": "Independently reviewed exact plan SHA-256",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--plan-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "lane_id",
+                                "group": null,
+                                "help": "Exact lane identifier",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--lane-id"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": [
+                                  "sequential",
+                                  "parallel",
+                                  "hybrid"
+                                ],
+                                "const": null,
+                                "default": "sequential",
+                                "dest": "mode",
+                                "group": null,
+                                "help": "Scheduling mode; actual native mutation remains guarded and serial",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--mode"
+                                ],
+                                "required": false,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": 2,
+                                "dest": "max_parallel",
+                                "group": null,
+                                "help": "Candidate scheduling wave limit, not mutation authorization",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--max-parallel"
+                                ],
+                                "required": false,
+                                "type": "int"
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "package",
+                                "group": null,
+                                "help": "Exact native package file",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--package"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "package_sha256",
+                                "group": null,
+                                "help": "Independently pinned native package SHA-256",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--package-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "runtime",
+                                "group": null,
+                                "help": "Independently reviewed native runtime checkout",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--runtime"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "runtime_commit",
+                                "group": null,
+                                "help": "Exact runtime commit SHA",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--runtime-commit"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "runtime_tree",
+                                "group": null,
+                                "help": "Exact runtime tree SHA",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--runtime-tree"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "launcher_sha256",
+                                "group": null,
+                                "help": "Independently pinned launcher build SHA-256",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--launcher-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Execute exactly one reviewed native lane increment; requires --yes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Observe a completed native execution intent; requires --yes",
+                          "help_present": true,
+                          "name": "execution-reconcile",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "intent_sha256",
+                                "group": null,
+                                "help": "Exact pending execution intent digest",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--intent-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "package",
+                                "group": null,
+                                "help": "Exact native package file",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--package"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Observe a completed native execution intent; requires --yes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Plan ordered selected lane integration without mutation",
+                          "help_present": true,
+                          "name": "integration-plan",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "append",
+                                "choices": null,
+                                "const": null,
+                                "default": [],
+                                "dest": "lane",
+                                "group": null,
+                                "help": "Selected lane ID; repeat in integration order",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--lane"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "append",
+                                "choices": null,
+                                "const": null,
+                                "default": [],
+                                "dest": "gate",
+                                "group": null,
+                                "help": "Required qualification obligation; repeat",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--gate"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Plan ordered selected lane integration without mutation",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Inspect private integration pointer and remaining lanes",
+                          "help_present": true,
+                          "name": "integration-status",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Inspect private integration pointer and remaining lanes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Prepare a registered integration candidate worktree; requires --yes",
+                          "help_present": true,
+                          "name": "integration-prepare",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "proposal_file",
+                                "group": null,
+                                "help": "Exact integration-plan JSON file",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--proposal-file"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "plan_sha256",
+                                "group": null,
+                                "help": "Independently reviewed exact plan SHA-256",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--plan-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "destination",
+                                "group": null,
+                                "help": "Separate candidate worktree destination",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--destination"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "branch",
+                                "group": null,
+                                "help": "Exact candidate branch",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--branch"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Prepare a registered integration candidate worktree; requires --yes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Review actual merge ancestry, inventory and obligations",
+                          "help_present": true,
+                          "name": "integration-review",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "proposal_file",
+                                "group": null,
+                                "help": "Exact integration-plan JSON file",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--proposal-file"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "candidate_root",
+                                "group": null,
+                                "help": "Registered reviewed candidate worktree",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--candidate-root"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "append",
+                                "choices": null,
+                                "const": null,
+                                "default": [],
+                                "dest": "merge_commit",
+                                "group": null,
+                                "help": "Exact ordered merge commit; repeat in integration order",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--merge-commit"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Review actual merge ancestry, inventory and obligations",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Advance only the reviewed private integration ref; requires --yes",
+                          "help_present": true,
+                          "name": "integration-apply",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "proposal_file",
+                                "group": null,
+                                "help": "Exact integration-plan JSON file",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--proposal-file"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "candidate_root",
+                                "group": null,
+                                "help": "Registered reviewed candidate worktree",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--candidate-root"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "append",
+                                "choices": null,
+                                "const": null,
+                                "default": [],
+                                "dest": "merge_commit",
+                                "group": null,
+                                "help": "Exact ordered merge commit; repeat in integration order",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--merge-commit"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "review_sha256",
+                                "group": null,
+                                "help": "Independently reviewed exact integration review digest",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--review-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Advance only the reviewed private integration ref; requires --yes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Roll back only the active private integration pointer; requires --yes",
+                          "help_present": true,
+                          "name": "integration-rollback",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "state_sha256",
+                                "group": null,
+                                "help": "Exact current state digest",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--state-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Roll back only the active private integration pointer; requires --yes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Reconcile observed integration transition; requires --yes",
+                          "help_present": true,
+                          "name": "integration-reconcile",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "journal_sha256",
+                                "group": null,
+                                "help": "Exact pending transition journal digest",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--journal-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Reconcile observed integration transition; requires --yes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Review exact partitioned native package pair without dispatch",
+                          "help_present": true,
+                          "name": "execution-wave-plan",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "wave_file",
+                                "group": null,
+                                "help": "Bounded reviewed native wave specification JSON",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--wave-file"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Review exact partitioned native package pair without dispatch",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Execute one reviewed two-lane native wave; requires --yes",
+                          "help_present": true,
+                          "name": "execution-wave-apply",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "wave_file",
+                                "group": null,
+                                "help": "Bounded reviewed native wave specification JSON",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--wave-file"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "plan_sha256",
+                                "group": null,
+                                "help": "Independently reviewed exact native wave plan SHA-256",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--plan-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Execute one reviewed two-lane native wave; requires --yes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
+                            "formatter": "HelpFormatter",
+                            "groups": [],
+                            "mutexes": [],
+                            "subparsers": null,
+                            "usage": null
+                          }
+                        },
+                        {
+                          "aliases": [],
+                          "help": "Reconcile both original native wave intents without replay; requires --yes",
+                          "help_present": true,
+                          "name": "execution-wave-reconcile",
+                          "parser": {
+                            "actions": [
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "campaign_id",
+                                "group": null,
+                                "help": "Exact registered campaign ID",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store",
+                                "choices": null,
+                                "const": null,
+                                "default": null,
+                                "dest": "intent_sha256",
+                                "group": null,
+                                "help": "Exact original pending wave intent digest",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": null,
+                                "option_strings": [
+                                  "--intent-sha256"
+                                ],
+                                "required": true,
+                                "type": null
+                              },
+                              {
+                                "action": "store_true",
+                                "choices": null,
+                                "const": true,
+                                "default": false,
+                                "dest": "json",
+                                "group": null,
+                                "help": "Emit exact native JSON (also the default)",
+                                "metavar": null,
+                                "mutex": null,
+                                "nargs": 0,
+                                "option_strings": [
+                                  "--json"
+                                ],
+                                "required": false,
+                                "type": null
+                              }
+                            ],
+                            "add_help": true,
+                            "allow_abbrev": false,
+                            "defaults": {},
+                            "description": "Reconcile both original native wave intents without replay; requires --yes",
+                            "epilog": "Requires explicit global --repo. Private source operations never establish qualification or remote publication.",
                             "formatter": "HelpFormatter",
                             "groups": [],
                             "mutexes": [],

@@ -799,11 +799,71 @@ _devtool() {
                 ;;
               campaign)
                 if (( ${#line} < 3 )); then
-                  _values 'campaign action' start checkpoint rollback supersede range-diff status restore-dirty seal
+                  _values 'campaign action' start checkpoint rollback supersede range-diff status restore-dirty seal roadmap-plan lane-plan lane-start lane-status lane-checkpoint lane-reconcile execution-plan execution-status execution-apply execution-reconcile execution-wave-plan execution-wave-apply execution-wave-reconcile integration-plan integration-status integration-prepare integration-review integration-apply integration-rollback integration-reconcile
                 else
                   case $line[3] in
                     start)
                       _arguments '1:campaign id' '--workflow[federation workflow]:workflow' '--group[executable federation group]:group' '--json[emit machine-readable campaign state]'
+                      ;;
+                    roadmap-plan)
+                      _arguments '--source-commit[Exact committed source SHA]:source commit:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    lane-plan)
+                      _arguments '1:campaign id:' '--lanes-file[Bounded JSON array of reviewed lane specifications]:lanes file:_files' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    lane-start)
+                      _arguments '1:campaign id:' '--lanes-file[Bounded JSON array of reviewed lane specifications]:lanes file:_files' '--plan-sha256[Independently reviewed exact plan SHA-256]:plan sha256:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    lane-status)
+                      _arguments '1:campaign id:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    lane-checkpoint)
+                      _arguments '1:campaign id:' '--lane-id[Exact lane identifier]:lane id:' '--state-sha256[Exact current state digest]:state sha256:' '--expected-revision[Exact campaign revision]:expected revision:' '--expected-generation[Exact lane generation]:expected generation:' '--package[Exact native package file]:package:_files' '--package-sha256[Independently pinned native package SHA-256]:package sha256:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    lane-reconcile)
+                      _arguments '1:campaign id:' '--journal-sha256[Exact pending transition journal digest]:journal sha256:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    execution-plan)
+                      _arguments '1:campaign id:' '--mode[Scheduling mode; actual native mutation remains guarded and serial]:mode:(sequential parallel hybrid)' '--max-parallel[Candidate scheduling wave limit, not mutation authorization]:max parallel:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    execution-status)
+                      _arguments '1:campaign id:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    execution-apply)
+                      _arguments '1:campaign id:' '--plan-sha256[Independently reviewed exact plan SHA-256]:plan sha256:' '--lane-id[Exact lane identifier]:lane id:' '--mode[Scheduling mode; actual native mutation remains guarded and serial]:mode:(sequential parallel hybrid)' '--max-parallel[Candidate scheduling wave limit, not mutation authorization]:max parallel:' '--package[Exact native package file]:package:_files' '--package-sha256[Independently pinned native package SHA-256]:package sha256:' '--runtime[Independently reviewed native runtime checkout]:runtime:_files -/' '--runtime-commit[Exact runtime commit SHA]:runtime commit:' '--runtime-tree[Exact runtime tree SHA]:runtime tree:' '--launcher-sha256[Independently pinned launcher build SHA-256]:launcher sha256:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    execution-reconcile)
+                      _arguments '1:campaign id:' '--intent-sha256[Exact pending execution intent digest]:intent sha256:' '--package[Exact native package file]:package:_files' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    execution-wave-plan)
+                      _arguments '1:campaign id:' '--wave-file[Bounded reviewed native wave specification JSON]:wave file:_files' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    execution-wave-apply)
+                      _arguments '1:campaign id:' '--wave-file[Bounded reviewed native wave specification JSON]:wave file:_files' '--plan-sha256[Independently reviewed exact native wave plan SHA-256]:plan sha256:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    execution-wave-reconcile)
+                      _arguments '1:campaign id:' '--intent-sha256[Exact original pending wave intent digest]:intent sha256:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    integration-plan)
+                      _arguments '1:campaign id:' '*--lane[Selected lane ID; repeat in integration order]:lane:' '*--gate[Required qualification obligation; repeat]:gate:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    integration-status)
+                      _arguments '1:campaign id:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    integration-prepare)
+                      _arguments '1:campaign id:' '--proposal-file[Exact integration-plan JSON file]:proposal file:_files' '--plan-sha256[Independently reviewed exact plan SHA-256]:plan sha256:' '--destination[Separate candidate worktree destination]:destination:_files -/' '--branch[Exact candidate branch]:branch:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    integration-review)
+                      _arguments '1:campaign id:' '--proposal-file[Exact integration-plan JSON file]:proposal file:_files' '--candidate-root[Registered reviewed candidate worktree]:candidate root:_files -/' '*--merge-commit[Exact ordered merge commit; repeat in integration order]:merge commit:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    integration-apply)
+                      _arguments '1:campaign id:' '--proposal-file[Exact integration-plan JSON file]:proposal file:_files' '--candidate-root[Registered reviewed candidate worktree]:candidate root:_files -/' '*--merge-commit[Exact ordered merge commit; repeat in integration order]:merge commit:' '--review-sha256[Independently reviewed exact integration review digest]:review sha256:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    integration-rollback)
+                      _arguments '1:campaign id:' '--state-sha256[Exact current state digest]:state sha256:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    integration-reconcile)
+                      _arguments '1:campaign id:' '--journal-sha256[Exact pending transition journal digest]:journal sha256:' '--json[Emit exact native JSON (also the default)]'
                       ;;
                     checkpoint)
                       _arguments '1:campaign id' '2:optional checkpoint step name:' '--json[emit machine-readable generation state]'

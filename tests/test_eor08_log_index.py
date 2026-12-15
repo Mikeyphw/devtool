@@ -220,6 +220,50 @@ def test_log_override_refresh_and_correlation_selector(monkeypatch,tmp_path):
     assert log_commands.resolve_log_path('correlation:'+ident['correlation_id'],use_fzf=False) is None
 
 
+def test_search_only_ancestors_preserve_private_launcher_index(monkeypatch):
+    # Reproduce Android's searchable but unreadable system-owned ancestors,
+    # even under a privileged Linux CI runner. Final directories and records
+    # must still be opened for reading with no-follow descriptors.
+    if not hasattr(os, 'O_PATH'):
+        pytest.skip('host lacks Linux search descriptors')
+    t, _ = producer(legacy=True)
+    ancestor = state_home().parent
+    ancestor_info = ancestor.stat()
+    stamp = (ancestor_info.st_dev, ancestor_info.st_ino)
+    original = os.open
+    observed = []
+
+    def search_only(path, flags, *args, **kwargs):
+        # Check the target relative to the original pinned parent.
+        try:
+            info = os.stat(path, dir_fd=kwargs.get('dir_fd'), follow_symlinks=False)
+        except OSError:
+            return original(path, flags, *args, **kwargs)
+        if (info.st_dev, info.st_ino) == stamp:
+            observed.append(flags)
+            if not flags & os.O_PATH:
+                raise PermissionError('search-only ancestor')
+        return original(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, 'open', search_only)
+        rows, issues = snapshot()
+    assert observed and all(flags & os.O_PATH for flags in observed)
+    assert {t, t.with_suffix('.receipt.json')} <= rows.keys(), issues
+
+
+def test_search_descriptor_refuses_symlink_ancestor(tmp_path):
+    root = tmp_path / 'real'
+    root.mkdir()
+    child = root / 'child'
+    child.mkdir()
+    alias = tmp_path / 'alias'
+    alias.symlink_to(root, target_is_directory=True)
+    with pytest.raises(OSError):
+        with log_index._directory(alias / 'child'):
+            pytest.fail('no-follow walk accepted a symlink ancestor')
+
+
 def test_substituted_directory_and_partial_budget(monkeypatch,tmp_path):
     foreign=tmp_path/'foreign';foreign.mkdir(mode=0o700)
     target=private_file(foreign/'result-a.json',{'schema':'agent.ordenator.runner-output.v1'})

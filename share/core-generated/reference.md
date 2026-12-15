@@ -1,6 +1,6 @@
 # Devtool generated CORE reference
 
-Registry digest: `66cdbad4e9a8802d732b64a1548691be7e06b6555acb76561647fcc1e951a8e2`
+Registry digest: `d16a3d0c7bcd662df6b69d9b545f0afcbf0d231c87ec00d877af1e7d8394827f`
 
 This file is generated from the CORE command/config registry and the canonical CLI schema.
 
@@ -449,6 +449,26 @@ This file is generated from the CORE command/config registry and the canonical C
 - `credentials drift` — M7 credential health and guided recovery
 - `credentials predelete` — M7 credential health and guided recovery
 - `credentials postrecreate` — M7 credential health and guided recovery
+- `git campaign roadmap-plan` — Inspect the exact committed milestone ledger and advisory dependency plan
+- `git campaign lane-plan` — Inspect same-repository lane registration without writing state
+- `git campaign lane-start` — Register reviewed lanes and private generation refs; requires --yes
+- `git campaign lane-status` — Inspect registered lane identities, generations and pending transition
+- `git campaign lane-checkpoint` — Authenticate a completed native increment; requires --yes
+- `git campaign lane-reconcile` — Reconcile original lane transition without replay; requires --yes
+- `git campaign execution-plan` — Inspect dependency readiness and conflict-aware candidate waves
+- `git campaign execution-status` — Inspect durable native execution intent without replay
+- `git campaign execution-apply` — Execute exactly one reviewed native lane increment; requires --yes
+- `git campaign execution-reconcile` — Observe a completed native execution intent; requires --yes
+- `git campaign integration-plan` — Plan ordered selected lane integration without mutation
+- `git campaign integration-status` — Inspect private integration pointer and remaining lanes
+- `git campaign integration-prepare` — Prepare a registered integration candidate worktree; requires --yes
+- `git campaign integration-review` — Review actual merge ancestry, inventory and obligations
+- `git campaign integration-apply` — Advance only the reviewed private integration ref; requires --yes
+- `git campaign integration-rollback` — Roll back only the active private integration pointer; requires --yes
+- `git campaign integration-reconcile` — Reconcile observed integration transition; requires --yes
+- `git campaign execution-wave-plan` — Review exact partitioned native package pair without dispatch
+- `git campaign execution-wave-apply` — Execute one reviewed two-lane native wave; requires --yes
+- `git campaign execution-wave-reconcile` — Reconcile both original native wave intents without replay; requires --yes
 
 ## Configuration documents
 

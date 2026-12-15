@@ -202,6 +202,22 @@ Use workflow/job commands when a release or validation spans multiple targets. U
 
 See [`WORKFLOW_PREFLIGHT.md`](WORKFLOW_PREFLIGHT.md) and [`WORKFLOW_SCHEDULING_AND_PLANNING.md`](WORKFLOW_SCHEDULING_AND_PLANNING.md).
 
+### 14.1 Same-repository roadmap campaigns (QRE38)
+
+The new `git campaign` lane interfaces use exact registered Git worktrees and the committed native milestone ledger. The existing `campaign` and legacy `git campaign start/checkpoint/rollback` commands retain federation semantics; they cannot mutate a same-repository lane campaign.
+
+Use an explicit global `--repo PRIMARY` on every new command. Inspect the exact committed roadmap with `git campaign roadmap-plan --source-commit COMMIT`. Prepare a reviewed JSON array for `lane-plan CAMPAIGN --lanes-file FILE`: each row has `id`, absolute registered `root`, `milestones`, and `scope` (`known`, `reads`, `writes`, `resources`); optional `increments` binds explicit increment IDs, native milestones and tracked milestones. The primary and all new lanes must start on the exact common base. Review the returned `digest` independently before using `lane-start` with the same input file, `--plan-sha256 DIGEST` and `--yes`.
+
+`lane-status`, `execution-plan` and `execution-status` are read-only. An execution plan gives candidate sequential, parallel or hybrid waves, not authority to run simultaneous native mutations. `execution-apply` requires the exact plan digest, next lane, package hash, runtime commit/tree, launcher build hash and `--yes`; it performs at most one guarded native apply. `lane-checkpoint` observes a previously completed exact native apply using the current state digest, revision, generation and package digest; it never executes the package. If a transition or apply is interrupted, inspect `lane-status` and `execution-status` first. Use only the original pending journal/intent digest with `lane-reconcile` or `execution-reconcile`, and explicit `--yes`. A refusal or missing receipt never authorizes replay.
+
+For integration, `integration-plan CAMPAIGN --lane ID --gate source --gate integration` retains required gates; repeat `--lane` in merge order and add applicable gates. Save the exact JSON proposal outside the clean checkouts. `integration-prepare` requires that proposal, its reviewed digest, a separate destination and branch, and `--yes`. Compose and review the actual Git merge chain in the registered candidate; do not silently resolve ledger or semantic conflicts. `integration-review` takes the proposal, candidate root and ordered merge commit IDs. `integration-apply` needs that same input plus an independently reviewed review digest and `--yes`; it advances only the private integration ref. `integration-status`, `integration-rollback` and `integration-reconcile` observe or guard the private pointer, never reset primary or lane branches. Remaining old lane packages are blocked until reviewed re-authoring. Source composition is not qualification, delivery or acceptance.
+
+To continue unfinished work after integration, create separate registered worktrees at the exact active integrated commit, leaving all old worktrees and refs intact. Use the integrated checkout as `--repo PRIMARY`, a new campaign ID, and a `--lanes-file` object with `schema` set to `devtool.git-campaign-successor-spec.v1`, `predecessor_campaign`, exact `predecessor_sha256` (old campaign state digest), exact `integration_sha256` (active integration state digest), and `roots` mapping every unfinished lane ID to its new absolute worktree path. `lane-plan` derives the unchanged scope and complete outstanding increment suffix, refusing unintegrated completed source or dropped obligations. Review its digest, then `lane-start` with that digest and `--yes` creates the linked generation using native registration. The predecessor integration is frozen; a missing or conflicting link blocks further execution. On interruption, inspect `lane-status`; reconcile any original lane transition journal, then repeat only the exact reviewed successor registration. Author fresh native packages against the new lane commit/tree and branch; old packages are refused, and historical qualification does not transfer automatically.
+
+The execution plan distinguishes `candidate_waves` from `native_waves`. Enrolled packages must append to the common milestone ledger. Its required write is reported in `native_conflicts` even if advisory application scopes look disjoint; `parallel_native_admitted` remains false and actual mutations are serialized under the native common-Git lease. No inferred scope disjointness overrides mandatory ledger continuity.
+
+All new commands emit exact JSON on stdout (including `--json`). Global runner/environment overrides such as `--ssh`, `--offline`, `--force`, `--dry-run` and `--machine-file` are not supported on this local native route and are refused rather than ignored. Use the read-only plan commands instead of `--dry-run`. Copy is explicit with `--copy`, never automatic; stdout remains the fallback. A nonzero return or pending state is a recovery obligation, not permission to retry.
+
 ## 15. Terminal UI, Desktop HUD, Android HUD, and Control Center
 
 Devtool has multiple frontends over the same underlying execution/control state:
@@ -2888,7 +2904,7 @@ Show refs/notes/devtool execution evidence for a commit
 
 Manage multi-repository Git campaign generations
 
-**Subcommands:** `start`, `checkpoint`, `rollback`, `supersede`, `range-diff`, `status`, `restore-dirty`, `seal`
+**Subcommands:** `start`, `checkpoint`, `rollback`, `supersede`, `range-diff`, `status`, `restore-dirty`, `seal`, `roadmap-plan`, `lane-plan`, `lane-start`, `lane-status`, `lane-checkpoint`, `lane-reconcile`, `execution-plan`, `execution-status`, `execution-apply`, `execution-reconcile`, `integration-plan`, `integration-status`, `integration-prepare`, `integration-review`, `integration-apply`, `integration-rollback`, `integration-reconcile`, `execution-wave-plan`, `execution-wave-apply`, `execution-wave-reconcile`
 
 ### `devtool git campaign start`
 
@@ -2973,6 +2989,229 @@ Create and verify the GIT-FRX-18 federated provenance seal
 | `--tag` | Create/update the optional devtool/<campaign>/<generation> annotated tag in the control repository |
 | `--verify` | Verify an existing final seal without creating a new one |
 | `--json` | Accepted by this command. |
+
+### `devtool git campaign roadmap-plan`
+
+Inspect the exact committed milestone ledger and advisory dependency plan
+
+| Argument / option | Meaning |
+| --- | --- |
+| `--source-commit SOURCE_COMMIT` | Exact committed source SHA Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign lane-plan`
+
+Inspect same-repository lane registration without writing state
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--lanes-file LANES_FILE` | Bounded JSON array of reviewed lane specifications Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign lane-start`
+
+Register reviewed lanes and private generation refs; requires --yes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--lanes-file LANES_FILE` | Bounded JSON array of reviewed lane specifications Required. |
+| `--plan-sha256 PLAN_SHA256` | Independently reviewed exact plan SHA-256 Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign lane-status`
+
+Inspect registered lane identities, generations and pending transition
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign lane-checkpoint`
+
+Authenticate a completed native increment; requires --yes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--lane-id LANE_ID` | Exact lane identifier Required. |
+| `--state-sha256 STATE_SHA256` | Exact current state digest Required. |
+| `--expected-revision EXPECTED_REVISION` | Exact campaign revision Required. |
+| `--expected-generation EXPECTED_GENERATION` | Exact lane generation Required. |
+| `--package PACKAGE` | Exact native package file Required. |
+| `--package-sha256 PACKAGE_SHA256` | Independently pinned native package SHA-256 Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign lane-reconcile`
+
+Reconcile original lane transition without replay; requires --yes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--journal-sha256 JOURNAL_SHA256` | Exact pending transition journal digest Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign execution-plan`
+
+Inspect dependency readiness and conflict-aware candidate waves
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--mode MODE` | Scheduling mode; actual native mutation remains guarded and serial Choices: sequential, parallel, hybrid |
+| `--max-parallel MAX_PARALLEL` | Candidate scheduling wave limit, not mutation authorization |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign execution-status`
+
+Inspect durable native execution intent without replay
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign execution-apply`
+
+Execute exactly one reviewed native lane increment; requires --yes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--plan-sha256 PLAN_SHA256` | Independently reviewed exact plan SHA-256 Required. |
+| `--lane-id LANE_ID` | Exact lane identifier Required. |
+| `--mode MODE` | Scheduling mode; actual native mutation remains guarded and serial Choices: sequential, parallel, hybrid |
+| `--max-parallel MAX_PARALLEL` | Candidate scheduling wave limit, not mutation authorization |
+| `--package PACKAGE` | Exact native package file Required. |
+| `--package-sha256 PACKAGE_SHA256` | Independently pinned native package SHA-256 Required. |
+| `--runtime RUNTIME` | Independently reviewed native runtime checkout Required. |
+| `--runtime-commit RUNTIME_COMMIT` | Exact runtime commit SHA Required. |
+| `--runtime-tree RUNTIME_TREE` | Exact runtime tree SHA Required. |
+| `--launcher-sha256 LAUNCHER_SHA256` | Independently pinned launcher build SHA-256 Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign execution-reconcile`
+
+Observe a completed native execution intent; requires --yes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--intent-sha256 INTENT_SHA256` | Exact pending execution intent digest Required. |
+| `--package PACKAGE` | Exact native package file Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign integration-plan`
+
+Plan ordered selected lane integration without mutation
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--lane LANE` | Selected lane ID; repeat in integration order Required. |
+| `--gate GATE` | Required qualification obligation; repeat Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign integration-status`
+
+Inspect private integration pointer and remaining lanes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign integration-prepare`
+
+Prepare a registered integration candidate worktree; requires --yes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--proposal-file PROPOSAL_FILE` | Exact integration-plan JSON file Required. |
+| `--plan-sha256 PLAN_SHA256` | Independently reviewed exact plan SHA-256 Required. |
+| `--destination DESTINATION` | Separate candidate worktree destination Required. |
+| `--branch BRANCH` | Exact candidate branch Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign integration-review`
+
+Review actual merge ancestry, inventory and obligations
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--proposal-file PROPOSAL_FILE` | Exact integration-plan JSON file Required. |
+| `--candidate-root CANDIDATE_ROOT` | Registered reviewed candidate worktree Required. |
+| `--merge-commit MERGE_COMMIT` | Exact ordered merge commit; repeat in integration order Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign integration-apply`
+
+Advance only the reviewed private integration ref; requires --yes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--proposal-file PROPOSAL_FILE` | Exact integration-plan JSON file Required. |
+| `--candidate-root CANDIDATE_ROOT` | Registered reviewed candidate worktree Required. |
+| `--merge-commit MERGE_COMMIT` | Exact ordered merge commit; repeat in integration order Required. |
+| `--review-sha256 REVIEW_SHA256` | Independently reviewed exact integration review digest Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign integration-rollback`
+
+Roll back only the active private integration pointer; requires --yes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--state-sha256 STATE_SHA256` | Exact current state digest Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign integration-reconcile`
+
+Reconcile observed integration transition; requires --yes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--journal-sha256 JOURNAL_SHA256` | Exact pending transition journal digest Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign execution-wave-plan`
+
+Review exact partitioned native package pair without dispatch
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--wave-file WAVE_FILE` | Bounded reviewed native wave specification JSON Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign execution-wave-apply`
+
+Execute one reviewed two-lane native wave; requires --yes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--wave-file WAVE_FILE` | Bounded reviewed native wave specification JSON Required. |
+| `--plan-sha256 PLAN_SHA256` | Independently reviewed exact native wave plan SHA-256 Required. |
+| `--json` | Emit exact native JSON (also the default) |
+
+### `devtool git campaign execution-wave-reconcile`
+
+Reconcile both original native wave intents without replay; requires --yes
+
+| Argument / option | Meaning |
+| --- | --- |
+| `CAMPAIGN_ID` | Exact registered campaign ID |
+| `--intent-sha256 INTENT_SHA256` | Exact original pending wave intent digest Required. |
+| `--json` | Emit exact native JSON (also the default) |
 
 ### `devtool campaign`
 

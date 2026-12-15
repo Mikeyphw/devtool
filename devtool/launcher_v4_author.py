@@ -176,8 +176,9 @@ def author_reviewed_merge(repo: Path, runtime: Path, config: dict, binding: dict
                   'runtime lacks explicit reviewed successor support')
     raw=p.pinned_read(bundle,digest,limit=p.MAX_MEMBER)
     # Independently prove the complete Git graph and the advertised branch.
-    with reviewed_bundle_objects(repo,binding,bundle,digest):
-        pass
+    with reviewed_bundle_objects(repo,binding,bundle,digest) as isolated:
+        from .partition_publication import require_runtime_reader
+        require_runtime_reader(isolated,binding,runtime,rt.commit)
     p.require(p.pinned_read(bundle,digest,limit=p.MAX_MEMBER)==raw,'bundle changed during authoring')
     descriptor={'binding':binding,'bundle_sha256':digest,'devtool':{'repository':'Mikeyphw/devtool',
                 'source_sha':rt.commit,'source_tree':rt.tree,

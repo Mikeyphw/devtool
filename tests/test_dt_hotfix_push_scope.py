@@ -77,9 +77,9 @@ def test_wrong_source_ref_is_not_taken_from_caller_and_no_intent_on_preflight(mo
     from devtool import github_app
     monkeypatch.setattr(github_app.AppInstallationProvider,'from_environment',lambda : Provider())
     monkeypatch.setattr(github_app,'run_git_authenticated',lambda repo,argv,access,timeout=150:
-        SimpleNamespace(returncode=0,stdout=base+'\trefs/heads/feature/hotfix\n',stderr=''))
+        SimpleNamespace(returncode=0,stdout=base+'\t'+argv[-1]+'\n',stderr=''))
     monkeypatch.setattr(github,'_checked',lambda sid,state_root=None:{'repo_root':str(root),
-        'repository':'Example/repo','head':'feature/hotfix','head_sha':target})
+        'repository':'Example/repo','head':'feature/hotfix','base':'main','head_sha':target})
     monkeypatch.setattr(github,'record_intent',lambda *a,**kw:pytest.fail('journal must not be written'))
     with pytest.raises(GitHubAppError,match='APP_INSTALLATION_PERMISSION_MISSING'):
         github.push('example-session',yes=True,auth='app')

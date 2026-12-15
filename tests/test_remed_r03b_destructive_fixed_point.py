@@ -124,6 +124,9 @@ NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
     'devtool/delivery_cross_consumer.py': ('os.unlink(temp)',),
     'devtool/delivery_integration_review.py': ('os.unlink(temporary)',),
     'devtool/delivery_session.py': ('os.unlink(temp)',),
+    # HF09: exclusive directory-fd-relative temporary inode cleanup; not a
+    # caller-selected path or campaign evidence deletion.
+    'devtool/git_campaign_lanes.py': ('os.unlink(temp, dir_fd=directory)',),
     'devtool/launcher_contract_v3.py': (
         'transcript.path.unlink(missing_ok=True)', 'dst.unlink(missing_ok=True)',
     ),
@@ -203,6 +206,7 @@ NEW_REVIEWED_RATIONALES: dict[str, str] = {
     'devtool/delivery_cross_consumer.py': 'Cross-consumer review writes into exclusively created mkstemp staging; the observed os.unlink only removes unpromoted temp bytes after atomic placement, without broad deletion authority.',
     'devtool/delivery_integration_review.py': 'Integration-review output uses mkstemp then atomic os.replace, and the sole unlink removes only unpromoted temporary output on termination; not a general cleanup operation.',
     'devtool/delivery_session.py': 'Native delivery-session journal persistence uses private mkstemp with atomic replacement and unlink of the unpromoted temp on exit; sessions and receipts remain durable.',
+    'devtool/git_campaign_lanes.py': 'Campaign journal atomic state publication cleans only its exclusive unpromoted regular inode in a privately controlled directory, with directory-fd containment and ownership checks; foreign substitutions and durable state are preserved.',
     'devtool/launcher_contract_v3.py': 'Launcher removes its owned successful-run transcript to minimize retained sensitive logs, and unlinks its exclusive output on failed initial write. Neither permits arbitrary workspace or release deletion.',
     'devtool/launcher_v4_install.py': 'Under the exclusive private installation lock, atomic publication cleans only its own mkstemp staging file. Explicit approved cleanup verifies the digest of a registered immutable executable, excludes both active and rollback versions, and durably unregisters it before removing only that digest-named version. No repository, session or receipt pruning authority; exact callsites only.',
     'devtool/operator_workspace.py': 'Workspace selection cache persistence uses a local mkstemp and atomic replacement; cleanup removes only its unpromoted temp file after an attempted write.',

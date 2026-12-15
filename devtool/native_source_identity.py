@@ -36,7 +36,7 @@ def separate(left: Path, right: Path) -> bool:
     return not (a.is_relative_to(b) or b.is_relative_to(a))
 
 
-def git_bytes(root: Path, *args: str, offline: bool = False) -> bytes:
+def git_bytes(root: Path, *args: str, offline: bool = False, input_bytes: bytes | None = None) -> bytes:
     env = preflight._git_env()
     if offline:
         # A missing promisor object is a refusal, never a hidden network fetch.
@@ -48,7 +48,7 @@ def git_bytes(root: Path, *args: str, offline: bool = False) -> bytes:
         result = subprocess.run([preflight._trusted_git_binary(), '-c',
             'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null',
             '-C', str(root), *args], env=env,
-            capture_output=True, timeout=30, check=False)
+            input=input_bytes, capture_output=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError) as exc:
         raise preflight.NativePreflightError('Runtime Git inventory unavailable', code='RUNTIME_GIT_INVENTORY_UNAVAILABLE') from exc
     if result.returncode:

@@ -70,10 +70,14 @@ class NativeM4DeliveryTests(unittest.TestCase):
                     self.assertEqual(access.capability,expected_write)
                     self.assertEqual(argv,['push','--porcelain','origin',f'refs/heads/{BRANCH}:refs/heads/{BRANCH}'])
                     return subprocess.CompletedProcess(argv,0,stdout='',stderr='')
-                self.assertEqual(argv,['ls-remote','--exit-code','origin',f'refs/heads/{BRANCH}'])
-                remote=source if len(calls)==4 else old if existing else None
+                self.assertEqual(argv[:3],['ls-remote','--exit-code','origin'])
+                self.assertIn(argv[-1],(f'refs/heads/{BRANCH}','refs/heads/main'))
+                if argv[-1]=='refs/heads/main':
+                    remote=old
+                else:
+                    remote=source if any(a[0]=='push' for a,_ in calls) else old if existing else None
                 return subprocess.CompletedProcess(argv,0 if remote else 2,
-                    stdout=f'{remote}\trefs/heads/{BRANCH}\n' if remote else '',stderr='')
+                    stdout=f'{remote}\t{argv[-1]}\n' if remote else '',stderr='')
             def journal(*a,**kw):
                 chronology.append('intent')
                 return {'new':True,'intent_id':'a'*32}
@@ -91,8 +95,8 @@ class NativeM4DeliveryTests(unittest.TestCase):
             self.assertIs(result['workflow_change_permission_required'],workflow)
             self.assertEqual(result['credential']['capability'],expected_write)
             self.assertEqual(issued,[('Mikeyphw/devtool','repository_read'),('Mikeyphw/devtool',expected_write)])
-            self.assertEqual([(a[0],cap) for a,cap in calls],[('ls-remote','repository_read'),('ls-remote',expected_write),('push',expected_write),('ls-remote',expected_write)])
-            self.assertEqual(chronology,['issue:repository_read','git:ls-remote','issue:'+expected_write,'git:ls-remote','intent','git:push','diagnostic','git:ls-remote','confirm'])
+            self.assertEqual([(a[0],cap) for a,cap in calls],[('ls-remote','repository_read'),('ls-remote','repository_read'),('ls-remote',expected_write),('ls-remote',expected_write),('push',expected_write),('ls-remote',expected_write)])
+            self.assertEqual(chronology,['issue:repository_read','git:ls-remote','git:ls-remote','issue:'+expected_write,'git:ls-remote','git:ls-remote','intent','git:push','diagnostic','git:ls-remote','confirm'])
             self.assertEqual(intent.call_count,1)
             diag.assert_called_once_with(SESSION,'a'*32,'GIT_EXIT_ZERO',0,state_root=None)
             confirmed.assert_called_once_with(SESSION,'push',f'Mikeyphw/devtool:refs/heads/{BRANCH}:{source}',{'head_sha':source},state_root=None)
@@ -131,24 +135,25 @@ class NativeM4DeliveryTests(unittest.TestCase):
                 intent.assert_not_called(); diagnostic.assert_not_called(); confirm.assert_not_called()
 
     def test_app_pr_scopes_upstream_and_head_installations_separately(self):
-        item={**BOUND,'repository':'Mikeyphw/fork','head_repository':'Mikeyphw/fork',
-              'base_repository':'Other/upstream','base_sha':'f'*40}
-        calls=[]
-        fake=SimpleNamespace(_token='scoped')
-        def factory(slug, capability, *, role='base'):
-            calls.append((slug,capability,role))
-            return fake
-        def remote(client,slug,branch):
-            return item['head_sha'] if slug=='Mikeyphw/fork' else item['base_sha']
-        with (patch.object(delivery_github,'_checked',return_value=item),
-              patch('devtool.github_app.make_app_client',side_effect=factory),
-              patch.object(delivery_github,'_remote_head',side_effect=remote),
-              patch.object(delivery_github,'pull_requests',return_value=[]),
-              patch.object(delivery_github,'pr_intent_status',return_value=None)):
-            result=delivery_github.pr(SESSION,yes=False,auth='app')
-        self.assertEqual(result['state'],'PR_REQUIRES_APPROVAL')
-        self.assertIn(('Other/upstream','pr_create','base'),calls)
-        self.assertIn(('Mikeyphw/fork','repository_read','head'),calls)
+        with self._push_source() as (bound,_):
+            item={**bound,'repository':'Mikeyphw/fork','head_repository':'Mikeyphw/fork',
+                  'base_repository':'Other/upstream','base_sha':'f'*40}
+            calls=[]
+            fake=SimpleNamespace(_token='scoped')
+            def factory(slug, capability, *, role='base'):
+                calls.append((slug,capability,role))
+                return fake
+            def remote(client,slug,branch):
+                return item['head_sha'] if slug=='Mikeyphw/fork' else item['base_sha']
+            with (patch.object(delivery_github,'_checked',return_value=item),
+                  patch('devtool.github_app.make_app_client',side_effect=factory),
+                  patch.object(delivery_github,'_remote_head',side_effect=remote),
+                  patch.object(delivery_github,'pull_requests',return_value=[]),
+                  patch.object(delivery_github,'pr_intent_status',return_value=None)):
+                result=delivery_github.pr(SESSION,yes=False,auth='app')
+            self.assertEqual(result['state'],'PR_REQUIRES_APPROVAL')
+            self.assertIn(('Other/upstream','pr_create','base'),calls)
+            self.assertIn(('Mikeyphw/fork','repository_read','head'),calls)
 
     def test_unverified_provider_does_not_replay_mutation(self):
         with patch.object(delivery_github,'_checked',return_value=BOUND):

@@ -3139,3 +3139,10 @@ Pre-delivery P16 compatibility repair: separate the common atomic record writer 
 ### QRE40 — Dependency-aware qualification preflight
 
 Derive actual local prerequisites from an independently pinned tracked test/gate/workflow roster; exclude hosted-only requirements. Check the real child interpreters, module imports/CLIs, reviewed executable bytes and commands, cryptographic operation, historical Git objects, actual editable-checkout binding, temporary execution and signal delivery before expensive collection or execution. Bind worker-specific receipts to exact source, preflight/environment and worker path; reject incomplete or stale coverage and preserve original environment pins. The opt-in v2 controller does not grant source admission or automatic provisioning/checkpoint reuse. QRE41 is next; see `docs/qre40-dependency-aware-preflight.md`.
+
+
+## QRE38-HF01-HF08 — Corrective multi-roadmap orchestration
+
+- Structured ledger and immutable partition records, same-repository lanes, native guarded sequential and two-lane execution, reviewed transactional integration, successor re-authoring, rollback/no-replay and prior-base reader/publication checks.
+- Retained local fixture evidence is source/revision-bound, not independent final package or live publication approval. Live ledger schema remains v1; reader enrollment and policy publication are separate reviewed operations.
+- Outstanding: full final-source qualification, independently admitted carrier/profile, exact operator qualification and external acceptance.

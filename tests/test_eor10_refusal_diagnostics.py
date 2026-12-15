@@ -123,8 +123,9 @@ def test_receipt_and_log_index_use_same_code(tmp_path,monkeypatch):
     t.close(result)
     events=[json.loads(x) for x in t.path.read_text().splitlines()]
     assert any(e.get('event')=='diagnostic' and e['code']=='RECOVERY_PREIMAGE_MISMATCH' for e in events)
-    references=[r.reference for r in log_commands.list_log_entries() if r.path in (t.path,t.path.with_suffix('.receipt.json'))]
-    assert len(references)==2
+    diagnostics=[]
+    references=[r.reference for r in log_commands.list_log_entries(diagnostics=diagnostics) if r.path in (t.path,t.path.with_suffix('.receipt.json'))]
+    assert len(references)==2, diagnostics
     assert {r.diagnostic_code for r in references}=={'RECOVERY_PREIMAGE_MISMATCH'}
 
 

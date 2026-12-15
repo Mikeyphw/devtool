@@ -91,6 +91,8 @@ def load_campaign(campaign_id: str) -> dict[str, Any]:
         raise GitCampaignError(f"Unable to read Git campaign {campaign_id!r}: {exc}") from exc
     if not isinstance(payload, dict) or payload.get("kind") != "devtool.git-campaign":
         raise GitCampaignError(f"Invalid Git campaign state: {path}")
+    if payload.get("subject_kind") == "same-repository":
+        raise GitCampaignError("Use the same-repository campaign lane interfaces; federation operations are not admitted")
     return payload
 
 
@@ -252,6 +254,16 @@ def _generation(parent: Any, plan: Any, campaign_id: str, generation: int, *, st
 
 
 def start_campaign(parent: Any, campaign_id: str, *, workflow: str = "", group: str = "") -> dict[str, Any]:
+    from .git_campaign_lanes import campaign_lock
+    if not str(campaign_id or "").strip():
+        raise GitCampaignError("Campaign id is required")
+    with campaign_lock(campaign_id):
+        if (campaign_root(campaign_id) / "lane-pending.json").exists():
+            raise GitCampaignError("Same-repository campaign transition requires reconciliation")
+        return _start_federation_campaign(parent, campaign_id, workflow=workflow, group=group)
+
+
+def _start_federation_campaign(parent: Any, campaign_id: str, *, workflow: str = "", group: str = "") -> dict[str, Any]:
     cid = str(campaign_id or "").strip()
     if not cid:
         raise GitCampaignError("Campaign id is required")
@@ -506,6 +518,109 @@ def restore_campaign_dirty_tree(campaign_id: str, *, repository: str = "") -> di
         "campaign_id": campaign_id,
         "repositories": selected,
     }
+
+
+# Same-repository subject: use the existing native campaign entrypoint module.
+# Lazy imports avoid changing legacy federation initialization.
+def plan_lane_campaign(primary, campaign_id, lanes):
+    if isinstance(lanes, dict):
+        from .git_campaign_successor import plan
+    else:
+        from .git_campaign_lanes import plan
+    return plan(primary, campaign_id, lanes)
+
+
+def start_lane_campaign(primary, campaign_id, lanes, *, plan_sha256, approved=False):
+    if isinstance(lanes, dict):
+        from .git_campaign_successor import start
+    else:
+        from .git_campaign_lanes import start
+    return start(primary, campaign_id, lanes, plan_sha256=plan_sha256, approved=approved)
+
+
+def inspect_lane_campaign(campaign_id):
+    from .git_campaign_lanes import inspect
+    return inspect(campaign_id)
+
+
+def checkpoint_lane_campaign(campaign_id, lane_id, **kwargs):
+    from .git_campaign_lanes import checkpoint
+    return checkpoint(campaign_id, lane_id, **kwargs)
+
+
+def reconcile_lane_campaign(campaign_id, *, journal_sha256, approved=False):
+    from .git_campaign_lanes import reconcile
+    return reconcile(campaign_id, journal_sha256=journal_sha256, approved=approved)
+
+
+def plan_lane_execution(campaign_id, **kwargs):
+    from .git_campaign_execution import plan
+    return plan(campaign_id, **kwargs)
+
+
+def inspect_lane_execution(campaign_id):
+    from .git_campaign_execution import inspect
+    return inspect(campaign_id)
+
+
+def dispatch_lane_execution(campaign_id, **kwargs):
+    from .git_campaign_execution import dispatch
+    return dispatch(campaign_id, **kwargs)
+
+
+def reconcile_lane_execution(campaign_id, **kwargs):
+    from .git_campaign_execution import reconcile
+    return reconcile(campaign_id, **kwargs)
+
+
+def plan_lane_wave(campaign_id, **kwargs):
+    from .git_campaign_wave import plan
+    return plan(campaign_id, **kwargs)
+
+
+def dispatch_lane_wave(campaign_id, **kwargs):
+    from .git_campaign_wave import dispatch
+    return dispatch(campaign_id, **kwargs)
+
+
+def reconcile_lane_wave(campaign_id, **kwargs):
+    from .git_campaign_wave import reconcile
+    return reconcile(campaign_id, **kwargs)
+
+
+def plan_lane_integration(campaign_id, **kwargs):
+    from .git_campaign_integration import plan
+    return plan(campaign_id, **kwargs)
+
+
+def prepare_lane_integration(campaign_id, **kwargs):
+    from .git_campaign_integration import prepare
+    return prepare(campaign_id, **kwargs)
+
+
+def review_lane_integration(campaign_id, **kwargs):
+    from .git_campaign_integration import review
+    return review(campaign_id, **kwargs)
+
+
+def publish_lane_integration(campaign_id, **kwargs):
+    from .git_campaign_integration import publish
+    return publish(campaign_id, **kwargs)
+
+
+def inspect_lane_integration(campaign_id):
+    from .git_campaign_integration import inspect
+    return inspect(campaign_id)
+
+
+def rollback_lane_integration(campaign_id, **kwargs):
+    from .git_campaign_integration import rollback
+    return rollback(campaign_id, **kwargs)
+
+
+def reconcile_lane_integration(campaign_id, **kwargs):
+    from .git_campaign_integration import reconcile
+    return reconcile(campaign_id, **kwargs)
 
 
 def _fixture_child(root: Path, label: str) -> str:

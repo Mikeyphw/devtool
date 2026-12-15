@@ -29,7 +29,7 @@ def fork(tmp_path):
     git(repo,'remote','add','origin','git@github.com:forkOwner/devtool.git')
     root=tmp_path/'sessions'
     record=start(repo,base_repository='upstream/devtool',head_repository='forkOwner/devtool',
-                 base_sha='b'*40,state_root=root)
+                 base_sha=git(repo,'rev-parse','main'),state_root=root)
     return record,root
 
 
@@ -40,7 +40,7 @@ def pr_row(record, *, number=3, head_repo=None, base_repo=None, label=None, sha=
             'ref':record['head'],'label':label if label is not None else
             f"{head_repo.split('/')[0]}:{record['head']}",
             'repo':{'full_name':head_repo}},'base':{'ref':record['base'],
-            'sha':base_sha or 'b'*40,'repo':{'full_name':base_repo}}}
+            'sha':base_sha or record['base_sha'],'repo':{'full_name':base_repo}}}
 
 
 class Client:
@@ -50,7 +50,7 @@ class Client:
         self._token='test-token'
         self.posts=0
         self.head_sha=record['head_sha']
-        self.base_sha='b'*40
+        self.base_sha=record.get('base_sha') or 'b'*40
     def _get(self,path):
         if 'branches/' in path:
             return {'commit':{'sha':self.head_sha if 'forkOwner' in path else self.base_sha}}
@@ -103,6 +103,7 @@ def test_fork_pinned_base_refuses_drift_before_post(fork,monkeypatch):
     record=start(Path(old['repo_root']),base_repository='upstream/devtool',
                  base_sha='c'*40,state_root=root)
     client=Client(record)
+    client.base_sha=old['base_sha']
     monkeypatch.setattr(delivery,'pull_requests',lambda *args,**kw:[])
     with pytest.raises(DeliverySessionError,match='Base branch drift'):
         delivery.pr(record['id'],state_root=root,client=client,yes=True)
@@ -183,7 +184,7 @@ def test_open_pr_with_wrong_base_is_detected_before_creation(fork,monkeypatch):
 def test_fork_pr_provider_base_sha_mismatch_is_refused(fork,monkeypatch):
     record,root=fork
     fixed=start(Path(record['repo_root']),base_repository='upstream/devtool',
-                base_sha='b'*40,state_root=root)
+                base_sha=record['base_sha'],state_root=root)
     client=Client(fixed,[pr_row(fixed,base_sha='a'*40)])
     monkeypatch.setattr(delivery,'pull_requests',lambda *a,**kw:client.items)
     with pytest.raises(DeliverySessionError,match='PR base branch moved'):
@@ -352,7 +353,7 @@ def test_provider_restricts_extended_ruleset_and_check_paths():
 def test_same_repo_provider_label_is_required_for_exact_match():
     record={'repository':'owner/repo','head_repository':'owner/repo',
             'base_repository':'owner/repo','head':'feature/new','base':'main',
-            'head_sha':'a'*40}
+            'head_sha':'a'*40,'base_sha':'b'*40}
     from devtool.delivery_github import _pr_match
     row=pr_row(record)
     assert _pr_match(row,'owner/repo','feature/new','main','a'*40)
@@ -395,3 +396,21 @@ def test_provider_shared_request_diagnostics_and_no_post_replay(monkeypatch):
     with pytest.raises(DeliverySessionError) as err:request_json(client,'POST','/repos/a/b/pulls',{})
     assert str(err.value)=='GitHub POST provider_unavailable [DNS_FAILURE] — outcome uncertain; do not retry'
     assert opener.methods==['GET','GET','POST']
+
+
+def test_missing_fork_base_refuses_mutation_but_allows_exact_read_only(fork, monkeypatch):
+    old, root = fork
+    record = start(Path(old['repo_root']), base_repository='upstream/devtool',
+                   base_sha='d'*40, state_root=root)
+    client = Client(record)
+    monkeypatch.setattr(delivery, 'pull_requests', lambda *a, **kw: client.items)
+    monkeypatch.setattr(delivery, '_github_request', lambda *a, **kw: pytest.fail('Unexpected POST'))
+    journal = root/(record['id']+'.json')
+    before = journal.read_bytes()
+    assert delivery.pr(record['id'], state_root=root, client=client)['state']=='PR_REQUIRES_APPROVAL'
+    with pytest.raises(DeliverySessionError, match='Partition publication'):
+        delivery.pr(record['id'], state_root=root, client=client, yes=True)
+    assert journal.read_bytes()==before
+    client.items=[pr_row(record)]
+    assert delivery.pr(record['id'], state_root=root, client=client)['state']=='PR_VERIFIED'
+    assert not status(record['id'], state_root=root)['intents']

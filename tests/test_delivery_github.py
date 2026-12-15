@@ -92,7 +92,8 @@ def test_push_read_only_reconciliation_and_remote_drift(session):
 def test_push_approval_and_verified_remote_confirm(session):
     data,root=session
     probe=[None,data['head_sha']]
-    def remote(*a):return probe.pop(0)
+    def remote(_, branch):
+        return data['head_sha'] if branch==data['base'] else probe.pop(0)
     # Missing remote branch does not itself authorize git push.
     assert target.push(data['id'],state_root=root,remote_probe=lambda *a:None)['state']=='PUSH_REQUIRES_APPROVAL'
     pushed=[]
@@ -108,7 +109,7 @@ def test_confirmed_push_backfills_verified_remote_without_replay(session):
     data,root=session
     seq=[None,data['head_sha']]
     assert target.push(data['id'],yes=True,state_root=root,
-                       remote_probe=lambda *a:seq.pop(0), git_push=lambda *a:0)['pushed_now']
+                       remote_probe=lambda _,branch:data['head_sha'] if branch==data['base'] else seq.pop(0), git_push=lambda *a:0)['pushed_now']
     path=root/(data['id']+'.json')
     original=_read(path)
     assert original['remote_verified'] is True
@@ -294,7 +295,9 @@ def test_pred_hf02_post_push_visibility_lag(session, monkeypatch):
     probes = iter([None, None, None, data['head_sha']])
     pushes, reads = [], []
     monkeypatch.setattr(target.time, 'sleep', lambda n: None)
-    def remote(*args):
+    def remote(_, branch):
+        if branch==data['base']:
+            return data['head_sha']
         value = next(probes)
         reads.append(value)
         return value
@@ -315,14 +318,14 @@ def test_pred_hf02_post_push_competing_ref_refused(session, monkeypatch):
         sleep=lambda n: pytest.fail('unexpected ref must not be polled')))
     with pytest.raises(DeliverySessionError, match='uncertain'):
         target.push(data['id'], yes=True, state_root=root,
-                    remote_probe=lambda *a: next(probes), git_push=lambda *a: pushes.append(a) or 0)
+                    remote_probe=lambda _,branch:data['head_sha'] if branch==data['base'] else next(probes), git_push=lambda *a: pushes.append(a) or 0)
     assert len(pushes) == 1
 
 
 def test_pred_hf02_confirmed_push_api_projection_lag(session, monkeypatch):
     data, root = session
     seq = iter([None, data['head_sha']])
-    target.push(data['id'], yes=True, state_root=root, remote_probe=lambda *a:next(seq), git_push=lambda *a:0)
+    target.push(data['id'], yes=True, state_root=root, remote_probe=lambda _,branch:data['head_sha'] if branch==data['base'] else next(seq), git_push=lambda *a:0)
     cli = Client(data, items=[fake_pr(data)])
     remote = iter(['b'*40, data['head_sha'], data['head_sha']])
     cli._get = lambda path: {'commit':{'sha':next(remote)}}
@@ -335,7 +338,7 @@ def test_pred_hf02_confirmed_push_api_projection_lag(session, monkeypatch):
 def test_pred_hf02_confirmed_push_stale_pr_projection(session, monkeypatch):
     data, root = session
     seq = iter([None, data['head_sha']])
-    target.push(data['id'], yes=True, state_root=root, remote_probe=lambda *a:next(seq), git_push=lambda *a:0)
+    target.push(data['id'], yes=True, state_root=root, remote_probe=lambda _,branch:data['head_sha'] if branch==data['base'] else next(seq), git_push=lambda *a:0)
     assert status(data['id'],state_root=root)['remote_verified'] is True
     cli=Client(data)
     stale=fake_pr(data,sha='b'*40)
