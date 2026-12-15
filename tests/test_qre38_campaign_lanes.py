@@ -258,3 +258,38 @@ def test_ambient_git_environment_cannot_alias_checkout_identity(registered, monk
     with pytest.raises(campaign.GitCampaignError, match='trusted Git'):
         campaign.plan_lane_campaign(root, 'ambient', spec)
     assert not campaign.campaign_path('ambient').exists()
+
+
+def test_lane_state_atomic_cleanup_owns_only_created_inode(tmp_path, monkeypatch):
+    target=tmp_path/'state.json'
+    target.write_text('old')
+    original=lanes.os.replace
+    def fail(*args,**kwargs):
+        raise OSError('controlled write failure')
+    monkeypatch.setattr(lanes.os,'replace',fail)
+    with pytest.raises(OSError,match='controlled'):
+        lanes._write(target,{'new':True})
+    assert target.read_text()=='old' and not list(tmp_path.glob('.lane-*'))
+    monkeypatch.setattr(lanes.os,'replace',original)
+    lanes._write(target,{'new':True})
+    assert target.read_text()=='{"new":true}\n' and not list(tmp_path.glob('.lane-*'))
+
+
+@pytest.mark.parametrize('kind',['file','symlink','hardlink'])
+def test_lane_state_cleanup_preserves_substituted_path(tmp_path,monkeypatch,kind):
+    import os
+    target=tmp_path/'state.json';target.write_text('old')
+    foreign=tmp_path/'foreign';foreign.write_text('foreign')
+    def substitute(src,dst,*,src_dir_fd,dst_dir_fd):
+        temp=tmp_path/src
+        temp.unlink()
+        if kind=='file':temp.write_text('replacement')
+        elif kind=='symlink':temp.symlink_to(foreign)
+        else:os.link(foreign,temp)
+        raise OSError('controlled substitution')
+    monkeypatch.setattr(lanes.os,'replace',substitute)
+    with pytest.raises(OSError,match='controlled'):
+        lanes._write(target,{'new':True})
+    found=list(tmp_path.glob('.lane-*'))
+    assert len(found)==1 and found[0].read_text()==('replacement' if kind=='file' else 'foreign')
+    assert foreign.read_text()=='foreign' and target.read_text()=='old'

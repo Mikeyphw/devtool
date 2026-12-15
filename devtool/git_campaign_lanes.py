@@ -14,7 +14,6 @@ from pathlib import Path
 import re
 import stat
 import subprocess
-import tempfile
 from uuid import uuid4
 
 from . import git_campaign as campaign, host_file_lock, milestone_ledger as ledger
@@ -118,17 +117,43 @@ def _write(path, value):
     _path_safe(path)
     raw = campaign._canonical(value).encode('utf-8') + b'\n'
     need(len(raw) <= LIMIT, 'Campaign state exceeds bounded retention; review before advancing')
-    fd, temp = tempfile.mkstemp(prefix='.lane-', dir=path.parent)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        with os.fdopen(fd, 'wb') as stream:
-            stream.write(raw)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temp, path)
-        _sync_dir(path.parent)
+        parent = os.fstat(directory)
+        need(parent.st_uid == os.geteuid() and not parent.st_mode & 0o022,
+             'Campaign state directory is not privately controlled')
+        temp = '.lane-' + uuid4().hex
+        fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory)
+        try:
+            owned = os.fstat(fd)
+
+            def owns_temp():
+                try:
+                    current = os.stat(temp, dir_fd=directory, follow_symlinks=False)
+                except FileNotFoundError:
+                    return False
+                return (stat.S_ISREG(current.st_mode) and current.st_nlink == 1 and
+                        (current.st_dev, current.st_ino, current.st_uid) ==
+                        (owned.st_dev, owned.st_ino, owned.st_uid))
+
+            try:
+                with os.fdopen(fd, 'wb', closefd=False) as stream:
+                    stream.write(raw)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                need(owns_temp(), 'Campaign temporary state ownership changed')
+                os.replace(temp, path.name, src_dir_fd=directory, dst_dir_fd=directory)
+                os.fsync(directory)
+            finally:
+                # Only the exclusive file created by this invocation can be
+                # cleaned. A substituted inode, symlink or foreign hardlink
+                # is not ours. Keep the original fd alive through this check.
+                if owns_temp():
+                    os.unlink(temp, dir_fd=directory)
+        finally:
+            os.close(fd)
     finally:
-        if os.path.exists(temp):
-            os.unlink(temp)
+        os.close(directory)
 
 
 @contextmanager

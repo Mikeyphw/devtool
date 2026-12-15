@@ -190,6 +190,30 @@ def _reviewed_remote(item, probe, observed):
         raise DeliverySessionError('Reviewed merge branch already exists at a different commit')
 
 
+def _publication_push_base(item, probe):
+    """Observe the actual base of the repository being written.
+
+    For a fork, its origin base is distinct from the upstream PR base. Inspect
+    both histories without substituting one provider identity for the other.
+    """
+    from .delivery_session import _partition_publication_review
+    observed = probe(item['repo_root'], item['base'])
+    pinned = item.get('base_sha')
+    same = item.get('base_repository', item['repository']).casefold() == item['repository'].casefold()
+    if same:
+        if pinned is not None and observed != pinned:
+            raise DeliverySessionError('Partition publication base moved or absent before write intent')
+        _partition_publication_review(item, observed_base_sha=observed)
+        return observed
+    _partition_publication_review(item)
+    if observed is not None:
+        # A fork origin with partition history must not be treated as legacy,
+        # even if the separately pinned upstream is not enrolled.
+        origin = {**item, 'base_sha':None}
+        _partition_publication_review(origin, observed_base_sha=observed)
+    return pinned
+
+
 def _successor_pr_read(item, head, client=None):
     if _successor_predecessor(item) is None:
         return None
@@ -250,6 +274,8 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
                          remote_probe=read_probe,auth='auto',successor_client=successor_client)
             outcome['workflow_write_scope_required']=needs_workflows
             return outcome
+        if recovery_intent_id is None:
+            _publication_push_base(bound,read_probe)
         permission='branch_write_workflows' if needs_workflows else 'branch_write'
         credential = provider.issue(bound['repository'], permission)
         # No new journal intent is recorded if the credential cannot be used
@@ -335,18 +361,15 @@ def push(session_id: str, *, yes: bool = False, state_root: Path | None = None,
             raise DeliverySessionError('Remote changed during negative push reconciliation')
         if current is None and remote_probe(item['repo_root'],item['base']) != item['base_sha']:
             raise DeliverySessionError('Remote base changed during negative push reconciliation')
-        from .delivery_session import _partition_publication_review
-        if _partition_publication_review(item) is not None and remote_probe(item['repo_root'], item['base']) != item['base_sha']:
-            raise DeliverySessionError('Partition publication base moved before recovery intent')
+        publication_base = _publication_push_base(item,remote_probe)
         intent=recover_push_intent(session_id,key,recovery_intent_id,
                                    remote_old_sha=current,approved=True,state_root=state_root,
-                                   prior_branch_absent=prior_branch_absent)
+                                   prior_branch_absent=prior_branch_absent,
+                                   publication_base_sha=publication_base)
     else:
-        from .delivery_session import _partition_publication_review
-        if _partition_publication_review(item) is not None and remote_probe(item['repo_root'], item['base']) != item['base_sha']:
-            raise DeliverySessionError('Partition publication base moved before write intent')
+        publication_base = _publication_push_base(item,remote_probe)
         intent=record_intent(session_id,'push',key,approved=True,state_root=state_root,
-                             push_observation={'remote_head_sha':current})
+                             push_observation={'remote_head_sha':current},publication_base_sha=publication_base)
         if not intent['new']:
             raise DeliverySessionError('Previous push intent cannot be replayed; reconcile remote branch')
     if git_push is None:
@@ -516,7 +539,6 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
        prior_process_finished: bool = False, acknowledge_original_request: bool = False) -> dict[str, Any]:
     item = _checked(session_id, state_root=state_root)
     from .delivery_session import _partition_publication_review
-    partition_review = _partition_publication_review(item)
     slug, head, base, sha = (item[x] for x in ('repository','head','base','head_sha'))
     base_repo = _slug(item.get('base_repository') or slug)
     head_repo = _slug(item.get('head_repository') or slug)
@@ -665,9 +687,13 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
         intent=recover_pr_intent(session_id,key,recovery_intent_id,approved=True,prior_process_finished=True,
             acknowledge_original_request=acknowledge_original_request,request_sha256=request_digest,observations=observations,state_root=state_root)
     else:
-        if partition_review is not None and _remote_head(client, base_repo, base) != pinned_base:
+        # Read-only identity reconciliation above never authorizes a POST.
+        # Evaluate the local partition gate immediately before new intent.
+        _partition_publication_review(item, observed_base_sha=base_tip)
+        if _remote_head(client, base_repo, base) != base_tip:
             raise DeliverySessionError('Partition publication base moved before PR write intent')
-        intent=record_intent(session_id,'pr_create',key,approved=True,state_root=state_root,request_sha256=request_digest)
+        intent=record_intent(session_id,'pr_create',key,approved=True,state_root=state_root,request_sha256=request_digest,
+                             publication_base_sha=base_tip)
     if not intent['new']:
         raise DeliverySessionError('Previous PR creation outcome unresolved; reconcile, do not retry')
     response = _github_request(client, 'POST', f'/repos/{base_repo}/pulls', payload)

@@ -261,7 +261,16 @@ def test_selected_runtime_reader_exact_git_inventory(approved, tmp_path):
 def test_native_author_and_carrier_diagnose_partition_policy(approved, tmp_path):
     from devtool import launcher_v4_author as author_api, launcher_v4_merge as route
     from devtool import launcher_v4_native as native
-    runtime=Path(__file__).resolve().parents[1]
+    source=Path(__file__).resolve().parents[1]
+    commit=git(source,'rev-parse','HEAD')
+    runtime=tmp_path.parent/(tmp_path.name+'-clean-runtime')
+    # CI may generate coverage and qualification outputs in the test checkout.
+    # Read only its committed objects; do not clean or modify that checkout.
+    git(source,'clone','--shared','--no-checkout',str(source),str(runtime))
+    git(runtime,'remote','set-url','origin','https://github.com/Mikeyphw/devtool.git')
+    git(runtime,'checkout','--detach',commit)
+    assert git(runtime,'rev-parse','HEAD^{tree}')==git(source,'rev-parse',commit+'^{tree}')
+    assert not git(runtime,'status','--porcelain','--untracked-files=all')
     author,_,m=combined(approved,selected=False)
     # The reviewed feature branch is the committed authored merge, not a
     # synthetic checkout identity. The runtime is independently pinned.
@@ -284,3 +293,90 @@ def test_native_author_and_carrier_diagnose_partition_policy(approved, tmp_path)
     rc,report=route.execute_merge(args,pkg)
     assert rc==0 and report['snapshot_only'] and report['reviewed_merge']==m
     assert not dest.exists() and git(approved,'show-ref')==before
+    # Dirty runtime still refused by production attestation, not hidden by the fixture.
+    from devtool.native_runtime_preflight import NativePreflightError
+    (runtime/'untracked-runtime-control.txt').write_text('dirty fixture control')
+    with pytest.raises(NativePreflightError,match='dirty'):
+        author_api.author_reviewed_merge(author,runtime,config,m,bundle,ledger.digest(bundle.read_bytes()))
+
+
+def test_legacy_base_requires_exact_commit_for_mutation(repo):
+    git(repo,'branch','-M','main')
+    for remote in ('example/fixture', 'upstream/fixture'):
+        record=session(repo,'b'*40)
+        record['base_repository']=remote
+        with pytest.raises(ledger.LedgerError,match='exact local prior base'):
+            pub.session_review(record)
+        record['base_sha']=git(repo,'rev-parse','HEAD')
+        assert pub.session_review(record) is None
+    assert pub.session_review(session(repo,None)) is None
+    # A locally available noncommit is not equivalent to an absent base.
+    blob=git(repo,'rev-parse','HEAD:'+git(repo,'ls-files').splitlines()[0])
+    with pytest.raises(ledger.LedgerError,match='not an exact commit'):
+        pub.session_review(session(repo,blob))
+
+
+def test_provider_only_base_cannot_hide_local_enrollment(repo):
+    git(repo,'branch','-M','main')
+    legacy=git(repo,'rev-parse','HEAD')
+    independent_policy(repo)
+    enrollment(repo)
+    git(repo,'switch','-qc','legacy-side',legacy)
+    with pytest.raises(ledger.LedgerError,match='exact local prior base'):
+        pub.session_review(session(repo,'b'*40))
+    git(repo,'switch','main')
+    with pytest.raises(ledger.LedgerError,match='exact local prior base'):
+        pub.session_review(session(repo,'b'*40))
+
+
+def test_shallow_unenrolled_history_not_negative_evidence(repo,tmp_path):
+    target=tmp_path.parent/(tmp_path.name+'-shallow')
+    git(repo,'clone','--depth=1',repo.as_uri(),str(target))
+    with pytest.raises(ledger.LedgerError,match='Shallow'):
+        pub.session_review(session(target,'b'*40))
+
+
+def test_legacy_head_cannot_publish_against_enrolled_upstream(repo):
+    git(repo,'branch','-M','main')
+    legacy=git(repo,'rev-parse','HEAD')
+    independent_policy(repo)
+    enrollment(repo)
+    enrolled_base=git(repo,'rev-parse','HEAD')
+    git(repo,'switch','-qc','feature/legacy',legacy)
+    record=session(repo,enrolled_base,base_repository='upstream/fixture')
+    with pytest.raises(ledger.LedgerError,match='same-repository prior base'):
+        pub.session_review(record)
+
+
+@pytest.mark.parametrize('base_kind', ['unknown', 'remote-only-enrolled'])
+def test_unpinned_native_publication_requires_actual_provider_base(repo, tmp_path, monkeypatch, base_kind):
+    git(repo,'branch','-M','main')
+    git(repo,'remote','add','origin','https://github.com/example/fixture.git')
+    legacy=git(repo,'rev-parse','HEAD')
+    if base_kind=='remote-only-enrolled':
+        independent_policy(repo)
+        enrollment(repo)
+        actual=git(repo,'rev-parse','HEAD')
+        # Keep the object without any ref advertising the remote-only history.
+        git(repo,'switch','-qc','feature/legacy',legacy)
+        git(repo,'branch','-f','main',legacy)
+    else:
+        actual='d'*40
+        git(repo,'switch','-qc','feature/legacy')
+    state=tmp_path/'publication-journal'
+    item=ds.start(repo,base='main',state_root=state)
+    path=ds._path(state,item['id']);before=path.read_bytes()
+    def remote(_,branch):
+        return actual if branch=='main' else None
+    with pytest.raises(ds.DeliverySessionError,match='Partition publication'):
+        dg.push(item['id'],yes=True,state_root=state,remote_probe=remote,
+                git_push=lambda *_:pytest.fail('Unexpected push'))
+    assert path.read_bytes()==before
+    class Client:
+        _token='fixture'
+    monkeypatch.setattr(dg,'_remote_head',lambda _,slug,branch: actual if branch=='main' else item['head_sha'])
+    monkeypatch.setattr(dg,'pull_requests',lambda *a,**kw:[])
+    monkeypatch.setattr(dg,'_github_request',lambda *a,**kw:pytest.fail('Unexpected POST'))
+    with pytest.raises(ds.DeliverySessionError,match='Partition publication'):
+        dg.pr(item['id'],yes=True,state_root=state,client=Client())
+    assert path.read_bytes()==before

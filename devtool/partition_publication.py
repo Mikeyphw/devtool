@@ -103,8 +103,40 @@ def _historical(root, commit):
 
 
 def applicable(root, base, head):
-    """Recognize removed marker/records too, not just an enrolled HEAD."""
+    """Strict source-object binding for reviewed native publication routes."""
+    _safe_graph(root)
     return _historical(root, head) or bool(base and _historical(root, base))
+
+
+def _local_base_available(root, base):
+    # Git's batch protocol distinguishes a genuinely absent object from a
+    # failed inventory command. Never convert a command failure or noncommit
+    # object into a negative enrollment observation.
+    need(isinstance(base, str) and ledger.GIT.fullmatch(base), 'Invalid partition publication base identity')
+    raw = git_bytes(root, 'cat-file', '--batch-check=%(objectname) %(objecttype)',
+                    offline=True, input_bytes=(base + '\n').encode('ascii'))
+    if raw == (base + ' missing\n').encode('ascii'):
+        return False
+    need(raw == (base + ' commit\n').encode('ascii'), 'Partition publication base is not an exact commit')
+    return True
+
+
+def _session_applicable(root, base, head):
+    """A missing pinned object is unknown, never a negative enrollment proof.
+
+    Legacy unpinned sessions retain their source-side checks. A pinned base,
+    including an upstream fork base, must be available with complete history.
+    """
+    _safe_graph(root)
+    if _historical(root, head):
+        return True
+    if base is not None:
+        need(_local_base_available(root, base),
+             'Partition history requires exact local prior base; obtain the pinned base commit and complete history')
+        return _historical(root, base)
+    need(not _git(root, 'log', '--all', '--full-history', '-1', '--format=%H',
+                  '--', parts.PREFIX.rstrip('/')), 'Partition history requires exact local prior base')
+    return False
 
 
 def _policy(root, base, head, repository, branch):
@@ -195,15 +227,21 @@ def reviewed_merge(root, binding):
     return _decision(root, base, head, policy, 'REVIEWED_SUCCESSOR' if successor else 'REVIEWED_MERGE', result)
 
 
-def session_review(record):
+def session_review(record, *, observed_base_sha=None):
     """Native mutation gate. Ordinary private apply/session creation is unchanged."""
     root = Path(record['repo_root'])
     base, head = record.get('base_sha'), record['head_sha']
-    if not applicable(root, base, head):
+    if observed_base_sha is not None:
+        need(base in (None, observed_base_sha), 'Partition publication provider base differs from pinned base')
+    # A fresh provider tip may prove a legacy base, but cannot create a
+    # missing independent partition pin or authorize enrollment.
+    effective_base = observed_base_sha if observed_base_sha is not None else base
+    if not _session_applicable(root, effective_base, head):
         return None
     need(isinstance(base, str) and ledger.GIT.fullmatch(base) and base != head and
          record.get('base_repository', record['repository']) == record['repository'],
          'Partition publication requires exact same-repository prior base')
+    need(_local_base_available(root, base), 'Partition history requires exact local prior base')
     if record.get('reviewed_merge') is not None:
         m = record['reviewed_merge']
         need(m['base_commit'] == base and m['merge_commit'] == head and m['repository'] == record['repository'] and

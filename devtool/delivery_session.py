@@ -766,11 +766,11 @@ def pr_merge_key(record: Mapping[str, Any]) -> str:
     return _digest({'repository': record['repository'], 'number': number, 'head': head, 'base': base, 'method': 'merge'})
 
 
-def _partition_publication_review(record):
+def _partition_publication_review(record, *, observed_base_sha=None):
     """Fail closed before reserving a source publication intent."""
     from .partition_publication import session_review
     try:
-        return session_review(record)
+        return session_review(record, observed_base_sha=observed_base_sha)
     except (ValueError, RuntimeError, OSError) as exc:
         raise DeliverySessionError('Partition publication reader or source continuity refused',
                                    code='MILESTONE_LEDGER_PREFLIGHT_REFUSED') from exc
@@ -780,7 +780,8 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
                   state_root: Path | None = None,
                   push_observation: dict[str, Any] | None = None,
                   request_sha256: str | None = None,
-                  merge_repository_id: int | None = None) -> dict[str, Any]:
+                  merge_repository_id: int | None = None,
+                  publication_base_sha: str | None = None) -> dict[str, Any]:
     """Record an authorized non-idempotent intent *before* a remote mutation.
 
     A repeat returns the unresolved original, never a new permission to retry.
@@ -800,8 +801,14 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
             current["git_dir"] != record["git_dir"] or
             current["repository"] != record["repository"]):
             raise DeliverySessionError("Source drift: refusing to create a mutation intent", code='DELIVERY_SOURCE_DRIFT_REFUSING_TO_CREATE_A_MUTATION_INTENT')
+        if publication_base_sha is not None and operation not in ('push', 'pr_create', 'pr_merge'):
+            raise DeliverySessionError('Unexpected publication base observation')
         if operation in ('push', 'pr_create', 'pr_merge'):
-            _partition_publication_review(record)
+            # The remote gate supplies its freshly observed exact base; the
+            # journal independently rechecks the object, not just a verdict.
+            if operation == 'pr_merge' and publication_base_sha is None:
+                publication_base_sha = (record.get('pr') or {}).get('base_sha')
+            _partition_publication_review(record, observed_base_sha=publication_base_sha)
         if 'reviewed_merge' in record:
             from .native_merge_delivery import verify_checkout
             verify_checkout(Path(record['repo_root']), record['reviewed_merge'])
@@ -851,7 +858,8 @@ def record_intent(identity: str, operation: str, key: str, *, approved: bool,
 
 def recover_push_intent(identity: str, key: str, prior_intent_id: str, *,
                         remote_old_sha: str | None, approved: bool, state_root: Path | None = None,
-                        prior_branch_absent: bool = False) -> dict[str, Any]:
+                        prior_branch_absent: bool = False,
+                        publication_base_sha: str | None = None) -> dict[str, Any]:
     """Explicit second push attempt after independent negative remote verification.
 
     Caller proves the previous foreground Git process exited and independently
@@ -873,7 +881,7 @@ def recover_push_intent(identity: str, key: str, prior_intent_id: str, *,
         current = _identity(Path(record['repo_root']), head=record['head'], base=record['base'])
         if any(current[k] != record[k] for k in ('head_sha','git_dir','repository')):
             raise DeliverySessionError('Push recovery source binding changed', code='DELIVERY_PUSH_RECOVERY_SOURCE_BINDING_CHANGED')
-        _partition_publication_review(record)
+        _partition_publication_review(record, observed_base_sha=publication_base_sha)
         # Single-parent remediation is deliberately narrow: remote is exactly
         # the previous source, not an arbitrary ancestor or different PR.
         parents = _git(Path(record['repo_root']), 'rev-list', '--parents', '-n', '1', 'HEAD').split()

@@ -311,7 +311,7 @@ def test_existing_remote_tip_requires_proven_fast_forward(repo, tmp_path):
     probes=iter((previous,item['head_sha']))
     invoked=[]
     pushed=delivery_github.push(item['id'],yes=True,state_root=folder,
-        remote_probe=lambda *_:next(probes),
+        remote_probe=lambda _,branch:previous if branch==item['base'] else next(probes),
         git_push=lambda *_: invoked.append('regular-git-push') or 0)
     assert pushed['state']=='PUSH_VERIFIED'
     assert invoked==['regular-git-push']

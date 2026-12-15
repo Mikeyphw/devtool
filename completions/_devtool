@@ -799,7 +799,7 @@ _devtool() {
                 ;;
               campaign)
                 if (( ${#line} < 3 )); then
-                  _values 'campaign action' start checkpoint rollback supersede range-diff status restore-dirty seal roadmap-plan lane-plan lane-start lane-status lane-checkpoint lane-reconcile execution-plan execution-status execution-apply execution-reconcile integration-plan integration-status integration-prepare integration-review integration-apply integration-rollback integration-reconcile
+                  _values 'campaign action' start checkpoint rollback supersede range-diff status restore-dirty seal roadmap-plan lane-plan lane-start lane-status lane-checkpoint lane-reconcile execution-plan execution-status execution-apply execution-reconcile execution-wave-plan execution-wave-apply execution-wave-reconcile integration-plan integration-status integration-prepare integration-review integration-apply integration-rollback integration-reconcile
                 else
                   case $line[3] in
                     start)
@@ -834,6 +834,15 @@ _devtool() {
                       ;;
                     execution-reconcile)
                       _arguments '1:campaign id:' '--intent-sha256[Exact pending execution intent digest]:intent sha256:' '--package[Exact native package file]:package:_files' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    execution-wave-plan)
+                      _arguments '1:campaign id:' '--wave-file[Bounded reviewed native wave specification JSON]:wave file:_files' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    execution-wave-apply)
+                      _arguments '1:campaign id:' '--wave-file[Bounded reviewed native wave specification JSON]:wave file:_files' '--plan-sha256[Independently reviewed exact native wave plan SHA-256]:plan sha256:' '--json[Emit exact native JSON (also the default)]'
+                      ;;
+                    execution-wave-reconcile)
+                      _arguments '1:campaign id:' '--intent-sha256[Exact original pending wave intent digest]:intent sha256:' '--json[Emit exact native JSON (also the default)]'
                       ;;
                     integration-plan)
                       _arguments '1:campaign id:' '*--lane[Selected lane ID; repeat in integration order]:lane:' '*--gate[Required qualification obligation; repeat]:gate:' '--json[Emit exact native JSON (also the default)]'
