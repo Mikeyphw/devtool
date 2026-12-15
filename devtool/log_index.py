@@ -112,10 +112,16 @@ def _directory(path: Path):
     """Walk directories using no-follow descriptors; never race via symlink parents."""
     if not path.is_absolute() or '..' in path.parts:
         raise ValueError('unsafe directory path')
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    fd = os.open(path.anchor, flags)
+    read_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    # Android allows searching system-owned ancestors without allowing their
+    # directory entries to be read. Keep those descriptors traversal-only;
+    # the final producer directory must still be readable and no-follow.
+    walk_flags = getattr(os, 'O_PATH', os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+    parts = path.parts[1:]
+    fd = os.open(path.anchor, walk_flags if parts else read_flags)
     try:
-        for component in path.parts[1:]:
+        for index, component in enumerate(parts):
+            flags = read_flags if index == len(parts) - 1 else walk_flags
             child = os.open(component, flags, dir_fd=fd)
             os.close(fd)
             fd = child
