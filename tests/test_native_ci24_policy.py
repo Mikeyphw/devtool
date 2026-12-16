@@ -163,15 +163,24 @@ def data(tmp_path,monkeypatch):
         def get_run(self,*args):self.reads.append('run');return copy.deepcopy(self.run)
         def run_artifacts(self,*args):return [{'name':p.artifact_name(123,1,SCOPE),'id':99}]
         def get_artifact(self,*args):
-            with ZipFile(archive,'w') as z:z.writestr('tree-proof.json',json.dumps(self.proof))
+            with ZipFile(archive,'w') as z:
+                from zipfile import ZipInfo
+                z.writestr(ZipInfo('tree-proof.json', (2020,1,1,0,0,0)),json.dumps(self.proof))
             if self.corrupt:archive.write_bytes(b'bad zip')
             self.bytes=archive.read_bytes();return {'name':p.artifact_name(123,1,SCOPE),'id':99,'workflow_run':{'id':123,'head_sha':head},'expired':self.expired,'size_in_bytes':len(self.bytes),'digest':'sha256:'+('f'*64 if self.bad_digest else hashlib.sha256(self.bytes).hexdigest())}
         def artifact_download_location(self,*args):return 'https://results.actions.githubusercontent.com/fixture'
         def _get(self,path):return copy.deepcopy(self.pr if '/pulls/' in path else self.commit)
         def run_attempt_jobs(self,*args):return copy.deepcopy(self.jobs)
     api=API()
-    def download(client,url,output):output.write_bytes(client.bytes);return hashlib.sha256(client.bytes).hexdigest(),len(client.bytes)
-    monkeypatch.setattr(p,'_download_blob',download)
+    def download(client, slug, aid, output, expected, expected_size):
+        from devtool.actions_artifacts import RecoveryArchiveCorrupt
+        if hashlib.sha256(client.bytes).hexdigest() != expected or len(client.bytes) != expected_size:
+            raise RecoveryArchiveCorrupt('fixture archive differs')
+        output.write_bytes(client.bytes)
+        output.chmod(0o600)
+        return {'archive_bytes': len(client.bytes)}
+    monkeypatch.setattr('devtool.actions_artifacts.recover_archive', download)
+    monkeypatch.setenv('DEVTOOL_XDG_DIR', str(tmp_path/'proof-state'))
     return root,env,api,old,identity
 
 
@@ -233,3 +242,28 @@ def test_native_track_stops_after_verified_tree_reuse_without_exact_pass(source,
     assert result['tree_verified'] and not result['ci_verified']
     assert result['qualification_scope'] == 'tree-equivalent'
     assert calls == [False, False, False]
+
+
+from devtool.actions_artifacts import recover_archive as _native_tree_recover
+
+
+def test_qre42_tree_proof_resumes_partial_transfer(data, monkeypatch):
+    from test_actions_04_artifact_retrieval import InterruptedResponse, Response, Opener
+    from devtool.github_actions import GitHubActionsError
+    root, env, api, old, identity = data
+    api.get_artifact(p.REPO, 99)
+    archive = api.bytes; cut = len(archive) // 2
+    api.timeout = 2; api._opener = Opener(InterruptedResponse(archive[:cut]))
+    monkeypatch.setattr('devtool.actions_artifacts.recover_archive', _native_tree_recover)
+    with pytest.raises(GitHubActionsError, match='interrupted'):
+        p._proof(api, api.run, SCOPE)
+    folder = root.parent/'proof-state'/'proof-transfers-v1'
+    stage, = folder.glob('.download-*.part')
+    assert stage.read_bytes() == archive[:cut]
+    response = Response(archive[cut:]); response.status = 206
+    response.headers = {'Content-Range': f'bytes {cut}-{len(archive)-1}/{len(archive)}'}
+    api._opener = Opener(response)
+    result, digest = p._proof(api, api.run, SCOPE)
+    assert result == api.proof and digest == hashlib.sha256(archive).hexdigest()
+    assert api._opener.requests[0].get_header('Range') == f'bytes={cut}-'
+    assert not stage.exists()

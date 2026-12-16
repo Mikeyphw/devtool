@@ -139,11 +139,17 @@ def recursive_fixture(tmp_path, monkeypatch):
     f.push_policy = {'required': {'Source CI': 42, 'Other': 43}}
     f.evidence = {'runs': [{'workflow_id': 42, 'run_id': 102, 'attempt': 1}, {'workflow_id': 43, 'run_id': 500, 'attempt': 1}]}
     f.api = RecursiveProvider(f)
-    def download(client, location, output):
+    def download(client, slug, aid, output, expected, expected_size):
+        location = client.artifact_download_location(slug, aid)
         data = Path(location).read_bytes()
         output.write_bytes(data)
-        return reuse.digest(data), len(data)
-    monkeypatch.setattr(reuse, '_download_blob', download)
+        output.chmod(0o600)
+        if reuse.digest(data) != expected or len(data) != expected_size:
+            output.unlink()
+            raise reuse.RecoveryArchiveCorrupt("fixture archive differs")
+        return {"archive_bytes": len(data)}
+    monkeypatch.setattr('devtool.actions_artifacts.recover_archive', download)
+    monkeypatch.setenv('DEVTOOL_XDG_DIR', str(tmp_path/'proof-state'))
     monkeypatch.setattr(reuse, 'capsule_image', lambda g: IMAGE_ID)
     f.calls = []
     actual_run = subprocess.run

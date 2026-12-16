@@ -182,3 +182,53 @@ def test_download_uses_populated_xdg_registry_without_creating_legacy_authority(
     assert not (r / '.devtool/artifacts').exists()
     assert len(load_registry(r)['items']) == 1
     assert verify_download(GitHubActionsClient(opener=Opener(Response(remote()), Response(artifact()))), SLUG, RID, AID, r)['archive_verified']
+
+
+class InterruptedResponse(Response):
+    def read(self, n):
+        block = super().read(n)
+        if not block:
+            raise ConnectionResetError('fixture disconnect')
+        return block
+
+
+def test_qre42_interrupted_archive_range_resume(tmp_path):
+    b = archive(); cut = len(b) // 2; root = repo(tmp_path)
+    first = Opener(Response(remote()), Response(artifact(b)), redirect(), InterruptedResponse(b[:cut]))
+    with pytest.raises(GitHubActionsError, match='interrupted'):
+        download_artifact(GitHubActionsClient('TOKEN', opener=first), SLUG, RID, AID, root)
+    assert not load_registry(root)['items']
+    suffix = Response(b[cut:]); suffix.status = 206
+    suffix.headers = {'Content-Range': f'bytes {cut}-{len(b)-1}/{len(b)}', 'Content-Length': str(len(b)-cut)}
+    second = Opener(Response(remote()), Response(artifact(b)), redirect(), suffix)
+    result = download_artifact(GitHubActionsClient('TOKEN', opener=second), SLUG, RID, AID, root)
+    assert second.requests[-1].get_header('Range') == f'bytes={cut}-'
+    assert second.requests[-1].get_header('Authorization') is None
+    assert result['transfer']['reused_bytes'] == cut
+    assert result['transfer']['downloaded_bytes'] == len(b)-cut
+    assert Path(result['file']).read_bytes() == b
+    assert not list(Path(result['file']).parent.glob('.download-*.part'))
+
+
+@pytest.mark.parametrize('scenario', ['full-response', 'wrong-range', 'corrupt-prefix'])
+def test_qre42_range_fallback_and_refusal(tmp_path, scenario):
+    from devtool.actions_artifacts import recover_archive
+    b = archive(); cut = len(b) // 2; stage = tmp_path / 'stage.part'
+    stage.write_bytes((b'X' * cut) if scenario == 'corrupt-prefix' else b[:cut]); stage.chmod(0o600)
+    suffix = Response(b[cut:]); suffix.status = 206
+    suffix.headers = {'Content-Range': f'bytes {cut}-{len(b)-1}/{len(b)}'}
+    if scenario == 'wrong-range':
+        suffix.headers['Content-Range'] = f'bytes {cut+1}-{len(b)-1}/{len(b)}'
+    opener = Opener(*([redirect(), Response(b)] if scenario == 'full-response' else
+                       [redirect(), suffix, redirect(), Response(b)] if scenario == 'corrupt-prefix' else
+                       [redirect(), suffix]))
+    client = GitHubActionsClient('TOKEN', opener=opener)
+    if scenario == 'wrong-range':
+        with pytest.raises(GitHubActionsError, match='Content-Range'):
+            recover_archive(client, SLUG, AID, stage, hashlib.sha256(b).hexdigest(), len(b))
+        assert stage.read_bytes() == b[:cut]
+        return
+    result = recover_archive(client, SLUG, AID, stage, hashlib.sha256(b).hexdigest(), len(b))
+    assert stage.read_bytes() == b and result['reused_bytes'] == 0
+    assert all(request.get_header('Authorization') is None for request in opener.requests if 'githubusercontent' in request.full_url)
+    assert recover_archive(client, SLUG, AID, stage, hashlib.sha256(b).hexdigest(), len(b))['downloaded_bytes'] == 0

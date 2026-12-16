@@ -82,7 +82,13 @@ CLASSIFIED_FILES: dict[str, str] = {
 # removed destructive call requires fresh review, without freezing unrelated
 # lines or resurrecting historical source SHA assertions.
 NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
-    'devtool/local_source_qualification.py': ('os.unlink(name)',),
+    'devtool/local_source_qualification.py': ('if os.path.exists(name): os.unlink(name)', 'path.unlink(); changed = True'),
+    'devtool/partial_rerun_artifacts.py': ('transfer_path.unlink(missing_ok=True)', 'transfer_path.unlink(missing_ok=True)'),
+    'devtool/qualification_artifact_tree.py': ('path.unlink(); continue', 'if os.path.lexists(name): os.unlink(name)', 'path.unlink(); q.sync_dir(root)'),
+    'devtool/qualification_guest_gate.py': ('shutil.rmtree(staged)',),
+    'devtool/qualification_native_build.py': ('if stage.exists(): shutil.rmtree(stage)',),
+    'devtool/qualification_native_gate.py': ('shutil.rmtree(path)',),
+    'devtool/qualification_runtime_envelope.py': ('if os.path.exists(temp): os.unlink(temp)', 'if stage.exists(): shutil.rmtree(stage)', 'shutil.rmtree(q.private(stage))', 'path.unlink()'),
     'devtool/qualification_retention.py': ('path.unlink()',),
     'devtool/reservations.py': ('Path(name).unlink(missing_ok=True)',),
     'devtool/run_store.py': ('tmp.unlink(missing_ok=True)',),
@@ -178,7 +184,13 @@ NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
                                'if os.path.exists(name): os.unlink(name)')}
 
 NEW_REVIEWED_RATIONALES: dict[str, str] = {
-    'devtool/local_source_qualification.py': 'Create-only receipt publication removes only its exclusively allocated mkstemp staging pathname after linking and syncing the receipt in a private campaign directory. Existing receipts and checkpoints are never deleted; this inventory classifies the exact callsite, not arbitrary path deletion or a race-safety waiver.',
+    'devtool/local_source_qualification.py': 'Create-only publication cleans its exclusive mkstemp staging name; recovery under campaign lease removes only recognized unpublished staging regular files with owner, mode and link-count checks. No published receipt deletion or general cleanup authority.',
+    'devtool/partial_rerun_artifacts.py': 'Under the destination output lease, removes only the identity-derived recovery transfer after verified retained or atomically published archive and receipt. No deletion of published artifacts or unrelated downloads.',
+    'devtool/qualification_artifact_tree.py': 'Under graph store lease, removes recognized owner-only pending CAS entries and exclusive ingestion staging; explicit reference-aware GC additionally holds graph leases, verifies roster and object identities and rechecks candidates before removal. No generic artifact pruning authority.',
+    'devtool/qualification_guest_gate.py': 'Finally removes only the exclusive unpublished attempt directory created by mkdtemp; committed intent directories and receipts are retained.',
+    'devtool/qualification_native_build.py': 'Finally removes only the exclusive unpublished native run intent directory created by mkdtemp; durable run directories are not removed.',
+    'devtool/qualification_native_gate.py': 'Under owning graph leases, removes recognized unpublished input staging only after private-directory and recursive owner/type/link checks, before worker admission. Published epochs and evidence remain intact.',
+    'devtool/qualification_runtime_envelope.py': 'Create driver cleans exclusive pending journal tempfile; controller cleans exclusive unpublished run intent and private stage under reviewed run journal; releases only matching active reservation under its lease. No unrestricted container or filesystem deletion authority.',
     'devtool/qualification_retention.py': 'Exclusive private retention staging only, with device/inode, single-link and regular-file identity rechecked. Never prune retained archives, release holds, observations or historical evidence.',
     'devtool/ci24_shard_reuse.py': 'Shard publication reserves an absent output directory with exclusive mkdir after '
                                'source, parent and destination checks. On failed publication, remove only that new '

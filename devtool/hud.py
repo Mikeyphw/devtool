@@ -1564,6 +1564,8 @@ def compact_operation_title(state: HudState) -> str:
         return f"Failed during {phase}" if phase else "Devtool failed"
     if status == "ok":
         return str(completion_from_state(state).get("headline") or "Completed successfully")
+    if status in {"paused", "interrupted"}:
+        return str(completion_from_state(state).get("headline") or f"Validation {status}; resume required")
     if phase and phase.lower() not in {"progress", "idle"}:
         return f"Finished {phase}" if state.event_type in {"phase_finished", "phase-finished"} else f"Running {phase}"
     title = human_detail(state.title)

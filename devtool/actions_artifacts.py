@@ -5,13 +5,14 @@ Download does not unpack or execute content. Preserve remote run/commit provenan
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
+from http.client import IncompleteRead
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
-import tempfile
 import zipfile
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -21,7 +22,7 @@ from urllib.request import Request
 from .actions_runs import _normalize_run
 from .artifact_registry import load_registry, register_paths
 from .github_actions import GitHubActionsClient, GitHubActionsError, _slug
-from .storage_layout import (artifact_registry_file, ensure_private_storage_dir,
+from .storage_layout import (StorageLayoutError, artifact_registry_file, ensure_private_storage_dir,
                              legacy_family_dirs, storage_writer_guard_for_path,
                              _read_marker)
 
@@ -274,6 +275,162 @@ def _download_blob(client: GitHubActionsClient, signed: str, output: Path) -> tu
     return digest.hexdigest(), size
 
 
+class RecoveryArchiveCorrupt(GitHubActionsError):
+    """A completed transfer did not match the authenticated archive identity."""
+
+
+def recovery_archive_path(directory: Path, identity: dict[str, Any], expected: str) -> Path:
+    """An unqualified, private transfer locator, never a qualification receipt."""
+    key = hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return directory / f".download-{key}-{expected}.part"
+
+
+def recover_archive(client: GitHubActionsClient, slug: str, artifact_id: int,
+                    output: Path, expected: str, expected_size: int) -> dict[str, int]:
+    """Resume a digest-bound transfer under the caller's existing output lock.
+
+    A fresh provider redirect is obtained on every incomplete invocation. Range
+    is optional; a full response restarts the transfer. Only a complete SHA-256
+    match can leave this private staging path. A killed process leaves no PASS.
+    """
+    if (not re.fullmatch(r"[a-f0-9]{64}", expected) or type(expected_size) is not int
+            or not 0 < expected_size <= _MAX_ARCHIVE):
+        raise GitHubActionsError("Invalid recovery archive identity")
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | os.O_NONBLOCK
+    try:
+        fd = os.open(output, flags, 0o600)
+    except OSError as exc:
+        raise GitHubActionsError("Unsafe recovery archive path") from exc
+    discard = False
+    downloaded = 0
+    try:
+        with os.fdopen(fd, "r+b", buffering=0) as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.geteuid() or info.st_mode & 0o077):
+                raise GitHubActionsError("Unsafe recovery archive identity")
+            initial = info.st_size
+            if initial > expected_size:
+                discard = True
+                raise RecoveryArchiveCorrupt("GitHub artifact sha256 mismatch; discarded archive")
+            for retry in range(2):
+                offset = stream.seek(0, os.SEEK_END)
+                retained = offset
+                digest = hashlib.sha256()
+                stream.seek(0)
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+                if offset == expected_size and digest.hexdigest() == expected:
+                    os.fsync(stream.fileno())
+                    return {"downloaded_bytes": downloaded, "reused_bytes": offset,
+                            "archive_bytes": expected_size}
+                if offset == expected_size:
+                    stream.seek(0); stream.truncate(0)
+                    offset = retained = 0; digest = hashlib.sha256()
+                signed = client.artifact_download_location(slug, artifact_id)
+                if not _signed_host(signed):
+                    raise GitHubActionsError("Untrusted GitHub artifact download redirect; no token forwarded")
+                headers = {"User-Agent": "devtool-actions-artifacts/1", "Accept-Encoding": "identity"}
+                if offset:
+                    headers["Range"] = f"bytes={offset}-"
+                req = Request(signed, headers=headers, method="GET")
+                try:
+                    with client._opener.open(req, timeout=client.timeout) as response:
+                        status = int(response.status)
+                        response_headers = getattr(response, "headers", {})
+                        if response_headers.get("Content-Encoding", "identity").lower() != "identity":
+                            raise GitHubActionsError("Unexpected artifact content encoding")
+                        if status == 206 and offset:
+                            if response_headers.get("Content-Range") != f"bytes {offset}-{expected_size - 1}/{expected_size}":
+                                raise GitHubActionsError("Invalid artifact resume Content-Range")
+                        elif status == 200:
+                            stream.seek(0); stream.truncate(0)
+                            offset = retained = 0; digest = hashlib.sha256()
+                        else:
+                            raise GitHubActionsError("Unexpected artifact resume HTTP status")
+                        declared = response_headers.get("Content-Length")
+                        if declared is not None and str(declared) != str(expected_size - offset):
+                            raise RecoveryArchiveCorrupt("Artifact response length conflicts with provider size")
+                        stream.seek(offset)
+                        def write(block):
+                            nonlocal offset, downloaded, discard
+                            if offset + len(block) > expected_size:
+                                discard = True
+                                raise RecoveryArchiveCorrupt("GitHub artifact sha256 mismatch; discarded archive")
+                            # FileIO is unbuffered: completed writes survive process death.
+                            view = memoryview(block)
+                            while view:
+                                written = stream.write(view)
+                                if not written:
+                                    raise OSError("short artifact staging write")
+                                view = view[written:]
+                            digest.update(block); offset += len(block); downloaded += len(block)
+                        try:
+                            for block in iter(lambda: response.read(1024 * 1024), b""):
+                                write(block)
+                        except IncompleteRead as exc:
+                            write(exc.partial)
+                            raise GitHubActionsError("Artifact transfer interrupted; staged bytes retained") from None
+                        if offset != expected_size:
+                            if declared is not None or status == 206:
+                                raise GitHubActionsError("Artifact transfer interrupted; staged bytes retained")
+                            discard = True
+                            raise RecoveryArchiveCorrupt("GitHub artifact sha256 mismatch; discarded archive")
+                        if digest.hexdigest() == expected:
+                            return {"downloaded_bytes": downloaded, "reused_bytes": retained,
+                                    "archive_bytes": expected_size}
+                        if retained and retry == 0:
+                            # A stale/corrupted prefix cannot poison future retries.
+                            stream.seek(0); stream.truncate(0)
+                            continue
+                        discard = True
+                        raise RecoveryArchiveCorrupt("GitHub artifact sha256 mismatch; discarded archive")
+                except HTTPError as exc:
+                    raise GitHubActionsError(f"GitHub artifact archive HTTP {exc.code}") from None
+                except (OSError, URLError, TimeoutError):
+                    raise GitHubActionsError("Artifact transfer interrupted; staged bytes retained") from None
+                finally:
+                    os.fsync(stream.fileno())
+            raise GitHubActionsError("Artifact recovery exhausted")
+    finally:
+        if discard:
+            # Only remove the private staging inode inspected above, never a
+            # published archive or a competing path.
+            current = output.lstat()
+            if (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino):
+                output.unlink()
+
+
+@contextmanager
+def recovered_proof_archive(client, slug, meta, expected):
+    """Keep interrupted proof bytes, not a second permanent evidence archive.
+
+    Callers independently authenticate provider metadata and verify proof contents.
+    The private stage is scoped to that metadata and serialized across processes.
+    A complete stage is consumed once and removed even if proof validation fails.
+    """
+    from .xdg import state_dir
+    from .qualification_reservations import output_lock
+    folder = state_dir() / "proof-transfers-v1"
+    try:
+        ensure_private_storage_dir(folder)
+    except StorageLayoutError as exc:
+        raise GitHubActionsError("Unsafe proof transfer directory") from exc
+    if folder.stat().st_uid != os.geteuid():
+        raise GitHubActionsError("Unsafe proof transfer directory")
+    path = recovery_archive_path(folder, meta, expected)
+    with output_lock(path):
+        recover_archive(client, slug, meta["id"], path, expected, meta["size_in_bytes"])
+        original = path.lstat()
+        try:
+            yield path
+        finally:
+            current = path.lstat()
+            if (current.st_dev, current.st_ino) != (original.st_dev, original.st_ino):
+                raise GitHubActionsError("Proof staging identity changed; preserving unexpected file")
+            path.unlink()
+
+
 def _publish_verified_archive_no_clobber(source: Path, target: Path, expected: str) -> None:
     """Portable no-clobber verified publication (works without os.link).
 
@@ -360,46 +517,44 @@ def download_artifact(client: GitHubActionsClient, slug: str, identity: int, art
     with storage_writer_guard_for_path(artifact_registry_file(repo_root).parent):
         folder = _storage(repo_root)
         target = folder / f"github-{slug.replace('/', '_')}-run{identity}-artifact{artifact_id}-{expected[:16]}.zip"
-        if target.is_symlink():
-            raise GitHubActionsError("Existing artifact path is a symlink")
-        if target.exists():
-            return _adopt_existing_verified_archive(repo_root, target, slug=slug,
-                identity=identity, artifact_id=artifact_id, remote=remote,
-                artifact=artifact, expected=expected)
-        fd, tmp_name = tempfile.mkstemp(prefix=".download-", suffix=".zip", dir=folder)
-        os.close(fd)
-        tmp = Path(tmp_name)
-        try:
-            signed = client.artifact_download_location(slug, artifact_id)
-            actual, size = _download_blob(client, signed, tmp)
-            if actual != expected:
-                raise GitHubActionsError("GitHub artifact sha256 mismatch; discarded archive")
-            zip_check = check_zip(tmp)
-            embedded = verify_embedded_debug_receipt(tmp, slug=slug, remote=remote)
-            _publish_verified_archive_no_clobber(tmp, target, expected)
-            dfd = os.open(folder, os.O_RDONLY)
-            try: os.fsync(dfd)
-            finally: os.close(dfd)
-        finally:
-            tmp.unlink(missing_ok=True)
-        meta = {"producer": "github-actions", "state": "downloaded-unqualified",
-                "remote_repository": slug, "remote_run_id": identity,
-                "remote_run_attempt": remote.get("run_attempt"),
-                "remote_workflow_id": remote.get("workflow_id"),
-                "remote_head_sha": remote.get("head_sha"),
-                "remote_artifact_id": artifact_id,
-                "remote_digest": f"sha256:{expected}", "archive_digest_verified": True,
-                "archive_members": zip_check["members"], "qualified_release": False,
-                "embedded_build_receipt": embedded,
-                "signing_verified": False, "extracted": False, "verification_status": "archive-sha256-only"}
-        records = register_paths(repo_root, [target], metadata=meta)
-        if not records:
-            raise GitHubActionsError("Archive saved but canonical artifact registry did not accept it")
-        return {"phase": "ACTIONS-04", "repository": slug, "run_id": identity,
-                "artifact": artifact, "file": str(target), "sha256": expected,
-                "bytes": size, "zip_validation": zip_check, "embedded_build_receipt": embedded,
-                "registry_id": records[0]["id"], "download_verified": True,
-                "extracted": False, "qualified_release": False}
+        from .qualification_reservations import output_lock
+        with output_lock(target):
+            return _download_locked(client, slug, identity, artifact_id, repo_root, remote, artifact, expected, target)
+
+
+def _download_locked(client, slug, identity, artifact_id, repo_root, remote, artifact, expected, target):
+    folder = target.parent
+    if target.is_symlink():
+        raise GitHubActionsError("Existing artifact path is a symlink")
+    if target.exists():
+        return _adopt_existing_verified_archive(repo_root, target, slug=slug,
+            identity=identity, artifact_id=artifact_id, remote=remote,
+            artifact=artifact, expected=expected)
+    tmp = recovery_archive_path(folder, artifact, expected)
+    transfer = recover_archive(client, slug, artifact_id, tmp, expected, artifact["size_in_bytes"])
+    zip_check = check_zip(tmp)
+    embedded = verify_embedded_debug_receipt(tmp, slug=slug, remote=remote)
+    from .host_capabilities import publish_atomic_noreplace
+    publish_atomic_noreplace(tmp, target)
+    size = transfer["archive_bytes"]
+    meta = {"producer": "github-actions", "state": "downloaded-unqualified",
+            "remote_repository": slug, "remote_run_id": identity,
+            "remote_run_attempt": remote.get("run_attempt"),
+            "remote_workflow_id": remote.get("workflow_id"),
+            "remote_head_sha": remote.get("head_sha"),
+            "remote_artifact_id": artifact_id,
+            "remote_digest": f"sha256:{expected}", "archive_digest_verified": True,
+            "archive_members": zip_check["members"], "qualified_release": False,
+            "embedded_build_receipt": embedded,
+            "signing_verified": False, "extracted": False, "verification_status": "archive-sha256-only"}
+    records = register_paths(repo_root, [target], metadata=meta)
+    if len(records) != 1 or records[0]["sha256"] != expected:
+        raise GitHubActionsError("Archive saved but canonical artifact registry did not accept exact SHA256")
+    return {"phase": "ACTIONS-04", "repository": slug, "run_id": identity,
+            "artifact": artifact, "file": str(target), "sha256": expected,
+            "bytes": size, "transfer": transfer, "zip_validation": zip_check, "embedded_build_receipt": embedded,
+            "registry_id": records[0]["id"], "download_verified": True,
+            "extracted": False, "qualified_release": False}
 
 
 def verify_download(client: GitHubActionsClient, slug: str, identity: int, artifact_id: int,

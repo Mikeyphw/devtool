@@ -194,14 +194,14 @@ def worker_check(spec, spec_pin):
     return check
 
 
-def verify_worker_receipt(receipt, spec, spec_pin, review, worker):
+def verify_worker_receipt(receipt, spec, spec_pin, review, worker, *, historical=False):
     proof = receipt.get('dependency_preflight')
     q.require(type(proof) is dict and proof.get('schema') == SCHEMA and
               proof.get('status') == 'PREFLIGHT_PASS' and proof.get('source_admitted') is False and
               proof.get('review_sha256') == spec_pin and proof.get('post_commit') == review['post_commit'] and
               proof.get('post_tree') == review['post_tree'] and
               proof.get('environment_sha256') == review['environment_sha256'] and
-              proof.get('worker_path_sha256') == q.digest(str(Path(worker).resolve()).encode()),
+              proof.get('worker_path_sha256') == q.digest(str(Path(worker) if historical else Path(worker).resolve()).encode()),
               'PREFLIGHT_WORKER_RECEIPT_MISSING_OR_CHANGED')
     required = {(k, n) for k, n in requirements(spec['roster'])['local'] if k in ('editable', 'git-object')}
     rows = proof.get('local')

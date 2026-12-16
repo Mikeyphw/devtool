@@ -86,10 +86,16 @@ def make(tmp_path, monkeypatch):
         f.evidence = {'runs': [{'workflow_id': 42, 'run_id': 102, 'attempt': 1}]}
         f.api = BuildProvider(f)
 
-        def download(client, location, output):
+        def download(client, slug, aid, output, expected, expected_size):
+            location = client.artifact_download_location(slug, aid)
             raw = Path(location).read_bytes(); output.write_bytes(raw)
-            return reuse.digest(raw), len(raw)
-        monkeypatch.setattr(reuse, '_download_blob', download)
+            output.chmod(0o600)
+            if reuse.digest(raw) != expected or len(raw) != expected_size:
+                output.unlink()
+                raise reuse.RecoveryArchiveCorrupt("fixture archive differs")
+            return {"archive_bytes": len(raw)}
+        monkeypatch.setattr('devtool.actions_artifacts.recover_archive', download)
+        monkeypatch.setenv('DEVTOOL_XDG_DIR', str(tmp_path/'proof-state'))
         monkeypatch.setattr(reuse, 'capsule_image', lambda g: IMAGE_ID)
         actual = subprocess.run
 

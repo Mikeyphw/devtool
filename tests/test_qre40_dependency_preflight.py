@@ -167,3 +167,51 @@ def test_worker_refuses_before_pytest(tmp_path, campaign):  # noqa: F811
     with pytest.raises(q.Refusal, match='PREFLIGHT_DEPENDENCY_EDITABLE_FAILED'):
         q.create_plan(repo, output, review, r.pin(review), worker_preflight=refuse)
     assert not (output / 'collection/pytest.log').exists()
+
+
+def test_dependency_checkpoint_migrates_without_original_worker(tmp_path, campaign):
+    from test_qre22_qre25_campaign_recovery import update, scope
+    repo, review, _ = campaign
+    extra = tmp_path / 'scoped-input'; extra.write_text('before')
+    review = update(review, [extra])
+    roster = [row('tests/test_a.py', 'test', ('git-object', review['base_commit'])), row('tests/test_b.py')]
+    spec, sp = reviewed_spec(review, roster)
+    rp = r.pin(review); old = tmp_path / 'old-worker'
+    pp = q.create_plan(repo, old, review, rp, worker_preflight=d.worker_check(spec, sp))['plan_sha256']
+    store = q.private(tmp_path / 'checkpoints', create=True)
+    rs, _ = scope(review, pp); rs['preflight_sha256'] = sp; rsp = r.pin(rs)
+    first = r.run(repo, old, store, review, rp, pp, rs, rsp, spec, sp, only=1)
+    assert first['partitions'][0]['state'] == 'CURRENT'
+    cp = first['checkpoints'][-1]['sha256']
+    _, manifest = r.inspect_checkpoint(store, cp)
+    assert manifest['preflight_review'] == {'review': spec, 'sha256': sp}
+    # Export/import validates historical worker proofs after the original path is gone.
+    shutil.rmtree(old)
+    archive = tmp_path / 'checkpoint.zip'
+    exported = r.export_checkpoint(store, cp, archive, repo, review)
+    other = q.private(tmp_path / 'imported', create=True)
+    r.import_checkpoint(other, cp, archive, exported['archive_sha256'], repo, review)
+    extra.write_text('after')
+    current = update(review); crp = r.pin(current)
+    cs, csp = reviewed_spec(current, roster)
+    fresh = tmp_path / 'replacement'
+    cpp = q.create_plan(repo, fresh, current, crp, worker_preflight=d.worker_check(cs, csp))['plan_sha256']
+    recovery, _ = scope(current, cpp, [cp], extras={str(extra): [2]})
+    recovery['preflight_sha256'] = csp; recovery_pin = r.pin(recovery)
+    result = r.run(repo, fresh, other, current, crp, cpp, recovery, recovery_pin, cs, csp)
+    assert [x['state'] for x in result['partitions']] == ['REUSED', 'CURRENT']
+    assert r.verify(repo, fresh, other, current, crp, cpp, recovery, recovery_pin, cs, csp)['status'] == 'COMPLETE_LOCAL_EVIDENCE'
+    assert not (fresh / 'partition-001/attempt-001').exists()
+
+
+def test_legacy_producer_review_is_exactly_pinned(tmp_path):
+    import copy
+    runner, dep = next(iter(r.HISTORICAL_PREFLIGHT_PRODUCERS))
+    original = {'schema': d.SCHEMA, 'runner_sha256': runner, 'dependency_sha256': dep,
+                'review_sha256': 'a' * 64, 'python_aliases': ['python', 'python3'], 'roster': [row()]}
+    assert r.preflight_model(original, r.pin(original), historical=True)['schema'] == d.SCHEMA
+    with pytest.raises(q.Refusal):
+        r.preflight_model(original, r.pin(original))
+    bad = copy.deepcopy(original); bad['runner_sha256'] = '0' * 64
+    with pytest.raises(q.Refusal):
+        r.preflight_model(bad, r.pin(bad), historical=True)

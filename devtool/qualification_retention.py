@@ -240,19 +240,29 @@ class Store:
                     checked_file(path, artifact['archive_sha256'], archive=True, read_only=True)
                     registry.need(path.stat().st_size == before['size_in_bytes'], 'Retained archive size differs')
                 else:
-                    fd, name = tempfile.mkstemp(dir=self.directory, prefix='.retention-')
-                    original = os.fstat(fd); os.close(fd); scratch = Path(name)
+                    expected = artifact['archive_sha256']
+                    scratch = artifacts.recovery_archive_path(self.directory, before, expected)
+                    # Recover a completed read-only stage if the controller died
+                    # between chmod and no-replace publication. Never chmod or
+                    # open an unexpected read-only partial as writable.
+                    readonly_stage = exists(scratch) and not scratch.lstat().st_mode & 0o222
+                    if not readonly_stage:
+                        try:
+                            artifacts.recover_archive(client, row['repository'], aid, scratch,
+                                                      expected, before['size_in_bytes'])
+                        except artifacts.RecoveryArchiveCorrupt as exc:
+                            raise registry.RegistryError('Downloaded archive differs') from exc
+                    original = scratch.lstat()
                     try:
-                        actual, size = artifacts._download_blob(client, client.artifact_download_location(row['repository'], aid), scratch)
-                        registry.need(actual == artifact['archive_sha256'] and size == before['size_in_bytes'], 'Downloaded archive differs')
-                        checked_file(scratch, actual, archive=True)
+                        size = checked_file(scratch, expected, archive=True, read_only=readonly_stage)
+                        registry.need(size == before['size_in_bytes'], 'Downloaded archive differs')
                         after, state = provider_observation(client, row, artifact)
                         registry.need(state == 'AVAILABLE' and before == after, 'Provider changed during retention')
                         latest, _ = self._require_plan(plan)
                         self._trust(latest, artifact)
                         scratch.chmod(0o400)
                         publish_atomic_noreplace(scratch, path)
-                        checked_file(path, actual, archive=True, read_only=True)
+                        checked_file(path, expected, archive=True, read_only=True)
                     finally:
                         cleanup_staged(scratch, original)
                 after, state = provider_observation(client, row, artifact)

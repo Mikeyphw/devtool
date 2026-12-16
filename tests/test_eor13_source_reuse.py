@@ -135,9 +135,16 @@ def fixture(tmp_path, monkeypatch):
     f.push_policy = {'required': {'Source CI': 42, 'Other': 43}}
     f.evidence = {'runs': [{'workflow_id': 42, 'run_id': 102, 'attempt': 1}, {'workflow_id': 43, 'run_id': 500, 'attempt': 1}]}
     f.api = Provider(f)
-    def download(client, location, output):
-        data = Path(location).read_bytes(); output.write_bytes(data); return reuse.digest(data), len(data)
-    monkeypatch.setattr(reuse, '_download_blob', download)
+    def download(client, slug, aid, output, expected, expected_size):
+        location = client.artifact_download_location(slug, aid)
+        data = Path(location).read_bytes(); output.write_bytes(data)
+        output.chmod(0o600)
+        if reuse.digest(data) != expected or len(data) != expected_size:
+            output.unlink()
+            raise reuse.RecoveryArchiveCorrupt("fixture archive differs")
+        return {"archive_bytes": len(data)}
+    monkeypatch.setattr('devtool.actions_artifacts.recover_archive', download)
+    monkeypatch.setenv('DEVTOOL_XDG_DIR', str(tmp_path/'proof-state'))
     f.calls = []
     monkeypatch.setattr(reuse, 'capsule_image', lambda g: IMAGE_ID)
     monkeypatch.setattr(reuse, 'execute_capsule', lambda *args: f.calls.append(args[1]))
@@ -316,3 +323,41 @@ def test_native_postmerge_keeps_push_and_reuse_independent(fixture, monkeypatch)
     f.api.push_run_ids = []
     result = observe()
     assert not result['push_workflows_verified'] and not result['postmerge_policy_qualified']
+
+
+from devtool.actions_artifacts import recover_archive as _native_proof_recover
+
+
+def test_qre42_source_proof_resumes_partial_transfer(fixture, monkeypatch):
+    from test_actions_04_artifact_retrieval import InterruptedResponse, Response, Opener
+    from devtool.github_actions import GitHubActionsError
+    f = fixture; expected_record = f.host('pull_request')
+    api = f.api; run = api.get_run(SLUG, 101)
+    data = api.records[101].read_bytes(); cut = len(data) // 2
+    monkeypatch.setattr('devtool.actions_artifacts.recover_archive', _native_proof_recover)
+    api.artifact_download_location = lambda *_: 'https://objects.githubusercontent.com/proof'
+    api.timeout = 2; api._opener = Opener(InterruptedResponse(data[:cut]))
+    with pytest.raises(GitHubActionsError, match='interrupted'):
+        reuse.proof_record(api, f.policy, f.gate, run)
+    stage, = (f.tmp/'proof-state'/'proof-transfers-v1').glob('.download-*.part')
+    assert stage.read_bytes() == data[:cut]
+    response = Response(data[cut:]); response.status = 206
+    response.headers = {'Content-Range': f'bytes {cut}-{len(data)-1}/{len(data)}'}
+    api._opener = Opener(response)
+    result, evidence = reuse.proof_record(api, f.policy, f.gate, run)
+    assert result == expected_record and evidence['artifact_sha256'] == reuse.digest(data)
+    assert api._opener.requests[0].get_header('Range') == f'bytes={cut}-'
+    assert not stage.exists()
+
+
+def test_qre42_unsafe_proof_storage_refuses_without_transfer(fixture):
+    from devtool.github_actions import GitHubActionsError
+    f = fixture; f.host('pull_request')
+    folder = f.tmp/'proof-state'/'proof-transfers-v1'
+    folder.mkdir(parents=True, exist_ok=True); folder.chmod(0o755)
+    try:
+        with pytest.raises(GitHubActionsError, match='Unsafe proof transfer directory'):
+            reuse.proof_record(f.api, f.policy, f.gate, f.api.get_run(SLUG, 101))
+        assert not list(folder.iterdir())
+    finally:
+        folder.chmod(0o700)

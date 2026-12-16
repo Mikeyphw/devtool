@@ -176,3 +176,18 @@ def test_cli_missing_token_refuses(monkeypatch, capsys, tmp_path):
     assert impact.main(['--repo', str(tmp_path), '--repository', SLUG, '--repository-id', '99',
                         '--branch', BRANCH, '--source', 'a' * 40]) == 1
     assert json.loads(capsys.readouterr().out)['state'] == 'REFUSED'
+
+
+def test_selective_local_and_hosted_identity_binding(make):
+    from devtool import qualification_selective_invalidation as combined
+    f = open_pr(build_history(make()))
+    f.api.rows.pop(101)
+    gates=[{'id':'source','paths':['src'],'requires':[],'resources':[],'profile':'native'}]
+    binding={'repository':SLUG,'repository_id':99,'branch':BRANCH,'source':f.tested,'pr_number':7}
+    result=combined.plan(f.root,f.base,f.tested,gates,gates,provider=f.api,hosted_binding=binding)
+    assert result['hosted_plan']['reuse_candidates']==['source']
+    assert result['local_gates'][0]['decision']=='EXECUTE'
+    assert not result['local_gates'][0]['qualification_credit'] and not result['skip_authorized']
+    from devtool import qualification_effective_inputs as e
+    with pytest.raises(e.InputRefusal,match='HOSTED_SOURCE_MISMATCH'):
+        combined.plan(f.root,f.base,f.tested,gates,gates,provider=f.api,hosted_binding={**binding,'source':f.head})

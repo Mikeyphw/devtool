@@ -16,7 +16,7 @@ from test_qre12_qualification_composition import composed  # noqa: F401
 from test_qre07_release_reuse import scenario, RUN, AID  # noqa: F401
 
 
-NATIVE_DOWNLOAD = retention.artifacts._download_blob
+NATIVE_DOWNLOAD = retention.artifacts.recover_archive
 
 
 def date(seconds):
@@ -58,9 +58,13 @@ class Provider:
         return str(self.path)
 
 
-def download(client, signed, output):
-    shutil.copyfile(signed, output)
-    return hashlib.sha256(output.read_bytes()).hexdigest(), output.stat().st_size
+def download(client, slug, aid, output, expected, expected_size):
+    shutil.copyfile(client.artifact_download_location(slug, aid), output)
+    output.chmod(0o600)
+    if hashlib.sha256(output.read_bytes()).hexdigest() != expected or output.stat().st_size != expected_size:
+        output.unlink()
+        raise retention.artifacts.RecoveryArchiveCorrupt('fixture archive differs')
+    return {'archive_bytes': expected_size}
 
 
 @pytest.fixture
@@ -80,7 +84,7 @@ def observed(tmp_path, store, monkeypatch):
     root=tmp_path/'checkout'; root.mkdir()
     result=store.evidence.record('composition',root,None,{})
     plan=plan_for(store,result,[1]); client=Provider(path,observation)
-    monkeypatch.setattr(retention.artifacts,'_download_blob',download)
+    monkeypatch.setattr(retention.artifacts,'recover_archive',download)
     return store,plan,client
 
 
@@ -184,7 +188,7 @@ def test_changed_after_download_refused(observed,monkeypatch):
     store,plan,client=observed;store.retain(plan)
     def drift(*args):
         value=download(*args);client.raw['expired']=True;return value
-    monkeypatch.setattr(retention.artifacts,'_download_blob',drift)
+    monkeypatch.setattr(retention.artifacts,'recover_archive',drift)
     with pytest.raises(r.RegistryError):store.archive(plan,client)
     assert store.status(plan,client)['artifacts'][0]['archive_availability']=='UNARCHIVED'
     assert not list(store.directory.glob('*.zip'))
@@ -206,7 +210,7 @@ def test_native_composition_retention(store,composed,monkeypatch,tmp_path):
     row=store.evidence.search(99,{'observation_id':result['id']})['records'][0]['observation']
     artifact=next(a for a in row['artifact_observations'] if a['run_id']!=77)
     plan=plan_for(store,result,[artifact['artifact_id']]);store.retain(plan)
-    monkeypatch.setattr(retention.artifacts,'_download_blob',download)
+    monkeypatch.setattr(retention.artifacts,'recover_archive',download)
     archived=store.archive(plan,f.api)
     assert archived['artifacts'][0]['archive_availability']=='VERIFIED_ARCHIVE'
     assert archived['artifacts'][0]['affected_scope'][0]['kind']=='QUALIFICATION_PROOF'
@@ -220,7 +224,7 @@ def test_native_release_archive_preserves_signing_boundaries(store,scenario,monk
     f=scenario();prep=f.prepare();f.signed_archive(prep)
     result=store.evidence.record('release',f.root,f.api,{'policy':str(f.policy_file),'run_id':RUN,'run_attempt':1,'artifact_id':AID})
     plan=plan_for(store,result,[AID],hold='a'*64);store.retain(plan)
-    monkeypatch.setattr(retention.artifacts,'_download_blob',download)
+    monkeypatch.setattr(retention.artifacts,'recover_archive',download)
     archived=store.archive(plan,f.api)
     row=archived['artifacts'][0]
     assert row['archive_availability']=='VERIFIED_ARCHIVE' and {'kind':'SIGNED_RELEASE','gate':None} in row['affected_scope']
@@ -255,7 +259,7 @@ def test_native_download_transport_and_subset(observed,monkeypatch):
     store,plan,client=observed;store.retain(plan)
     # Exercise the real bounded native HTTP ZIP downloader, with a controlled
     # signed-response boundary (no network or credentials).
-    monkeypatch.setattr(retention.artifacts,'_download_blob',NATIVE_DOWNLOAD)
+    monkeypatch.setattr(retention.artifacts,'recover_archive',NATIVE_DOWNLOAD)
     class Response(BytesIO):status=200
     def response(request,timeout):
         assert request.full_url=='https://objects.githubusercontent.com/archive'
@@ -300,9 +304,9 @@ def test_distinct_pending_release_holds_protect_same_bytes(observed):
 def test_failed_download_preserves_no_published_archive(observed,monkeypatch):
     store,plan,client=observed;store.retain(plan)
     def wrong(*args):
-        result=download(*args)
-        return '0'*64,result[1]
-    monkeypatch.setattr(retention.artifacts,'_download_blob',wrong)
+        download(*args)
+        raise retention.artifacts.RecoveryArchiveCorrupt('fixture archive differs')
+    monkeypatch.setattr(retention.artifacts,'recover_archive',wrong)
     with pytest.raises(r.RegistryError):store.archive(plan,client)
     assert not list(store.directory.glob('*.zip'))
     assert store.status(plan,None)['artifacts'][0]['archive_availability']=='UNARCHIVED'
@@ -340,3 +344,56 @@ def test_corrupt_other_plan_never_removes_protection(observed):
     path=store.plan_path(second);path.chmod(0o600);path.write_bytes(b'corrupt')
     with pytest.raises(r.RegistryError):store.status(plan,None)
     assert path.read_bytes()==b'corrupt'
+
+
+def test_qre42_retention_resumes_partial_transfer(observed, monkeypatch):
+    from test_actions_04_artifact_retrieval import InterruptedResponse, Response, Opener
+    from devtool.github_actions import GitHubActionsError
+    store, plan, client = observed
+    store.retain(plan)
+    monkeypatch.setattr(retention.artifacts, 'recover_archive', NATIVE_DOWNLOAD)
+    client.artifact_download_location = lambda *_: 'https://objects.githubusercontent.com/archive'
+    client.timeout = 2
+    data = client.path.read_bytes(); cut = len(data) // 2
+    client._opener = Opener(InterruptedResponse(data[:cut]))
+    with pytest.raises(GitHubActionsError, match='interrupted'):
+        store.archive(plan, client)
+    assert not list(store.directory.glob('*.zip'))
+    stage, = store.directory.glob('.download-*.part')
+    assert stage.read_bytes() == data[:cut]
+    assert store.status(plan, None)['artifacts'][0]['archive_availability'] == 'UNARCHIVED'
+    response = Response(data[cut:]); response.status = 206
+    response.headers = {'Content-Range': f'bytes {cut}-{len(data)-1}/{len(data)}'}
+    client._opener = Opener(response)
+    result = store.archive(plan, client)
+    assert client._opener.requests[0].get_header('Range') == f'bytes={cut}-'
+    assert result['artifacts'][0]['archive_availability'] == 'VERIFIED_ARCHIVE'
+    assert not stage.exists()
+    path, = store.directory.glob('*.zip')
+    assert path.read_bytes() == data and path.stat().st_mode & 0o222 == 0
+
+
+def test_qre42_retention_adopts_complete_readonly_stage(observed, monkeypatch):
+    store, plan, client = observed
+    store.retain(plan)
+    record, selected = store._require_plan(plan)
+    before, _ = retention.provider_observation(client, record['observation'], selected[0])
+    stage = retention.artifacts.recovery_archive_path(store.directory, before, selected[0]['archive_sha256'])
+    stage.write_bytes(client.path.read_bytes()); stage.chmod(0o400)
+    def forbidden(*args):
+        pytest.fail('complete reviewed stage should not download again')
+    monkeypatch.setattr(retention.artifacts, 'recover_archive', forbidden)
+    assert store.archive(plan, client)['artifacts'][0]['archive_availability'] == 'VERIFIED_ARCHIVE'
+    assert not stage.exists() and client.downloads == 0
+
+
+def test_qre42_retention_refuses_corrupt_readonly_stage(observed):
+    store, plan, client = observed
+    store.retain(plan)
+    record, selected = store._require_plan(plan)
+    before, _ = retention.provider_observation(client, record['observation'], selected[0])
+    stage = retention.artifacts.recovery_archive_path(store.directory, before, selected[0]['archive_sha256'])
+    stage.write_bytes(b'bad'); stage.chmod(0o400)
+    with pytest.raises(r.RegistryError):
+        store.archive(plan, client)
+    assert not list(store.directory.glob('*.zip')) and client.downloads == 0

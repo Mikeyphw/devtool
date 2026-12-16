@@ -12,12 +12,13 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import tempfile
 import zipfile
 
 from . import source_reuse as s
-from .actions_artifacts import _digest, _download_blob, _metadata, check_zip
+from .actions_artifacts import _digest, _metadata, check_zip, recover_archive, recovery_archive_path, RecoveryArchiveCorrupt
 from .actions_artifact_provenance import verify_github_zip
 from .github_actions import GitHubActionsClient, resolve_token, resolve_repository
 from .native_source_identity import git_bytes
@@ -427,6 +428,10 @@ def acquire(root, client, *, slug, base, head, policy_sha256, gate, rid, attempt
         origin = initial['acquisition_attempt']; raw = initial['artifact']; expected = initial['sha256']
         identity = {'repository': slug, 'source_sha': head, 'source_tree': source_tree, 'run_id': rid, 'run_attempt': origin}
         guard(policy['repository_id'], policy_sha256, policy, identity, initial, {'run_id':rid,'run_attempt':attempt}, reviewed=trust)
+        transfer_path = recovery_archive_path(destination.parent, {
+            **identity, 'destination': str(destination), 'artifact_id': raw['id'],
+            'size': raw['size_in_bytes'], 'policy': policy_sha256, 'gate': gate,
+            'consumer': consumer, 'observed_attempt': attempt}, expected)
         with tempfile.TemporaryDirectory(prefix='.qre19-', dir=destination.parent) as stage_name:
             stage = Path(stage_name); archive = stage / 'original.zip'
             existing = destination.exists()
@@ -439,8 +444,15 @@ def acquire(root, client, *, slug, base, head, policy_sha256, gate, rid, attempt
                 require((destination/'original.zip').stat().st_size == raw['size_in_bytes'], 'DESTINATION_CONFLICT')
                 archive = destination/'original.zip'
             else:
-                actual, size = _download_blob(client, client.artifact_download_location(slug, raw['id']), archive)
-                require(actual == expected and size == raw['size_in_bytes'], 'ARTIFACT_CORRUPT')
+                try:
+                    recover_archive(client, slug, raw['id'], transfer_path, expected, raw['size_in_bytes'])
+                except RecoveryArchiveCorrupt as exc:
+                    raise Refusal('ARTIFACT_CORRUPT') from exc
+                # Keep the verified transfer until the complete destination is published.
+                with archive.open('xb') as out, transfer_path.open('rb') as source:
+                    os.chmod(archive, 0o600)
+                    shutil.copyfileobj(source, out, 1024 * 1024)
+                    out.flush(); os.fsync(out.fileno())
             verified = archive_receipt(archive, transfer, identity, expected)
             result = {'schema': RESULT, 'state':'ARCHIVE_VERIFIED_UNQUALIFIED', 'repository_id':policy['repository_id'],
                       'policy_sha256':policy_sha256,'reviewed_base':base, 'source':identity,
@@ -466,6 +478,7 @@ def acquire(root, client, *, slug, base, head, policy_sha256, gate, rid, attempt
                 saved = s.strict_json(p.read_bytes()); saved_observation = s.strict_json(observation.read_bytes())
                 require(saved.get('provider_observation_sha256') == s.graph_hash(saved_observation), 'DESTINATION_CONFLICT')
                 require({k:v for k,v in saved.items() if k != 'provider_observation_sha256'} == {k:v for k,v in result.items() if k != 'provider_observation_sha256'}, 'DESTINATION_CONFLICT')
+                transfer_path.unlink(missing_ok=True)
                 return {**saved, 'current_observation_sha256':result['provider_observation_sha256'], 'registry_id':register(root, destination, saved), 'resumed':True}
             # Publish an entire nonempty directory, not a partial archive or
             # unbound receipt. Same native output lock serializes retries.
@@ -483,6 +496,7 @@ def acquire(root, client, *, slug, base, head, policy_sha256, gate, rid, attempt
                 _rename_noreplace(fd, stage.name, destination.name)
                 os.fsync(fd)
             finally: os.close(fd)
+            transfer_path.unlink(missing_ok=True)
             return {**result, 'registry_id':register(root, destination, result), 'resumed':False}
 
 

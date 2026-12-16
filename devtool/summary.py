@@ -291,7 +291,21 @@ def _result_failed(result: OperationResult) -> bool:
     return (not result.skipped) and (int(result.returncode or 0) != 0 or _result_has_error_issue(result))
 
 
+def validation_pause_status(results: list[OperationResult]) -> str:
+    """A successful control operation is not a completed qualification."""
+    pause = next((r for r in reversed(results) if r.name == 'validation-paused' and
+                  r.metadata.get('validation_complete') is False), None)
+    if pause is None:
+        return ''
+    return 'interrupted' if (pause.metadata.get('validation_interrupted') or any(
+        r.metadata.get('validation_attempt_verdict') == 'interrupted' for r in results)) else 'paused'
+
+
 def _result_machine_status(result: OperationResult) -> str:
+    if result.metadata.get('validation_pause_evidence'):
+        return 'interrupted' if result.metadata.get('validation_attempt_verdict') == 'interrupted' else 'paused'
+    if result.name == 'validation-paused' and result.metadata.get('validation_complete') is False:
+        return 'interrupted' if result.metadata.get('validation_interrupted') else 'paused'
     if result.skipped:
         return "skipped"
     return "failed" if _result_failed(result) else "ok"
@@ -536,6 +550,9 @@ def _extract_commit_hash(results: list[OperationResult]) -> str:
 
 
 def _result_status(result: OperationResult) -> tuple[str, str, str]:
+    status = _result_machine_status(result)
+    if status in ('paused', 'interrupted'):
+        return 'Ⅱ', status.capitalize(), 'yellow'
     if result.skipped:
         return "–", "Skipped", "yellow"
     if not _result_failed(result):
@@ -557,6 +574,9 @@ def _outcome(totals: dict[str, int]) -> tuple[str, str, str]:
 
 def _render_outcome_panel(results: list[OperationResult], totals: dict[str, int], target_console: Console) -> None:
     symbol, title, style = _outcome(totals)
+    pause_status = validation_pause_status(results)
+    if pause_status and not any(_result_failed(r) and r.name != 'validation-paused' for r in results):
+        symbol, title, style = 'Ⅱ', 'Validation ' + pause_status + '; qualification incomplete', 'yellow'
     duration = sum(result.duration_seconds for result in results)
     tests = _extract_test_totals(results)
     go_packages = _extract_go_package_totals(results)
@@ -1156,6 +1176,8 @@ def build_json_summary(results: list[OperationResult], *, repo_root: str) -> dic
     ) or {}
     data = {
         "repo_root": repo_root,
+        **({"validation_status": validation_pause_status(results), "validation_complete": False}
+           if validation_pause_status(results) else {}),
         "warnings": totals["warnings"],
         "errors": totals["errors"],
         "failed": totals["failed"],
@@ -1351,6 +1373,7 @@ def build_runner_json(
         "skipped": json_summary["skipped"],
     }
     ok = totals["errors"] == 0 and totals["failed"] == 0
+    pause_status = validation_pause_status(results)
     duration_s = None
     if started_at and finished_at:
         if started_at.tzinfo is None:
@@ -1376,7 +1399,9 @@ def build_runner_json(
 
     safe_raw_output = redact_sensitive_text(raw_output)
     safe_summary_text = redact_sensitive_text(summary_text)
-    status = "ok" if ok else "failed"
+    status = pause_status or ("ok" if ok else "failed")
+    if pause_status:
+        level, title, body = 'warning', 'Validation ' + pause_status, 'Qualification incomplete; resume the session.'
     last = results[-1] if results else None
     machine_raw = {
         "producer": "devtool",
@@ -1420,7 +1445,7 @@ def build_runner_json(
             "target_local_jobs": target_local_jobs,
             "repository_jobs": repository_jobs,
         },
-        "ok": ok,
+        "ok": ok and not pause_status,
         "command": command,
         "repo": repo_root,
         "started_at": _iso(started_at),

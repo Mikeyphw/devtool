@@ -35313,6 +35313,30 @@
           "spellings": [
             "--watch-interval"
           ]
+        },
+        {
+          "choices": [],
+          "dest": "qualification_graph_request",
+          "help": "Schedule an independently pinned reviewed local qualification graph",
+          "hidden": false,
+          "id": "cli.option.validate.qualification_graph_request",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--qualification-graph-request"
+          ]
+        },
+        {
+          "choices": [],
+          "dest": "qualification_graph_sha256",
+          "help": "Exact SHA-256 of the reviewed local graph request",
+          "hidden": false,
+          "id": "cli.option.validate.qualification_graph_sha256",
+          "nargs": null,
+          "required": false,
+          "spellings": [
+            "--qualification-graph-sha256"
+          ]
         }
       ],
       "path": [
@@ -44721,7 +44745,7 @@
       "summary": "Reconcile both original native wave intents without replay; requires --yes"
     }
   ],
-  "digest": "b51ed5beead60bb61960adf119109c0fffbc9335344f5c15d977a6666fca2fdf",
+  "digest": "1f75929325a61e781e14c8da13afec460a836a22b4bc220216d87e14a1dc0f6f",
   "kind": "devtool.machine-help",
   "parser_parity": {
     "covered": [
@@ -45330,7 +45354,7 @@
     "registry_command_count": 463
   },
   "performance_budget_ms": 5000,
-  "registry_digest": "d16a3d0c7bcd662df6b69d9b545f0afcbf0d231c87ec00d877af1e7d8394827f",
+  "registry_digest": "169bd88dedba4852d10366df4451516f499e267638fb851cb592930c42fd0b99",
   "registry_schema_version": 1,
   "schema_version": 1
 }
