@@ -371,7 +371,7 @@ def runtime_state_to_ui_snapshot(
         has_artifact=bool(state.get("artifact") or state.get("artifact_path") or state.get("overlay")),
         has_test_selection=bool(state.get("test_selection")),
         retryable=_flag(state.get("retryable"), True),
-        resumable=_flag(state.get("resumable"), False) or status == "paused",
+        resumable=_flag(state.get("resumable"), False) or status in {"paused", "interrupted"},
         cancellable=_flag(state.get("cancellable"), True),
         payload={"has_uncommitted_mutation": _flag(state.get("has_uncommitted_mutation"), False)},
     )

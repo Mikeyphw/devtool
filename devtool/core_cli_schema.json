@@ -74918,6 +74918,46 @@
       "sensitive": false,
       "stable_id": "cli.option.git.campaign.execution-wave-reconcile.json",
       "value_kind": "_StoreTrueAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--qualification-graph-request",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "qualification_graph_request",
+        "help": "Schedule an independently pinned reviewed local qualification graph",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "validate"
+        ],
+        "required": false
+      },
+      "scope": "validate",
+      "sensitive": false,
+      "stable_id": "cli.option.validate.qualification_graph_request",
+      "value_kind": "_StoreAction"
+    },
+    {
+      "aliases": [],
+      "canonical": "--qualification-graph-sha256",
+      "config_field_id": null,
+      "metadata": {
+        "choices": [],
+        "dest": "qualification_graph_sha256",
+        "help": "Exact SHA-256 of the reviewed local graph request",
+        "hidden": false,
+        "nargs": null,
+        "path": [
+          "validate"
+        ],
+        "required": false
+      },
+      "scope": "validate",
+      "sensitive": false,
+      "stable_id": "cli.option.validate.qualification_graph_sha256",
+      "value_kind": "_StoreAction"
     }
   ],
   "parser": {
@@ -81382,6 +81422,40 @@
                 "nargs": null,
                 "option_strings": [
                   "--machine-file"
+                ],
+                "required": false,
+                "type": null
+              },
+              {
+                "action": "store",
+                "choices": null,
+                "const": null,
+                "default": "",
+                "dest": "qualification_graph_request",
+                "group": null,
+                "help": "Schedule an independently pinned reviewed local qualification graph",
+                "metavar": null,
+                "mutex": null,
+                "nargs": null,
+                "option_strings": [
+                  "--qualification-graph-request"
+                ],
+                "required": false,
+                "type": null
+              },
+              {
+                "action": "store",
+                "choices": null,
+                "const": null,
+                "default": "",
+                "dest": "qualification_graph_sha256",
+                "group": null,
+                "help": "Exact SHA-256 of the reviewed local graph request",
+                "metavar": null,
+                "mutex": null,
+                "nargs": null,
+                "option_strings": [
+                  "--qualification-graph-sha256"
                 ],
                 "required": false,
                 "type": null

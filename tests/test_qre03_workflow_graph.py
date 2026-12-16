@@ -165,9 +165,16 @@ def build_repo(tmp_path, monkeypatch, *, change=None, schema=2, gate_specs=None)
     monkeypatch.setattr(reuse, 'capsule_image', lambda gate: IMAGE_ID)
     monkeypatch.setattr(reuse, 'verify_build_probes', lambda *args: None)
     monkeypatch.setattr(reuse, 'execute_capsule', lambda root, sha, gate, *args, **kw: f.calls.append((sha, gate['id'])))
-    def download(client, location, output):
-        data = Path(location).read_bytes(); output.write_bytes(data); return reuse.digest(data), len(data)
-    monkeypatch.setattr(reuse, '_download_blob', download)
+    def download(client, slug, aid, output, expected, expected_size):
+        location = client.artifact_download_location(slug, aid)
+        data = Path(location).read_bytes(); output.write_bytes(data)
+        output.chmod(0o600)
+        if reuse.digest(data) != expected or len(data) != expected_size:
+            output.unlink()
+            raise reuse.RecoveryArchiveCorrupt("fixture archive differs")
+        return {"archive_bytes": len(data)}
+    monkeypatch.setattr('devtool.actions_artifacts.recover_archive', download)
+    monkeypatch.setenv('DEVTOOL_XDG_DIR', str(tmp_path/'proof-state'))
     event_path = tmp_path/'event.json'
     event_path.write_text(json.dumps({'number': 7, 'pull_request': {'base': {'sha': base, 'ref': BRANCH, 'repo': REPO},
                                                                  'head': {'sha': head, 'ref': 'feature', 'repo': REPO}}}))

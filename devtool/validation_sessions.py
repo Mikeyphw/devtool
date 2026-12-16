@@ -1473,6 +1473,9 @@ def annotate_specs(specs: Sequence[CommandSpec], *, session_id: str = "") -> lis
     occurrences: dict[tuple[str, str], int] = {}
     for index, spec in enumerate(specs, start=1):
         metadata = dict(spec.metadata)
+        if metadata.get("qualification_graph_session"):
+            from .qualification_graph_session import bind_session
+            bind_session(spec, session_id)
         phase_name = phase_name_for_spec(spec)
         inferred_provenance = str(spec.metadata.get("validation_identity_provenance") or "").strip()
         if inferred_provenance:
@@ -3257,13 +3260,15 @@ def pause_result(session: ValidationSession, reason: str, *, require_complete: b
         if next_phase is not None
         else "Next phase: none"
     )
+    interrupted = any(item.status == "interrupted" for item in session.phases)
     return OperationResult(
         "validation-paused",
         ["devtool", "resume-validation"],
         1 if require_complete else 0,
         0.0,
         (
-            "VALIDATION PAUSED AT A PHASE BOUNDARY\n"
+            ("VALIDATION INTERRUPTED; RESUME REQUIRED\n" if interrupted else "VALIDATION PAUSED AT A PHASE BOUNDARY\n")
+            +
             f"Session: {session.session_id}\n"
             f"Reason: {reason}\n"
             f"Overall progress: {completed_count} of {len(session.phases)} phases completed\n"
@@ -3277,9 +3282,10 @@ def pause_result(session: ValidationSession, reason: str, *, require_complete: b
             "validation_session_id": session.session_id,
             "validation_session_status": "paused",
             "validation_complete": False,
+            "validation_interrupted": interrupted,
             "completed_phase": next((item.name for item in reversed(session.phases) if item.status in _TERMINAL_PHASE_STATES), ""),
             "next_phase": next_phase.name if next_phase else "",
-            "remaining_phases": sum(item.status == "pending" for item in session.phases),
+            "remaining_phases": sum(item.status not in _TERMINAL_PHASE_STATES for item in session.phases),
             "completed_phases": sum(item.status in _TERMINAL_PHASE_STATES for item in session.phases),
             "phase_total": len(session.phases),
             "artifact": session.apply_context.get("artifact") or session.apply_context.get("artifacts") or "",

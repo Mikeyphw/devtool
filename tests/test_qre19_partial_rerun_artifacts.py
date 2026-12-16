@@ -318,3 +318,26 @@ def test_resume_refuses_altered_observation(fixture):
     _,p,o=fixture;invoke(fixture)
     path=o['destination']/'provider-observation.json';path.write_text('{}')
     with pytest.raises(q.Refusal,match='DESTINATION_CONFLICT'):invoke(fixture)
+
+
+def test_qre42_inherited_archive_transfer_resume(fixture, monkeypatch):
+    from test_actions_04_artifact_retrieval import InterruptedResponse, Response
+    root,p,o=fixture
+    blob = next(iter(p.bytes.values())); cut = len(blob)//2
+    requests = []
+    def transfer(request, timeout):
+        requests.append(request)
+        if len(requests) == 1:
+            return InterruptedResponse(blob[:cut])
+        assert request.get_header('Range') == f'bytes={cut}-'
+        response = Response(blob[cut:]); response.status = 206
+        response.headers = {'Content-Range': f'bytes {cut}-{len(blob)-1}/{len(blob)}'}
+        return response
+    monkeypatch.setattr(p, 'open', transfer)
+    with pytest.raises(GitHubActionsError, match='interrupted'):
+        invoke(fixture)
+    assert not o['destination'].exists() and not load_registry(root)['items']
+    result = invoke(fixture)
+    assert result['acquisition_attempt'] == 1 and not result['qualification_conferred']
+    assert (o['destination']/'original.zip').read_bytes() == blob
+    assert len(requests) == 2 and not list(o['destination'].parent.glob('.download-*.part'))

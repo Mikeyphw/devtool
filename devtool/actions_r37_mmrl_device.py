@@ -251,6 +251,67 @@ def inspect_local(root:Path,plan:dict) -> dict:
     return {**receipt,'local_bytes_reverified':True}
 
 
+def verify_reviewed_smoke(client, root:Path, plan:dict, report:dict, instrumentation:dict, *, scope:str) -> dict:
+    """Reobserve the pair provenance for independently pinned smoke evidence.
+
+    The caller pins both original reports. This is review of recorded device
+    observations, not a new device run or general device/release qualification.
+    """
+    _check_keys(plan)
+    if scope not in ('device','emulator'):
+        _deny('R37 smoke scope must be device or emulator')
+    if type(report) is not dict or type(instrumentation) is not dict:
+        _deny('R37 smoke evidence is not an object')
+    live = select(client, plan['repository'], plan['run_id'], plan['attempt'], plan['source_sha'],
+                  plan['app_sha256'], plan['test_sha256'], plan['signer_sha256'])
+    imported = inspect_local(root,live)
+    _requires(imported,{'status':'IMPORTED_VERIFIED_DEBUG_PAIR','local_bytes_reverified':True,
+                        'remote_actions_artifact_authenticated':True,'apk_signatures_independently_verified':True},
+              'R37 reverified import')
+    # The registry is not proof of remote provenance by itself. Reuse the
+    # original read-only archive verifier and R37 cross-archive chain checks.
+    # No automatic download, installation or test invocation during admission.
+    from .actions_artifacts import verify_download
+    archives = {}
+    for role in ROLES:
+        selected = live['artifacts'][role]
+        verified = verify_download(client, REPO, live['run_id'], selected['id'], root)
+        _requires(verified, {'repository':REPO,'run_id':live['run_id'],'artifact_id':selected['id'],
+                             'sha256':selected['digest'][7:],'archive_verified':True}, 'R37 retained archive')
+        archives[role] = Path(verified['file'])
+    validate_chain(live, archives)
+    _requires(report,{'schema':'devtool.r37.mmrl-device.v1','status':'PASS',
+        'debug_device_smoke_qualified':True,'device_qualified':False,'debug_device_qualified':False,
+        'qualification_verdict':'PASSED_DEBUG_DEVICE_SMOKE_ONLY','consumer_qualified':False,'release_qualified':False,
+        'build_source_sha':live['source_sha'],'run_id':live['run_id'],'attempt':live['attempt'],
+        'workflow':WORKFLOW,'app_sha256':live['app_sha256'],'test_sha256':live['test_sha256'],
+        'signer_sha256':live['signer_sha256'],'registry_ids':imported['registry_ids'],
+        'remote_artifacts':imported['artifacts'], 'test_class':'com.dergoogler.mmrl.acceptance.OfficialDebugAcceptanceTest',
+        'expected_test_count':3,'instrumentation_returncode':0,'instrumentation':instrumentation}, 'R37 smoke report')
+    device = report.get('device',{})
+    if (type(device) is not dict or device.get('state') != 'device' or
+            type(device.get('serial')) is not str or not device['serial'] or
+            device.get('emulator') is not (scope == 'emulator') or
+            device.get('physical') is not (scope == 'device')):
+        _deny('R37 smoke device scope mismatch')
+    _requires(instrumentation,{'status':'passed','executed':3,'passed':3,'skipped':0,'failed':0,'returncode':0,
+                             'device_serial':device['serial'],'runner':TEST_PACKAGE+'/'+RUNNER,
+                             'target_package':APP_PACKAGE,'test_package':TEST_PACKAGE}, 'R37 instrumentation result')
+    if any(type(instrumentation[k]) is not int for k in ('executed','passed','skipped','failed','returncode')):
+        _deny('R37 invalid instrumentation counts')
+    if any(type(report.get(k)) is not dict for k in ('crash_anr','coverage')):
+        _deny('R37 missing smoke observation details')
+    _requires(report['crash_anr'], {'status':'PASS','matching_crash_or_anr':False,'fresh_boundary_verified':True},
+              'R37 crash/ANR boundary')
+    _requires(report['coverage'], {k:'PASS' for k in ('instrumentation_suite','package_identity','crash_anr',
+              'launcher_resolves','startup_stability')}, 'R37 smoke coverage')
+    return {'scope':scope,'gate':'mmrl-r37-debug-smoke','source_sha':live['source_sha'],
+            'run_id':live['run_id'],'attempt':live['attempt'],'app_sha256':live['app_sha256'],
+            'test_sha256':live['test_sha256'],'status':'REVIEWED_DEBUG_SMOKE',
+            'source_bound_pair_reverified':True,'device_reexecuted':False,
+            'device_qualified':False,'release_qualified':False,'executed':3}
+
+
 def _extract_member(archive:Path,member:str,target:Path,expected_sha:str) -> None:
     h=hashlib.sha256();size=0
     with zipfile.ZipFile(archive) as z,z.open(member) as inp,target.open('xb') as out:

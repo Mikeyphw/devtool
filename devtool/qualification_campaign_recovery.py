@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import hashlib
 import os
 import re
@@ -18,6 +18,7 @@ import signal
 import stat
 import subprocess
 import tempfile
+import time
 import sys
 import xml.etree.ElementTree as ET
 import zipfile
@@ -28,6 +29,18 @@ from devtool import qualification_dependency_preflight as dependency
 SCHEMA = 'devtool.local-source-recovery.v1'
 REVIEW = 'devtool.local-source-recovery-review.v1'
 CHECKPOINT = 'devtool.local-source-checkpoint.v1'
+# Exact previous QRE40 producer pair from the PR90 baseline. The receipt
+# schema/probes are unchanged; only portable historical path verification is added.
+HISTORICAL_PREFLIGHT_PRODUCERS = {
+    # QRE42 predecessor: worker probe and receipt schemas are unchanged.
+    ('650907d70f38de25255447dbae43e5c999ba30c83f571d252079be781bd608a7',
+     '212b0438c42a9bc3615ce59af0f4660a0babd4f11f1855ca407633c663fd5930'),
+    # QRE41 closure predecessor; preflight and worker verification unchanged.
+    ('7067f9aa5666f9d3eb5a5c4b77319487293208e1f99f595afba19d528351f239',
+     '212b0438c42a9bc3615ce59af0f4660a0babd4f11f1855ca407633c663fd5930'),
+    ('4c0092b1bacbbf34a21934111f03ea3ad8c91c9818b554091b454a05ccc874f1',
+     '6acfa978f1564044615755b20a60b3fe7c9c757605612d498622bb36c94d4e80'),
+}
 PREFLIGHT = 'devtool.local-source-preflight.v1'
 RUNNER = Path(__file__).resolve()
 MAX_CHECKPOINT_BYTES = 2 * 1024**3
@@ -35,7 +48,7 @@ MAX_CHECKPOINT_FILES = 20_000
 COPY_CHUNK = 1024**2
 MAX_ARCHIVE_BYTES = MAX_CHECKPOINT_BYTES + 16 * 1024**2
 EVIDENCE_FILES = {'argv.json', 'pytest.log', 'events.jsonl', 'junit.xml',
-                  'receipt.json', 'admission.json'}
+                  'receipt.json', 'admission.json', 'preflight-review.json'}
 WORKER_DIRS = {'checkout', 'home', 'tmp', 'config', 'cache', 'data', 'state', 'runtime'}
 IDENTITY = ('repository', 'base_commit', 'base_tree', 'post_commit', 'post_tree',
             'qualifier_sha256', 'runner_sha256', 'observer_sha256', 'gate',
@@ -58,19 +71,23 @@ def absolute(value):
     return Path(value)
 
 
-def preflight_model(spec, spec_pin):
+def preflight_model(spec, spec_pin, *, historical=False):
     pinned(spec, spec_pin)
     q.require(isinstance(spec, dict), 'INVALID_PREFLIGHT_REVIEW')
     if spec.get('schema') == dependency.SCHEMA:
         q.require(set(spec) == {'schema', 'runner_sha256', 'dependency_sha256', 'review_sha256', 'python_aliases', 'roster'},
                   'INVALID_PREFLIGHT_REVIEW')
-        q.require(spec['dependency_sha256'] == q.file_hash(Path(dependency.__file__))[0],
+        q.require((historical and (spec['runner_sha256'], spec['dependency_sha256']) in HISTORICAL_PREFLIGHT_PRODUCERS)
+                  or spec['dependency_sha256'] == q.file_hash(Path(dependency.__file__))[0],
                   'PREFLIGHT_DEPENDENCY_RUNNER_CHANGED')
         spec = dependency.normalize(spec)
     else:
         q.require(set(spec) == {'schema', 'runner_sha256', 'python_aliases', 'modules', 'module_cli',
                   'tools', 'review_sha256'} and spec.get('schema') == PREFLIGHT, 'INVALID_PREFLIGHT_REVIEW')
-    q.require(spec['runner_sha256'] == q.file_hash(RUNNER)[0], 'INVALID_PREFLIGHT_REVIEW')
+    q.require(spec['runner_sha256'] == q.file_hash(RUNNER)[0] or
+              (historical and spec['schema'] == dependency.SCHEMA and
+               (spec['runner_sha256'], spec['dependency_sha256']) in HISTORICAL_PREFLIGHT_PRODUCERS),
+              'INVALID_PREFLIGHT_REVIEW')
     for name in ('python_aliases', 'modules', 'module_cli', 'tools'):
         values = spec[name]
         q.require(isinstance(values, list) and len(values) <= 128 and
@@ -91,15 +108,19 @@ print(json.dumps(dict(executable=sys.executable, prefix=sys.prefix, base_prefix=
  sigint=str(signal.getsignal(signal.SIGINT)), sigterm=str(signal.getsignal(signal.SIGTERM)),
  blocked=sorted(int(s) for s in signal.pthread_sigmask(signal.SIG_BLOCK, [])))))
 '''
-SIGNAL_PROBE = '''import signal, sys
+SIGNAL_PROBE = '''import signal, sys, time, ctypes, os
 s = int(sys.argv[1])
+# Terminate on controller death even if the readiness handshake was interrupted.
+if ctypes.CDLL(None, use_errno=True).prctl(1, int(signal.SIGKILL), 0, 0, 0) or os.getppid() != int(sys.argv[2]):
+    raise SystemExit(98)
 if signal.getsignal(s) == signal.SIG_IGN or s in signal.pthread_sigmask(signal.SIG_BLOCK, []):
     raise SystemExit(99)
 def handle(signum, frame):
     raise SystemExit(128 + signum)
 signal.signal(s, handle)
 print("ready", flush=True)
-while True: signal.pause()
+# Bound the sleep to avoid losing a signal between the readiness write and pause.
+while True: time.sleep(0.05)
 '''
 
 
@@ -187,7 +208,7 @@ def preflight(repo, review, spec, spec_pin):
             # The child sends a readiness handshake after installing its handler.
             # select prevents a broken signal environment hanging preflight.
             import select
-            proc = subprocess.Popen([review['python'], '-I', '-B', '-c', SIGNAL_PROBE, str(int(sig))],
+            proc = subprocess.Popen([review['python'], '-I', '-B', '-c', SIGNAL_PROBE, str(int(sig)), str(os.getpid())],
                                     cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     start_new_session=True, umask=0o022)
             try:
@@ -360,6 +381,8 @@ def safe_member(name):
               not Path(name).is_absolute() and str(Path(name)) == name and
               all(p not in ('.', '..') for p in name.split('/')), 'UNSAFE_CHECKPOINT_MEMBER')
     parts = name.split('/')
+    q.require(parts[-1] != 'preflight-review.json' or parts == ['collection', 'preflight-review.json'],
+              'UNSAFE_CHECKPOINT_MEMBER')
     allowed = (parts == ['plan.json'] or
                (len(parts) == 2 and parts[0] == 'collection' and parts[1] in EVIDENCE_FILES) or
                (len(parts) == 2 and parts[0] == 'original-timeout' and parts[1] in ('receipt.json', 'python-tests.log')) or
@@ -379,7 +402,7 @@ def inspect_checkpoint(store, checkpoint_pin):
     q.require(isinstance(checkpoint_pin, str) and q.HEX.fullmatch(checkpoint_pin), 'INVALID_CHECKPOINT_PIN')
     root = q.private(Path(store) / checkpoint_pin)
     manifest = q.load(root / 'manifest.json', checkpoint_pin)
-    q.require(set(manifest) == {'schema', 'origin', 'observer', 'plan_sha256', 'review_sha256', 'members', 'directories', 'predecessors', 'recovery_review_sha256'} and
+    q.require(set(manifest) - {'preflight_review'} == {'schema', 'origin', 'observer', 'plan_sha256', 'review_sha256', 'members', 'directories', 'predecessors', 'recovery_review_sha256'} and
               manifest['schema'] == CHECKPOINT, 'INVALID_CHECKPOINT_MANIFEST')
     absolute(manifest['origin']); absolute(manifest['observer'])
     for key in ('plan_sha256', 'review_sha256'):
@@ -425,52 +448,134 @@ def verify_epoch(data, manifest, tracked):
                            manifest['review_sha256'], manifest['plan_sha256'], tracked)
     rows = [historical_attempts(data, absolute(manifest['origin']), absolute(manifest['observer']),
                                 plan, manifest['plan_sha256'], i) for i in range(1, len(plan['groups']) + 1)]
+    if manifest.get('preflight_review') is not None:
+        historical_preflight(data, manifest, plan, manifest['preflight_review'])
     return plan, rows
 
 
-def checkpoint(repo, root, store, review, review_pin, plan_pin):
+def worker_receipt_directories(data, plan):
+    directories = [data / 'collection']
+    for index in range(1, len(plan['groups']) + 1):
+        directories.extend(q.attempt_roster(data / f'partition-{index:03d}'))
+    return directories
+
+
+def has_worker_preflight(data, plan):
+    return any('dependency_preflight' in q.load(directory / 'receipt.json')
+               for directory in worker_receipt_directories(data, plan)
+               if (directory / 'receipt.json').is_file())
+
+
+def historical_preflight(data, manifest, plan, binding):
+    """Verify the original worker probes without consulting the former filesystem.
+
+    A checkpoint pin is an independently selected evidence identity, not a
+    signature. The retained review and worker receipt must both match it.
+    """
+    q.require(type(binding) is dict and set(binding) == {'review', 'sha256'},
+              'INVALID_HISTORICAL_PREFLIGHT_REVIEW')
+    spec, spec_pin = binding['review'], binding['sha256']
+    preflight_model(spec, spec_pin, historical=True)
+    q.require(spec['schema'] == dependency.SCHEMA and
+              spec['review_sha256'] == manifest['review_sha256'], 'HISTORICAL_PREFLIGHT_SOURCE_MISMATCH')
+    dependency.bind_collection(spec, plan)
+    origin = absolute(manifest['origin'])
+    for directory in worker_receipt_directories(data, plan):
+        receipt = directory / 'receipt.json'
+        if receipt.is_file():
+            dependency.verify_worker_receipt(q.load(receipt), spec, spec_pin, plan['review'],
+                                             origin / directory.relative_to(data) / 'checkout', historical=True)
+    return {k: spec[k] for k in ('schema', 'python_aliases', 'roster')}
+
+
+def _checkpoint_manifest(data, root, store, plan, review_pin, plan_pin, members, directories,
+                         preflight_spec, preflight_pin):
+    manifest = {'schema': CHECKPOINT, 'origin': str(root), 'observer': str(q.OBSERVER),
+                'plan_sha256': plan_pin, 'review_sha256': review_pin, 'members': members,
+                'directories': directories, 'predecessors': [], 'recovery_review_sha256': None}
+    admitted = admission(store, plan_pin)
+    if admitted is not None:
+        manifest.update(predecessors=admitted['review']['checkpoint_pins'],
+                        recovery_review_sha256=admitted['review_sha256'])
+    retained = admitted.get('preflight_review') if admitted is not None else None
+    sidecar = data / 'collection' / 'preflight-review.json'
+    if sidecar.is_file():
+        observed = q.load(sidecar)
+        q.require(retained is None or observed == retained, 'HISTORICAL_PREFLIGHT_REVIEW_CHANGED')
+        retained = observed
+    if preflight_spec is not None:
+        candidate = {'review': preflight_spec, 'sha256': preflight_pin}
+        q.require(retained is None or candidate == retained, 'HISTORICAL_PREFLIGHT_REVIEW_CHANGED')
+        retained = candidate
+    if retained is not None and retained['review']['schema'] == dependency.SCHEMA:
+        manifest['preflight_review'] = retained
+        historical_preflight(data, manifest, plan, retained)
+    return manifest
+
+
+def checkpoint(repo, root, store, review, review_pin, plan_pin, *, preflight_spec=None, preflight_pin=None,
+               prefer_existing=True):
     q.agent_only(); q.review_model(review); pinned(review, review_pin)
     root = q.private(root); store = q.private(store)
     q.require(not root.is_relative_to(store) and not store.is_relative_to(root) and
               not store.is_relative_to(Path(repo).resolve()), 'CHECKPOINT_STORE_MUST_BE_SEPARATE')
     tracked = tracked_source(repo, review)
     with q.lock(root):
+        q.recover_publication(root)
         plan = historical_plan(root, root, q.OBSERVER, review_pin, plan_pin, tracked)
         for i in range(1, len(plan['groups']) + 1):
             historical_attempts(root, root, q.OBSERVER, plan, plan_pin, i)
         paths, directories = evidence_paths(root, plan)
-        with q.lock(store), tempfile.TemporaryDirectory(prefix='.checkpoint-', dir=store) as name:
-            Path(name).chmod(0o700)
-            stage = q.private(Path(name)); data = q.private(stage / 'evidence', create=True)
-            for rel in directories:
-                ensure_private_dirs(data, data / safe_directory(rel) / 'placeholder')
+        def members_of(data=None):
             members = {}; total = 0
             for p in paths:
                 rel = p.relative_to(root); safe_member(rel.as_posix())
-                ensure_private_dirs(data, data / rel)
-                observed = copy_evidence(p, data / rel, min(q.MAX_EVIDENCE, MAX_CHECKPOINT_BYTES - total))
+                limit = min(q.MAX_EVIDENCE, MAX_CHECKPOINT_BYTES - total)
+                if data is None:
+                    observed = stream_file(p, limit=limit)
+                else:
+                    ensure_private_dirs(data, data / rel)
+                    observed = copy_evidence(p, data / rel, limit)
                 total += observed['size']; members[rel.as_posix()] = observed
-            manifest = {'schema': CHECKPOINT, 'origin': str(root), 'observer': str(q.OBSERVER),
-                        'plan_sha256': plan_pin, 'review_sha256': review_pin, 'members': members,
-                        'directories': directories, 'predecessors': [], 'recovery_review_sha256': None}
-            admitted = admission(store, plan_pin)
-            if admitted is not None:
-                manifest.update(predecessors=admitted['review']['checkpoint_pins'],
-                                recovery_review_sha256=admitted['review_sha256'])
-            checkpoint_pin = pin(manifest); target = store / checkpoint_pin
-            q.publish(stage / 'manifest.json', manifest)
-            for p in sorted((p for p in data.rglob('*') if p.is_dir()), key=lambda p: -len(p.parts)):
-                q.sync_dir(p)
-            q.sync_dir(data); q.sync_dir(stage)
-            if not target.exists() and not target.is_symlink():
-                # The store is private and the exclusive store lock serializes
-                # publishers. Rename of a complete directory is atomic.
-                stage.rename(target); q.sync_dir(store)
+            return members, total
+        def manifest_of(data, members):
+            return _checkpoint_manifest(data, root, store, plan, review_pin, plan_pin, members, directories,
+                                        preflight_spec, preflight_pin)
+        def verified_result(manifest, total):
+            checkpoint_pin = pin(manifest)
             saved, observed = inspect_checkpoint(store, checkpoint_pin)
             q.require(observed == manifest, 'CHECKPOINT_PUBLICATION_CONFLICT')
             verify_epoch(saved, observed, tracked)
-    return {'schema': CHECKPOINT, 'status': 'CHECKPOINT_VERIFIED', 'sha256': checkpoint_pin,
-            'members': len(members), 'bytes': total, 'source_admitted': False}
+            return {'schema': CHECKPOINT, 'status': 'CHECKPOINT_VERIFIED', 'sha256': checkpoint_pin,
+                    'members': len(manifest['members']), 'bytes': total, 'source_admitted': False}
+        with checkpoint_store_lock(store):
+            expected = None
+            if prefer_existing:
+                # Idempotent resume needs fresh validation, not a second copy
+                # and fsync of every log. New checkpoints after execution use
+                # the single-pass capture path below instead.
+                members, total = members_of()
+                expected = manifest_of(root, members)
+                target = store / pin(expected)
+                if target.exists() or target.is_symlink():
+                    return verified_result(expected, total)
+            with tempfile.TemporaryDirectory(prefix='.checkpoint-', dir=store) as name:
+                Path(name).chmod(0o700)
+                stage = q.private(Path(name)); data = q.private(stage / 'evidence', create=True)
+                for rel in directories:
+                    ensure_private_dirs(data, data / safe_directory(rel) / 'placeholder')
+                members, total = members_of(data)
+                manifest = manifest_of(data, members)
+                q.require(expected is None or expected == manifest, 'EVIDENCE_CHANGED')
+                target = store / pin(manifest)
+                q.publish(stage / 'manifest.json', manifest)
+                for p in sorted((p for p in data.rglob('*') if p.is_dir()), key=lambda p: -len(p.parts)):
+                    q.sync_dir(p)
+                q.sync_dir(data); q.sync_dir(stage)
+                if not target.exists() and not target.is_symlink():
+                    # Complete directory publication under exclusive store lock.
+                    stage.rename(target); q.sync_dir(store)
+                return verified_result(manifest, total)
 
 
 def export_checkpoint(store, checkpoint_pin, archive, repo, review):
@@ -496,7 +601,7 @@ def export_checkpoint(store, checkpoint_pin, archive, repo, review):
             os.fsync(stream.fileno())
         observed = stream_file(stage, limit=MAX_ARCHIVE_BYTES)
         digest, size = observed['sha256'], observed['size']
-        os.link(stage, archive); q.sync_dir(parent)
+        q.rename_noreplace(stage, archive); q.sync_dir(parent)
     return {'schema': CHECKPOINT, 'status': 'CHECKPOINT_EXPORTED', 'sha256': checkpoint_pin,
             'archive_sha256': digest, 'archive_bytes': size, 'source_admitted': False}
 
@@ -508,7 +613,7 @@ def import_checkpoint(store, checkpoint_pin, archive, archive_pin, repo, review)
               isinstance(archive_pin, str) and q.HEX.fullmatch(archive_pin), 'INVALID_CHECKPOINT_PIN')
     store = q.private(store); tracked = tracked_source(repo, review)
     q.require(not store.is_relative_to(Path(repo).resolve()), 'CHECKPOINT_STORE_MUST_BE_SEPARATE')
-    with q.lock(store), tempfile.TemporaryDirectory(prefix='.import-', dir=store) as name:
+    with checkpoint_store_lock(store), tempfile.TemporaryDirectory(prefix='.import-', dir=store) as name:
         stage = q.private(Path(name)); incoming = stage / 'archive.zip'
         observed = copy_evidence(archive, incoming, MAX_ARCHIVE_BYTES)
         q.require(observed['sha256'] == archive_pin, 'CHECKPOINT_ARCHIVE_CHANGED')
@@ -590,7 +695,7 @@ def recovery_model(spec, spec_pin, plan, review_pin, plan_pin):
     pinned(spec, spec_pin)
     fields = {'schema', 'runner_sha256', 'review_sha256', 'plan_sha256', 'checkpoint_pins',
               'hostname_independent', 'scoped_extra_inputs', 'retry_partitions', 'reason', 'preflight_sha256'}
-    q.require(isinstance(spec, dict) and set(spec) == fields and spec['schema'] == REVIEW and
+    q.require(isinstance(spec, dict) and set(spec) - {'historical_preflights'} == fields and spec['schema'] == REVIEW and
               spec['runner_sha256'] == q.file_hash(RUNNER)[0] and spec['review_sha256'] == review_pin and
               spec['plan_sha256'] == plan_pin and type(spec['hostname_independent']) is bool and
               isinstance(spec['reason'], str) and 0 < len(spec['reason'].strip()) <= 4096 and
@@ -598,6 +703,8 @@ def recovery_model(spec, spec_pin, plan, review_pin, plan_pin):
               'INVALID_RECOVERY_REVIEW')
     cps = spec['checkpoint_pins']; scopes = spec['scoped_extra_inputs']; retries = spec['retry_partitions']
     count = len(plan['groups'])
+    legacy = spec.get('historical_preflights', {})
+    q.require(type(legacy) is dict and set(legacy) <= set(cps), 'INVALID_HISTORICAL_PREFLIGHT_ROSTER')
     q.require(isinstance(cps, list) and len(cps) <= 256 and len(set(cps)) == len(cps) and
               all(isinstance(p, str) and q.HEX.fullmatch(p) for p in cps), 'INVALID_CHECKPOINT_ROSTER')
     q.require(isinstance(scopes, dict) and set(scopes) <= set(plan['review']['extra_inputs']) and
@@ -642,7 +749,7 @@ def fingerprint(plan, spec, index):
                 'identity': {k: plan['review'][k] for k in IDENTITY}})
 
 
-def reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin):
+def reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin, *, preflight_spec=None, preflight_pin=None):
     """Reconcile exact current and reviewed historical epochs; never execute tests."""
     root = q.private(root); store = q.private(store)
     with q.lock(root):
@@ -651,7 +758,26 @@ def reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin):
         existing = admission(store, plan_pin)
         q.require(existing is None or existing['review_sha256'] == spec_pin, 'RECOVERY_ADMISSION_CHANGED')
         tracked = q.source(repo, review, plan['environment']['env'])
+        if preflight_spec is None and existing is not None and existing.get('preflight_review') is not None:
+            preflight_spec = existing['preflight_review']['review']
+            preflight_pin = existing['preflight_review']['sha256']
+        if preflight_spec is None and (root / 'collection' / 'preflight-review.json').is_file():
+            retained = q.load(root / 'collection' / 'preflight-review.json')
+            preflight_spec, preflight_pin = retained['review'], retained['sha256']
+        if preflight_spec is not None:
+            q.require(preflight_pin == spec['preflight_sha256'], 'PREFLIGHT_REVIEW_PIN_MISMATCH')
+            preflight_model(preflight_spec, preflight_pin)
+            q.require(preflight_spec['review_sha256'] == review_pin, 'PREFLIGHT_SOURCE_REVIEW_MISMATCH')
+        current_worker_review = ({k: preflight_spec[k] for k in ('schema', 'python_aliases', 'roster')}
+                                 if preflight_spec is not None and preflight_spec['schema'] == dependency.SCHEMA else None)
+        current_has_worker = has_worker_preflight(root, plan)
+        q.require(not current_has_worker or current_worker_review is not None,
+                  'PREFLIGHT_CURRENT_REVIEW_REQUIRED')
+        if current_worker_review is not None:
+            historical_preflight(root, {'origin': str(root), 'review_sha256': review_pin}, plan,
+                                 {'review': preflight_spec, 'sha256': preflight_pin})
         epochs = []
+        compatible = {}
         seen_plans = set()
         for checkpoint_pin in spec['checkpoint_pins']:
             data, manifest = inspect_checkpoint(store, checkpoint_pin)
@@ -663,6 +789,15 @@ def reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin):
                       'EPOCH_IDENTITY_OR_COLLECTION_DRIFT')
             q.require(manifest['predecessors'] == [cp for cp, _, _ in epochs] if manifest['recovery_review_sha256'] is not None
                       else not manifest['predecessors'], 'CHECKPOINT_LINEAGE_MISMATCH')
+            binding = manifest.get('preflight_review')
+            legacy_binding = spec.get('historical_preflights', {}).get(checkpoint_pin)
+            q.require(binding is None or legacy_binding is None or binding == legacy_binding,
+                      'HISTORICAL_PREFLIGHT_REVIEW_CHANGED')
+            binding = binding or legacy_binding
+            old_has_worker = has_worker_preflight(data, old)
+            old_worker_review = historical_preflight(data, manifest, old, binding) if binding is not None else None
+            compatible[checkpoint_pin] = ((not old_has_worker and not current_has_worker) or
+                                          (old_worker_review is not None and old_worker_review == current_worker_review))
             seen_plans.add(manifest['plan_sha256']); epochs.append((checkpoint_pin, old, rows))
         current = [historical_attempts(root, root, q.OBSERVER, plan, plan_pin, i)
                    for i in range(1, len(plan['groups']) + 1)]
@@ -677,7 +812,7 @@ def reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin):
                                           'attempts': previous['history']})
                 if not previous['history']:
                     continue
-                if previous['success'] is not None and fingerprint(old, spec, i) == current_fp:
+                if previous['success'] is not None and compatible[cp] and fingerprint(old, spec, i) == current_fp:
                     result.update(state='REUSED', proof={'checkpoint_sha256': cp, **previous['success']})
                 elif previous['success'] is not None:
                     result.update(state='INVALIDATED', proof=None)
@@ -707,35 +842,73 @@ def admission(store, plan_pin):
     if not lane.exists():
         q.require(not lane.is_symlink(), 'UNSAFE_RECOVERY_ADMISSION'); return None
     q.private(lane)
-    row = q.load(lane / 'admission.json')
-    q.require(set(row) == {'schema', 'plan_sha256', 'review', 'review_sha256', 'preflight_review_sha256'} and
+    path = lane / 'admission.json'
+    if not path.exists() and not path.is_symlink():
+        # An interrupted create-only publication has no admitted review.
+        # Only the plan controller may discard its unpublished staging.
+        return None
+    row = q.load(path)
+    q.require(set(row) - {'preflight_review'} == {'schema', 'plan_sha256', 'review', 'review_sha256', 'preflight_review_sha256'} and
               row['schema'] == REVIEW and row['plan_sha256'] == plan_pin and
               row['review']['plan_sha256'] == plan_pin and row['review']['preflight_sha256'] == row['preflight_review_sha256'],
               'INVALID_RECOVERY_ADMISSION')
     pinned(row['review'], row['review_sha256'])
+    if 'preflight_review' in row:
+        q.require(row['preflight_review']['sha256'] == row['preflight_review_sha256'], 'PREFLIGHT_REVIEW_PIN_MISMATCH')
+        pinned(row['preflight_review']['review'], row['preflight_review_sha256'])
     return row
 
 
-def admit(store, plan_pin, spec, spec_pin, preflight_pin):
+def admit(store, plan_pin, spec, spec_pin, preflight_pin, *, preflight_spec=None):
     lane = Path(store) / 'recovery-controller' / plan_pin
     row = {'schema': REVIEW, 'plan_sha256': plan_pin, 'review': spec, 'review_sha256': spec_pin,
            'preflight_review_sha256': preflight_pin}
+    if preflight_spec is not None and preflight_spec['schema'] == dependency.SCHEMA:
+        pinned(preflight_spec, preflight_pin)
+        row['preflight_review'] = {'review': preflight_spec, 'sha256': preflight_pin}
     existing = admission(store, plan_pin)
     if existing is None:
-        q.private(lane, create=True); q.publish(lane / 'admission.json', row); q.sync_dir(lane.parent)
+        private_directory(lane)
+        q.discard_unpublished(lane, ('admission.json',))
+        q.require(not any(lane.iterdir()), 'UNEXPECTED_RECOVERY_ADMISSION_MEMBER')
+        q.publish(lane / 'admission.json', row); q.sync_dir(lane.parent)
     else:
         q.require(existing == row, 'RECOVERY_ADMISSION_CHANGED')
 
 
-@contextmanager
-def controller_lock(store):
-    # Separate orchestration lock; q.run and checkpoint retain their own locks.
-    lane = Path(store) / 'recovery-controller'
+def private_directory(path):
     try:
-        q.private(lane, create=True)
+        return q.private(path, create=True)
     except FileExistsError:
-        q.private(lane)
-    with q.lock(lane):
+        return q.private(path)
+
+
+@contextmanager
+def checkpoint_store_lock(store, *, timeout=120):
+    """Wait only for shared checkpoint I/O; never replay a failed body."""
+    deadline = time.monotonic() + timeout
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(q.lock(store))
+            except q.Refusal as exc:
+                if str(exc) != 'CAMPAIGN_BUSY' or time.monotonic() >= deadline:
+                    raise
+                time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+            else:
+                break
+        yield
+
+
+@contextmanager
+def controller_lock(store, plan_pin):
+    """Independent plans share immutable checkpoints, not execution leases."""
+    q.require(isinstance(plan_pin, str) and q.HEX.fullmatch(plan_pin), 'INVALID_PLAN_PIN')
+    lane = private_directory(Path(store) / 'recovery-controller')
+    # Separate from admission directories: a crash before admission must not
+    # create an apparent admitted plan. Same-plan controllers still refuse.
+    leases = private_directory(lane / 'leases')
+    with q.lock(private_directory(leases / plan_pin)):
         yield
 
 
@@ -760,30 +933,45 @@ def run(repo, root, store, review, review_pin, plan_pin, spec, spec_pin, preflig
         *, only=None, retry=False, retry_review=None):
     q.agent_only(); q.require(spec['preflight_sha256'] == preflight_pin, 'PREFLIGHT_REVIEW_PIN_MISMATCH')
     store = q.private(store)
-    with controller_lock(store):
+    with controller_lock(store, plan_pin):
+        with q.lock(q.private(root)):
+            q.recover_publication(q.private(root))
         pre = preflight(repo, review, preflight_spec, preflight_pin)
         worker_options = reviewed_worker_options(repo, root, review, review_pin, plan_pin, preflight_spec, preflight_pin)
-        if worker_options:
-            q.require(not spec['checkpoint_pins'], 'PREFLIGHT_REVIEWED_CHECKPOINT_ADMISSION_REQUIRED')
-        state = reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin)
+        state = reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin,
+                          preflight_spec=preflight_spec, preflight_pin=preflight_pin)
         q.require(only is None or type(only) is int and 1 <= only <= len(state['partitions']), 'UNKNOWN_PARTITION')
         q.require(retry_review is None or retry and only == retry_review.get('partition'), 'RETRY_REVIEW_SCOPE_REQUIRED')
-        admit(store, plan_pin, spec, spec_pin, preflight_pin)
+        admit(store, plan_pin, spec, spec_pin, preflight_pin, preflight_spec=preflight_spec)
         checkpoints = [checkpoint(repo, root, store, review, review_pin, plan_pin)]
-        for decision in state['partitions']:
-            i = decision['partition']
-            if decision['proof'] is not None or (only is not None and only != i):
-                continue
-            if decision['state'] == 'RETRY_REVIEW_REQUIRED' or (decision['state'] == 'CURRENT_ATTEMPT_INCOMPLETE' and not retry):
-                continue
-            try:
-                q.run(repo, root, review, review_pin, plan_pin, retry=retry, only=i,
+        attempted = False
+        try:
+            for decision in state['partitions']:
+                i = decision['partition']
+                if decision['proof'] is not None or (only is not None and only != i):
+                    continue
+                if decision['state'] == 'RETRY_REVIEW_REQUIRED':
+                    continue
+                # An unfinished local attempt has no terminal verdict to replay.
+                # q.run holds the campaign lock and revalidates the attempt roster
+                # and retry admission before it creates a replacement attempt.
+                history = decision['history'][-1]['attempts']
+                interrupted = bool(history and history[-1]['receipt_sha256'] is None)
+                if decision['state'] == 'CURRENT_ATTEMPT_INCOMPLETE' and not (retry or interrupted):
+                    continue
+                attempted = True
+                q.run(repo, root, review, review_pin, plan_pin, retry=retry or interrupted, only=i,
                       retry_review=retry_review if only == i else None, **worker_options)
-            finally:
-                # Persist each attempt, including a terminal refusal or
-                # interruption. Never overwrite a predecessor checkpoint.
-                checkpoints.append(checkpoint(repo, root, store, review, review_pin, plan_pin))
-        result = reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin)
+        finally:
+            # The native campaign journal already commits each partition receipt.
+            # A portable full snapshot per partition recopies all earlier logs.
+            # Retain the entry snapshot and one exit snapshot instead; an abrupt
+            # controller death is recovered from the durable campaign root on
+            # re-entry. Neither snapshot nor any historical receipt is replaced.
+            if attempted:
+                checkpoints.append(checkpoint(repo, root, store, review, review_pin, plan_pin, prefer_existing=False))
+        result = reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin,
+                          preflight_spec=preflight_spec, preflight_pin=preflight_pin)
         if worker_options:
             reviewed_worker_options(repo, root, review, review_pin, plan_pin, preflight_spec, preflight_pin)
         return {**result, 'preflight': pre, 'checkpoints': checkpoints}
@@ -793,15 +981,14 @@ def verify(repo, root, store, review, review_pin, plan_pin, spec, spec_pin, pref
     q.require(spec['preflight_sha256'] == preflight_pin, 'PREFLIGHT_REVIEW_PIN_MISMATCH')
     pre = preflight(repo, review, preflight_spec, preflight_pin)
     worker_options = reviewed_worker_options(repo, root, review, review_pin, plan_pin, preflight_spec, preflight_pin)
-    if worker_options:
-        q.require(not spec['checkpoint_pins'], 'PREFLIGHT_REVIEWED_CHECKPOINT_ADMISSION_REQUIRED')
     admitted = admission(q.private(store), plan_pin)
     q.require(admitted is not None and admitted['review_sha256'] == spec_pin, 'RECOVERY_ADMISSION_REQUIRED')
     # Independent full collection (not execution) plus v1 evidence validation.
     # Its incomplete status is retained; only the independently reviewed union
     # can be complete. No native or shared qualifier result is rewritten.
     current = q.verify(repo, root, review, review_pin, plan_pin, **worker_options)
-    result = reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin)
+    result = reconcile(repo, root, store, review, review_pin, plan_pin, spec, spec_pin,
+                          preflight_spec=preflight_spec, preflight_pin=preflight_pin)
     return {**result, 'current_epoch': current, 'preflight': pre}
 
 
@@ -846,7 +1033,13 @@ def main(argv=None):
                        if ps['schema'] == dependency.SCHEMA else {})
             result = {**q.create_plan(args.repo, args.output, review, args.review_sha256, **options), 'preflight': pre}
             if ps['schema'] == dependency.SCHEMA:
-                dependency.bind_collection(ps, q.load(args.output / 'plan.json', result['plan_sha256']))
+                collected = q.load(args.output / 'plan.json', result['plan_sha256'])
+                dependency.bind_collection(ps, collected)
+                with q.lock(q.private(args.output)):
+                    binding = {'review': ps, 'sha256': args.preflight_review_sha256}
+                    historical_preflight(args.output, {'origin': str(args.output.absolute()),
+                        'review_sha256': args.review_sha256}, collected, binding)
+                    q.publish(args.output / 'collection' / 'preflight-review.json', binding)
         elif args.action == 'checkpoint':
             result = checkpoint(args.repo, args.output, args.store, review, args.review_sha256, args.plan_sha256)
         elif args.action == 'export':

@@ -10,6 +10,8 @@ import argparse
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 import fcntl
+import ctypes
+import errno
 import hashlib
 import json
 import math
@@ -18,7 +20,6 @@ from pathlib import Path
 import platform
 import re
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -40,6 +41,7 @@ MAX_NODES = 250_000
 MAX_ATTEMPTS = 20
 RUNNER = Path(__file__).resolve()
 OBSERVER = RUNNER.with_name('source_partition_observer.py')
+GUARD_SHA256 = '3fd5e9c5101c5c5e63baebcffe9756dc1eea920d6eed79578bccd63d30aeb545'
 BOOTSTRAP = '''import importlib.util, pathlib, sys
 root, plugin, out, *args = sys.argv[1:]
 sys.path.insert(0, root)
@@ -136,17 +138,60 @@ def sync_dir(path):
         os.close(fd)
 
 
+def rename_noreplace(source, target):
+    """Atomic create-only rename; never leave a second link to a receipt."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename = getattr(libc, 'renameat2', None)
+    require(rename is not None, 'ATOMIC_PUBLICATION_UNAVAILABLE')
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    if rename(-100, os.fsencode(source), -100, os.fsencode(target), 1):
+        code = ctypes.get_errno()
+        if code in (errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP):
+            raise Refusal('ATOMIC_PUBLICATION_UNAVAILABLE')
+        raise OSError(code, os.strerror(code), str(target))
+
+
 def publish(path, value):
     """Durable create-only receipt publication. No replace of prior evidence."""
     path = Path(path)
-    fd, name = tempfile.mkstemp(prefix='.pending-', dir=path.parent)
+    fd, name = tempfile.mkstemp(prefix='.publish-' + path.name + '-', dir=path.parent)
     try:
         with os.fdopen(fd, 'wb') as f:
             f.write(canonical(value)); f.flush(); os.fsync(f.fileno())
-        os.link(name, path, follow_symlinks=False)
+        rename_noreplace(name, path)
         sync_dir(path.parent)
     finally:
-        os.unlink(name)
+        if os.path.exists(name): os.unlink(name)
+
+
+def discard_unpublished(directory, names):
+    """Only under the campaign lease: staging bytes never constitute evidence."""
+    private(directory)
+    changed = False
+    for path in directory.iterdir():
+        if not any(re.fullmatch(r'\.publish-' + re.escape(name) + r'-[a-z0-9_]{8}', path.name)
+                   for name in names):
+            continue
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and
+                stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1,
+                'UNSAFE_UNPUBLISHED_EVIDENCE')
+        path.unlink(); changed = True
+    if changed: sync_dir(directory)
+
+
+def recover_publication(root):
+    """Discard only uncommitted, recognized staging under the held lease."""
+    discard_unpublished(root, ('plan.json',))
+    collection = root / 'collection'
+    if collection.exists():
+        discard_unpublished(collection, ('argv.json', 'receipt.json', 'preflight-review.json'))
+    for partition in root.glob('partition-*'):
+        require(re.fullmatch(r'partition-[0-9]{3}', partition.name) is not None,
+                'INVALID_PARTITION_DIRECTORY')
+        for attempt in attempt_roster(partition):
+            discard_unpublished(attempt, ('admission.json', 'argv.json', 'receipt.json'))
 
 
 def private(path, create=False):
@@ -402,32 +447,28 @@ def execute(root, directory, review, modules, fd, *, collect=False, worker_prefl
     started = time.monotonic()
     timed_out = False
     with (directory / 'pytest.log').open('xb') as log:
-        proc = subprocess.Popen(argv, cwd=worker, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                start_new_session=True, pass_fds=(fd,), umask=0o022)
+        # Guard owns the native lease until its child group is stopped, even
+        # when this controller is killed before its finally block can run.
+        guard_source = read(RUNNER.with_name('qualification_worker_guard.py'))
+        require(digest(guard_source) == GUARD_SHA256, 'WORKER_GUARD_CHANGED')
+        parent_read, parent_write = os.pipe()
+        guard = [sys.executable, '-I', '-B', '-c', guard_source.decode(),
+                 str(fd), str(parent_read), '', *argv]
+        try:
+            proc = subprocess.Popen(guard, cwd=worker, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                    start_new_session=True, pass_fds=(fd, parent_read), umask=0o022)
+        except BaseException:
+            os.close(parent_write); raise
+        finally:
+            os.close(parent_read)
         try:
             rc = proc.wait(timeout=review['timeout'])
         except subprocess.TimeoutExpired:
             timed_out = True
-            os.killpg(proc.pid, signal.SIGTERM)
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL); proc.wait()
             rc = 124
-        except BaseException:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            proc.wait()
-            raise
         finally:
-            # A pytest worker must not leave any subprocess alive in its
-            # session. The inherited lock prevents overlapping resume.
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            os.close(parent_write)
+            proc.wait()
             log.flush(); os.fsync(log.fileno())
     stable = True
     try:
@@ -715,6 +756,7 @@ def verify_admission(admission, prior, plan_pin, index):
 def run(repo, output, review, review_pin, plan_pin, retry=False, only=None, retry_review=None, *, worker_preflight=None):
     agent_only(); root = private(output)
     with lock(root) as fd:
+        recover_publication(root)
         plan = load_plan(repo, root, review, review_pin, plan_pin)
         previous = selected(root, plan, plan_pin, review)
         if only is not None:
@@ -780,6 +822,7 @@ def summarize(root, plan, pin, review):
 def verify(repo, output, review, review_pin, plan_pin, *, worker_preflight=None):
     agent_only(); root = private(output)
     with lock(root) as fd:
+        recover_publication(root)
         plan = load_plan(repo, root, review, review_pin, plan_pin)
         # Recollect independently in a fresh sibling checkout, without
         # rewriting any campaign evidence. Compare the complete node roster.

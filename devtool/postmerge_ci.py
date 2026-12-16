@@ -12,10 +12,9 @@ import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 from zipfile import BadZipFile, ZipFile
 
-from .actions_artifacts import _digest, _download_blob, _metadata, check_zip
+from .actions_artifacts import _digest, _metadata, check_zip, recovered_proof_archive
 from .ci_tree_evidence import git, tree
 from .github_actions import GitHubActionsClient, GitHubActionsError
 
@@ -85,7 +84,7 @@ def record(root, workflow, scope, env, output, reused=None):
     return row
 
 
-def _proof(client, run, scope, folder):
+def _proof(client, run, scope):
     rid = positive(run['id'])
     name = artifact_name(rid, 1, scope)
     rows = [a for a in client.run_artifacts(REPO, rid) if a.get('name') == name]
@@ -94,21 +93,22 @@ def _proof(client, run, scope, folder):
     meta = _metadata(raw, REPO, run, exact_id=rows[0]['id'])
     need(meta['name'] == name and 0 < meta['size_in_bytes'] <= 65536 and raw.get('expired') is False, 'Invalid original tree proof metadata')
     expected = _digest(meta['digest'])
-    path = folder / 'proof.zip'
-    actual, size = _download_blob(client, client.artifact_download_location(REPO, meta['id']), path)
-    need(actual == expected and size == meta['size_in_bytes'], 'Original tree proof byte identity mismatch')
-    # Bounds precede expanded-content checks.
-    with ZipFile(path) as z:
-        infos = z.infolist()
-        need(len(infos) == 1 and infos[0].filename == 'tree-proof.json' and 0 < infos[0].file_size <= 16384, 'Invalid tree proof archive')
-    check_zip(path)
-    with ZipFile(path) as z:
-        row = json.loads(z.read('tree-proof.json'))
+    with recovered_proof_archive(client, REPO, meta, expected) as path:
+        # Bounds precede expanded-content checks.
+        with ZipFile(path) as z:
+            infos = z.infolist()
+            need(len(infos) == 1 and infos[0].filename == 'tree-proof.json' and 0 < infos[0].file_size <= 16384, 'Invalid tree proof archive')
+        check_zip(path)
+        with ZipFile(path) as z:
+            row = json.loads(z.read('tree-proof.json'))
+    need(client.get_artifact(REPO, meta['id']) == raw, 'Original tree proof metadata changed')
+    need([a for a in client.run_artifacts(REPO, rid) if a.get('name') == name] == rows,
+         'Original tree proof inventory changed')
     need(isinstance(row, dict), 'Invalid tree proof record')
     return row, expected
 
 
-def verify_candidate(client, current, candidate, folder, workflow_id):
+def verify_candidate(client, current, candidate, workflow_id):
     rid = positive(candidate['id'])
     run = client.get_run(REPO, rid)
     need(run.get('id') == rid and run.get('workflow_id') == workflow_id and run.get('path') == current['workflow']
@@ -119,7 +119,7 @@ def verify_candidate(client, current, candidate, folder, workflow_id):
     pr_rows = [client._get(f'/repos/{REPO}/pulls/{positive(x["number"])}') for x in associations if (x.get('base') or {}).get('ref') == 'main']
     eligible = [x for x in pr_rows if x.get('merged') is True and x.get('merge_commit_sha') == current['source_sha']]
     need(len(eligible) == 1, 'Run not associated with current merge')
-    row, digest = _proof(client, run, current['scope'], folder)
+    row, digest = _proof(client, run, current['scope'])
     expected = {'schema', 'repository', 'workflow', 'workflow_sha256', 'scope', 'source_sha', 'source_tree', 'run_id', 'run_attempt', 'event', 'mode', 'pr', 'pr_head', 'pr_base'}
     need(set(row) == expected and row['mode'] == 'executed' and row['event'] == 'pull_request' and row['run_id'] == rid and row['run_attempt'] == 1, 'Proof not from executed PR tests')
     for field in ('schema', 'repository', 'workflow', 'workflow_sha256', 'scope', 'source_tree'):
@@ -155,8 +155,7 @@ def decide(root, workflow, scope, env, client=None):
                 continue
             # A missing, expired or mismatched proof never authorizes reuse.
             try:
-                with tempfile.TemporaryDirectory(prefix='devtool-tree-proof-') as tmp:
-                    proof = verify_candidate(client, current, candidate, Path(tmp), wid)
+                proof = verify_candidate(client, current, candidate, wid)
                 need(context(root, workflow, scope, env) == current, 'Current source changed during proof')
                 return proof
             except (GitHubActionsError, OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError, BadZipFile):

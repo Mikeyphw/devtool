@@ -522,6 +522,9 @@ def _issue_severity(issue) -> str:
 
 
 def _result_status(result: OperationResult) -> str:
+    if result.metadata.get('validation_pause_evidence') or result.name == 'validation-paused':
+        from .summary import _result_machine_status
+        return _result_machine_status(result)
     if result.skipped:
         return "skipped"
     return "failed" if result.returncode != 0 or any(_issue_severity(issue) == "error" for issue in result.issues) else "ok"
@@ -728,7 +731,12 @@ def _completion_payload(*, ok: bool, totals: dict[str, int], results: list[Opera
             "duration_s": round(float(result.duration_seconds or 0.0), 3),
         })
 
-    if ok:
+    from .summary import validation_pause_status
+    pause_status = validation_pause_status(results)
+    if pause_status:
+        ok = False
+        headline = "Validation " + pause_status + "; qualification incomplete"
+    elif ok:
         headline = "Completed successfully"
     elif retained_changes:
         phase_name = _human_phase_name(failed_result.name) if failed_result is not None else "Validation"
@@ -1454,11 +1462,14 @@ class TaskerProgressSink:
 
     def finished(self, *, ok: bool, totals: dict[str, int], results: list[OperationResult], notification: dict[str, Any] | None = None, detach_execution_projection: bool = True) -> None:
         cancelled = any(int(result.returncode or 0) == 130 for result in results if result.name != "apply-rollback")
+        from .summary import validation_pause_status
+        pause_status = validation_pause_status(results)
+        ok = ok and not pause_status
         if ok:
             self._finalize_successful_pipeline()
-        self.status = "ok" if ok else ("cancelled" if cancelled else "failed")
+        self.status = pause_status or ("ok" if ok else ("cancelled" if cancelled else "failed"))
         completion = _completion_payload(ok=ok, totals=totals, results=results)
-        if cancelled:
+        if cancelled and not pause_status:
             completion["headline"] = "Cancelled" + ("; changes rolled back" if completion.get("rolled_back") else "")
         final_notification = dict(notification or {})
         final_notification.update({

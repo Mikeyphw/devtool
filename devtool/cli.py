@@ -2259,7 +2259,8 @@ def _summary_text(results: list[OperationResult]) -> str:
             parts.append("Bundle/final actions")
             current_group = None
 
-        status = "skipped" if result.skipped else ("ok" if result.returncode == 0 else "failed")
+        from .summary import _result_machine_status
+        status = _result_machine_status(result)
         indent = "  " if metadata.get("overlay_index") is not None else ""
         parts.append(f"{indent}{result.name}: {status} exit={result.returncode} time={result.duration_seconds:.2f}s")
         for issue in result.issues:
@@ -4543,6 +4544,19 @@ def _workspace_selection_metadata(args: argparse.Namespace) -> tuple[str, list[s
 
 
 def _validation_specs_for_args(config: ProjectConfig, args: argparse.Namespace, parser: argparse.ArgumentParser) -> list[CommandSpec]:
+    graph_request = str(getattr(args, "qualification_graph_request", "") or "")
+    graph_pin = str(getattr(args, "qualification_graph_sha256", "") or "")
+    if graph_request or graph_pin:
+        if not (graph_request and graph_pin) or args.command not in {"validate", "v"} or getattr(args, "watch", False):
+            raise ValidationSessionError("A reviewed local graph requires both request and SHA-256, using validate without watch.")
+        if _exclusive_validation_task_values(args) or any(bool(getattr(args, name, False)) for name in
+                ("skip_restore", "skip_build", "skip_test", "affected", "all_targets", "commit")) or _matrix_items(args):
+            raise ValidationSessionError("Reviewed graph sessions use their own pinned local scope, not task, matrix, commit or skip selectors.")
+        from . import qualification_graph_session
+        try:
+            return [qualification_graph_session.spec(config.repo_root, graph_request, graph_pin)]
+        except qualification_graph_session.guest.ERRORS as exc:
+            raise ValidationSessionError(f"Reviewed graph request refused: {exc}") from exc
     workspace_targets = _workspace_target_names_for_args(config, args, parser)
     if bool(getattr(args, "affected", False)) and bool(getattr(args, "_devtool_affected_empty", False)):
         return []
@@ -5010,6 +5024,7 @@ def _validate_validation_api_request(args: argparse.Namespace) -> None:
 def _resumable_validation_requested(args: argparse.Namespace) -> bool:
     return bool(
         getattr(args, "sequential", False)
+        or bool(getattr(args, "qualification_graph_request", "") or getattr(args, "qualification_graph_sha256", ""))
         or getattr(args, "resume", False)
         or getattr(args, "restart_session", False)
         or getattr(args, "retry_failed", False)
@@ -5058,6 +5073,8 @@ def _apply_validation_resource_profile(config: ProjectConfig, args: argparse.Nam
 
 
 def _enable_resumable_validation(config: ProjectConfig, args: argparse.Namespace) -> None:
+    if getattr(args, "qualification_graph_request", "") or getattr(args, "_devtool_reviewed_graph_session", False):
+        return  # explicit graph scope is independent of the Gradle runner
     _apply_validation_resource_profile(config, args)
     _apply_validation_resource_overrides(config, args)
     if config.kind not in {"android", "gradle"}:
@@ -5310,6 +5327,8 @@ def _load_or_create_validation_session(
             if name in active.options:
                 setattr(args, name, active.options[name])
 
+    if active is not None and not start_new and any(item.metadata.get("qualification_graph_session") for item in stored_validation_specs(active)):
+        args._devtool_reviewed_graph_session = True
     _enable_resumable_validation(config, args)
     effective_context = dict(apply_context or (active.apply_context if active is not None else {}) or {})
     if active is not None and not start_new:
@@ -5327,6 +5346,11 @@ def _load_or_create_validation_session(
             raise ValidationSessionError(
                 "The active validation session owns a pending apply transaction. Resume or abort it instead of replacing it."
             )
+        if any(item.metadata.get("qualification_graph_session") for item in specs):
+            if transaction_path or apply_context:
+                raise ValidationSessionError("Reviewed local graph sessions cannot qualify an apply transaction.")
+            apply_context = {"minimum_phase": "qualification-graph", "validation_task_source": "reviewed-local-graph",
+                             "reviewed_local_graph_only": True}
         session_options = _validation_session_options(args)
         validation_request = _canonical_validation_run_request(config, args)
         session_options["validation_run_request"] = validation_request.to_dict()
@@ -5360,6 +5384,12 @@ def _load_or_create_validation_session(
             _mark_session_transaction_pending(session)
 
         specs = stored_validation_specs(session)
+        if getattr(args, "qualification_graph_request", "") or getattr(args, "qualification_graph_sha256", ""):
+            requested = _validation_specs_for_args(config, args, parser)
+            from .qualification_graph_session import bind_session
+            for item in requested: bind_session(item, session.session_id)
+            if len(specs) != 1 or not specs[0].metadata.get("qualification_graph_session") or specs[0].argv != requested[0].argv:
+                raise ValidationSessionError("The reviewed graph request differs from the saved session. Start a new session explicitly.")
         durable_plan = bool(specs)
         if not specs:
             # Schema-v5 and older sessions did not persist executable specs. Do
@@ -5373,6 +5403,15 @@ def _load_or_create_validation_session(
             config,
             ignore_domains=("config",) if durable_plan else (),
         )
+        if any(item.metadata.get("qualification_graph_session") for item in specs):
+            if session.transaction_path or not session.apply_context.get("reviewed_local_graph_only"):
+                raise ValidationSessionError("Invalid reviewed local graph session scope.")
+            # A completed graph phase cannot be silently credited again by the
+            # generic session cache. Re-enter its own exact evidence authority.
+            for item in session.phases:
+                if item.status in {"passed", "succeeded", "not-applicable", "skipped"}:
+                    reset_validation_phase(session, item.key, reason="reobserve reviewed local graph evidence")
+
         if session.failed:
             if bool(getattr(args, "retry_failed", False)):
                 retry_failed_validation(session)
@@ -5482,6 +5521,16 @@ def _finalize_validation_session(
         return [*results, paused], raw_output + ("\n\n" if raw_output else "") + paused.output
 
     context = dict(session.apply_context or {})
+    if context.get("reviewed_local_graph_only"):
+        if session.transaction_path or not any(r.name == "qualification-graph" and r.returncode == 0 and not r.skipped for r in results):
+            raise ValidationSessionError("Reviewed graph finalization requires a successful current graph observation; use validate resume.")
+        mark_validation_completed(session, commit_status="not-requested")
+        session.report_path = str(write_validation_report(session, commit_status="not-requested", sealed=True))
+        save_validation_session(session, active=False)
+        completed = validation_completion_result(session)
+        completed.metadata["reviewed_local_graph_only"] = True
+        completed.output += "\nScope: reviewed local graph only; no hosted, aggregate or release qualification."
+        return [*results, completed], raw_output + ("\n\n" if raw_output else "") + completed.output
     if not context:
         mark_validation_completed(session, commit_status="not-requested")
         session.report_path = str(write_validation_report(session, commit_status="not-requested", sealed=True))
@@ -5788,6 +5837,8 @@ def _run_validation_session(
                 args._devtool_validation_tasks_declared = True
                 args._devtool_manifest_validation_tasks = list(stored_tasks)
                 args._devtool_validation_task_source = str(active.options.get("validation_task_source") or "session")
+        if active is not None and not start_new and any(item.metadata.get("qualification_graph_session") for item in stored_validation_specs(active)):
+            args._devtool_reviewed_graph_session = True
         _enable_resumable_validation(config, args)
         effective_context = dict(apply_context or (active.apply_context if active is not None else {}) or {})
         if active is not None and not start_new:
@@ -5795,7 +5846,12 @@ def _run_validation_session(
         script_only = bool(effective_context.get("artifact_script_in_plan", False)) and all(
             bool(getattr(args, name, False)) for name in ("skip_restore", "skip_build", "skip_test")
         )
-        preview_specs = [] if script_only else _validation_specs_for_args(config, args, parser)
+        saved_graph_specs = stored_validation_specs(active) if active is not None and not start_new else []
+        if saved_graph_specs and saved_graph_specs[0].metadata.get("qualification_graph_session") and not (
+                getattr(args, "qualification_graph_request", "") or getattr(args, "qualification_graph_sha256", "")):
+            preview_specs = saved_graph_specs
+        else:
+            preview_specs = [] if script_only else _validation_specs_for_args(config, args, parser)
         preview_specs = _with_artifact_validation_phase(preview_specs, effective_context)
         if start_new:
             preview_options = _validation_session_options(args)
@@ -6095,7 +6151,13 @@ def _run_validation_session(
                         attempt_metadata["validation_retry_profile"] = retry_profile
                     if bool(active_spec.metadata.get("validation_memory_guard_disabled_retry")):
                         attempt_metadata["validation_memory_guard_disabled_retry"] = True
-                attempt_spec = replace(active_spec, metadata=attempt_metadata)
+                attempt_env = dict(active_spec.env)
+                if attempt_metadata.get("qualification_graph_session"):
+                    # Ephemeral owner binding must not enter the saved plan or
+                    # change its reviewed runtime material identity.
+                    attempt_env["DEVTOOL_GRAPH_OWNER_PID"] = str(phase.owner_pid)
+                    attempt_env["DEVTOOL_GRAPH_OWNER_START"] = phase.owner_process_start
+                attempt_spec = replace(active_spec, metadata=attempt_metadata, env=attempt_env)
                 phase_results, phase_raw = _run_specs_for_args(
                     active_config,
                     [attempt_spec],
@@ -6746,6 +6808,8 @@ def _handle_validation_accept_plan_change(
     reason = str(getattr(args, "reason", "") or "").strip()
     if not reason:
         raise ValidationControlError("invalid_request", "Accepting a validation plan change requires --reason.")
+    if session.apply_context.get("reviewed_local_graph_only"):
+        raise ValidationSessionError("A reviewed graph request is immutable; start a new independently pinned graph session.")
     stored_tasks = list(dict.fromkeys(_cli_string_list(session.options.get("test_task", []))))
     if stored_tasks:
         args.test_task = stored_tasks
@@ -17584,7 +17648,7 @@ def _main_after_parse(
             reason=validation_control_reason(validation_api_session),
             previous_revision=getattr(args, "_devtool_validation_previous_revision", None),
             message=(
-                "Validation request completed." if validation_api_session.status not in {"blocked", "recovery-required", "rollback-failed"}
+                "Validation paused; qualification incomplete." if validation_api_session.status == "paused" else "Validation request completed." if validation_api_session.status not in {"blocked", "recovery-required", "rollback-failed"}
                 else "Validation request completed with a session state requiring attention."
             ),
             data={

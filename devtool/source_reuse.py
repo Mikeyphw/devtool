@@ -37,7 +37,8 @@ from urllib.parse import quote, urlsplit
 from zipfile import ZipFile, BadZipFile
 from zlib import error as ZlibError
 
-from .actions_artifacts import _digest, _download_blob, _metadata, check_zip
+from .actions_artifacts import (_digest, _metadata, check_zip, recovered_proof_archive,
+                                RecoveryArchiveCorrupt)
 from .actions_dispatch import _durable_record
 from .ci_tree_evidence import git, tree
 from .delivery_postmerge_policy import _strict_workflow
@@ -1166,23 +1167,23 @@ def proof_record(client, policy, gate, run, *, destination=None):
     limit = MAX_OUTPUT_BYTES + 1024 * 1024 if artifact_gate(gate) else 65536
     need(raw.get('expired') is False and meta['name'] == name and 0 < meta['size_in_bytes'] <= limit, 'Invalid source reuse artifact')
     expected = _digest(meta['digest'])
-    with tempfile.TemporaryDirectory(prefix='devtool-source-proof-') as tmp:
-        path = Path(tmp) / 'proof.zip'
-        actual, size = _download_blob(client, client.artifact_download_location(slug, meta['id']), path)
-        need(actual == expected and size == meta['size_in_bytes'], 'Source reuse artifact digest mismatch', invalidation='EVIDENCE_CORRUPT')
-        with ZipFile(path) as archive:
-            infos = archive.infolist()
-            if artifact_gate(gate):
-                proof = archive.getinfo('source-reuse.json')
-                need(0 < proof.file_size <= 65536 and not proof.flag_bits & 1
-                     and proof.compress_type in (0, 8), 'Invalid artifact proof size or encoding')
-                manifest = read_output_archive(archive, gate, destination, has_proof=True)
-                record = strict_json(archive.read(proof))
-                need(record.get('artifact_outputs') == manifest, 'Artifact payload differs from proof', invalidation='EVIDENCE_CORRUPT')
-            else:
-                need(len(infos) == 1 and infos[0].filename == 'source-reuse.json' and 0 < infos[0].file_size <= 16384, 'Invalid source reuse artifact contents')
-                check_zip(path)
-                record = strict_json(archive.read(infos[0]))
+    try:
+        with recovered_proof_archive(client, slug, meta, expected) as path:
+            with ZipFile(path) as archive:
+                infos = archive.infolist()
+                if artifact_gate(gate):
+                    proof = archive.getinfo('source-reuse.json')
+                    need(0 < proof.file_size <= 65536 and not proof.flag_bits & 1
+                         and proof.compress_type in (0, 8), 'Invalid artifact proof size or encoding')
+                    manifest = read_output_archive(archive, gate, destination, has_proof=True)
+                    record = strict_json(archive.read(proof))
+                    need(record.get('artifact_outputs') == manifest, 'Artifact payload differs from proof', invalidation='EVIDENCE_CORRUPT')
+                else:
+                    need(len(infos) == 1 and infos[0].filename == 'source-reuse.json' and 0 < infos[0].file_size <= 16384, 'Invalid source reuse artifact contents')
+                    check_zip(path)
+                    record = strict_json(archive.read(infos[0]))
+    except RecoveryArchiveCorrupt as exc:
+        raise ReuseInvalidation('EVIDENCE_CORRUPT', 'Source reuse artifact digest mismatch') from exc
     evidence = {'artifact_id': meta['id'], 'artifact_sha256': expected}
     final = client.get_artifact(slug, meta['id'])
     check_artifact_deadline(final)
