@@ -369,11 +369,21 @@ def test_browser_composes_original_receipt_reader_fixture(scenario,tmp_path,monk
     review['browser']={'review':str(br),'review_sha256':pin,'output':str(output),'qualifier':str(tmp_path/'qualifier.py')}
     review['requirements'].append({'id':'browser','gates':[{'scope':'browser','gate':'javascript-tests'}]})
     pin=save(rp,review)
-    result=admission.execute(root,rp,pin,gp,'browser-fixture')
-    assert result['reviewed_coverage_complete'] and result['browser_report']['status']=='COMPLETE_JS_EVIDENCE'
-    (output/'javascript-tests.log').write_bytes(b'# tests 7\n# pass 7\n')
-    with pytest.raises(q.Refusal,match='REQUIRED_JS_GATE_FAILED'):
-        admission.execute(root,rp,pin,gp,'browser-fixture')
+    # Verify the production host guard first. Then exercise only the controlled
+    # receipt-reader fixture with an isolated-agent environment; no browser
+    # execution or hosted qualification is inferred from this fixture.
+    with monkeypatch.context() as hosted_env:
+        hosted_env.setenv('GITHUB_ACTIONS', 'true')
+        with pytest.raises(q.Refusal, match='ISOLATED_LINUX_AGENT_REQUIRED'):
+            admission.execute(root,rp,pin,gp,'browser-fixture')
+    with monkeypatch.context() as agent_env:
+        agent_env.delenv('GITHUB_ACTIONS', raising=False)
+        agent_env.delenv('CI24_SHARD', raising=False)
+        result=admission.execute(root,rp,pin,gp,'browser-fixture')
+        assert result['reviewed_coverage_complete'] and result['browser_report']['status']=='COMPLETE_JS_EVIDENCE'
+        (output/'javascript-tests.log').write_bytes(b'# tests 7\n# pass 7\n')
+        with pytest.raises(q.Refusal,match='REQUIRED_JS_GATE_FAILED'):
+            admission.execute(root,rp,pin,gp,'browser-fixture')
 
 
 def test_derived_prior_base_configuration_transition(scenario,tmp_path):

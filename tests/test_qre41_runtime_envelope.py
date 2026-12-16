@@ -74,7 +74,13 @@ def test_material_bytes_and_modes_are_observed(tmp_path):
     initial=env.material_manifest(path)
     (path/'a').chmod(0o444)
     assert env.material_manifest(path)!=initial
-    (path/'a').chmod(0o555); (path/'a').write_bytes(b'other')
+    # Restore the original mode before observing content drift. The fixture
+    # owner must temporarily enable writes; normal CI users cannot write 0555.
+    (path/'a').chmod(0o555)
+    assert env.material_manifest(path)==initial
+    (path/'a').chmod(0o755)
+    (path/'a').write_bytes(b'other')
+    (path/'a').chmod(0o555)
     assert env.material_manifest(path)!=initial
     (path/'link').symlink_to('/etc/passwd')
     with pytest.raises(e.InputRefusal,match='OCI_UNSAFE_STAGED_INPUT'): env.material_manifest(path)

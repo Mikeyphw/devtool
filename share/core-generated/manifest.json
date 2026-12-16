@@ -1,6 +1,6 @@
 {
-  "bundle_digest": "e973e5661c02c3a58400b6fcc5809b1fd2cfcf694e53af7689997f028e57474e",
-  "digest": "cf4b39170ef7e24af0d19d4eb79f7ba18f9652425ec5e01fb0f68376efc99954",
+  "bundle_digest": "d980d19d4767a4af99da8ed1d7acc089d50cd0f468215a3ca872a231faa019a7",
+  "digest": "4a55a2981c86c939711ae59cdd57043f2b532fe36ca60aa6b36868ddf75521ef",
   "files": {
     "completion.bash": {
       "sha256": "d0af5924c5278bdb89bdaa7db7ec3f3f493045008d7b7a6ad0df93e2c43072d3",
@@ -15,27 +15,27 @@
       "size": 1314
     },
     "config-schema.json": {
-      "sha256": "276891748908549bf27d728d97a52512e839371a2f5cabd18e6e695d7313611d",
+      "sha256": "37133801c0a70e377739e7ebf3077a88ca457a691107aed63af3f6eba15e7fbb",
       "size": 12664
     },
     "devtool-core.1": {
-      "sha256": "a9768665b819a204cb455504457f533f17de4e3acc4e4967c48b5a863ada1a6f",
+      "sha256": "42c2bb7461a712b12ceedb0c84d9acc0a10eb1cb8540c6945b73b09eea6e62ce",
       "size": 30880
     },
     "machine-help.json": {
-      "sha256": "cc8bc91bc93fc8a6ea36c5688ddd2b1b7efdb50dcdd63929392ef0cd43b98253",
-      "size": 1236354
+      "sha256": "4d703567b63d1e2d31bc03f561f72b11588d5d8a029735ae72e16630bc48f197",
+      "size": 1237159
     },
     "ownership.json": {
       "sha256": "0f6469a88323b5956aaaac21ae8d133d93c6bfc8423fc12c3695a0cc4f6e39c6",
       "size": 558
     },
     "reference.md": {
-      "sha256": "f20259663f929ab6cbbd443f4c3559c2530f4caf04cdd3ed9bea6e5dbf0a0609",
+      "sha256": "1dc7a7d3c1e3bdfebc91896094d3250a9bf3356fb45f5fafc0d8abaa4c5ca808",
       "size": 20008
     }
   },
   "kind": "devtool.core-generated-surface-manifest",
-  "registry_digest": "d16a3d0c7bcd662df6b69d9b545f0afcbf0d231c87ec00d877af1e7d8394827f",
+  "registry_digest": "169bd88dedba4852d10366df4451516f499e267638fb851cb592930c42fd0b99",
   "schema_version": 1
 }

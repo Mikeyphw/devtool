@@ -774,6 +774,8 @@ Run the authoritative real Gradle launcher, bypassing takeover planning for diag
 | `--json` | Emit a stable validation-control JSON response |
 | `--machine MACHINE` | Machine response formatting; implies --json Choices: pretty, compact |
 | `--machine-file MACHINE_FILE` | Also write the validation-control JSON envelope to this file |
+| `--qualification-graph-request QUALIFICATION_GRAPH_REQUEST` | Schedule an independently pinned reviewed local qualification graph |
+| `--qualification-graph-sha256 QUALIFICATION_GRAPH_SHA256` | Exact SHA-256 of the reviewed local graph request |
 
 ### `devtool validate-all`
 

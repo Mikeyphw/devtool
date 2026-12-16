@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "digest": "955010c078abfb85c2474df9f8d5b2e896ed6849f7b299a955f2144a900c06fa",
+  "digest": "273c6a51984c22e4ab70f022a8da9ab8a5f2dbc9d37354cb8516db146f056b3e",
   "documents": {
     "global": {
       "allow_unknown_top_level": [
@@ -478,7 +478,7 @@
       "option_id": "cli.option.target.330e55a5.f1fa4184"
     }
   ],
-  "registry_digest": "d16a3d0c7bcd662df6b69d9b545f0afcbf0d231c87ec00d877af1e7d8394827f",
+  "registry_digest": "169bd88dedba4852d10366df4451516f499e267638fb851cb592930c42fd0b99",
   "registry_schema_version": 1,
   "reserved_namespaces": [
     "devtool",

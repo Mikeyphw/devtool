@@ -1,6 +1,6 @@
 # Devtool generated CORE reference
 
-Registry digest: `d16a3d0c7bcd662df6b69d9b545f0afcbf0d231c87ec00d877af1e7d8394827f`
+Registry digest: `169bd88dedba4852d10366df4451516f499e267638fb851cb592930c42fd0b99`
 
 This file is generated from the CORE command/config registry and the canonical CLI schema.
 
