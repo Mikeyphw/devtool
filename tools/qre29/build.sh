@@ -10,7 +10,9 @@ javac -source 8 -target 8 -bootclasspath "$jar" -d "$out/classes" tools/qre29/Pr
 "$bt/d8" --lib "$jar" --min-api 29 --output "$out/dex" "$out/classes/devtool/qre29/fixture/test/Probe.class"
 keytool -genkeypair -keystore "$out/fixture.jks" -storepass fixture-only -keypass fixture-only -alias qre29 -keyalg RSA -keysize 2048 -validity 7 -dname 'CN=QRE29 disposable fixture'
 for role in app test; do
-    "$bt/aapt" package -f -M "tools/qre29/$role.xml" -I "$jar" -F "$out/$role.unsigned.apk"
+    mkdir -p "$out/$role-manifest"
+    cp "tools/qre29/$role.xml" "$out/$role-manifest/AndroidManifest.xml"
+    "$bt/aapt" package -f -M "$out/$role-manifest/AndroidManifest.xml" -I "$jar" -F "$out/$role.unsigned.apk"
     if [ "$role" = test ]; then
         (cd "$out/dex" && "$bt/aapt" add "$out/$role.unsigned.apk" classes.dex)
     fi

@@ -68,3 +68,35 @@ jobs:
           path: ${{ runner.temp }}/qre29/evidence/
           if-no-files-found: error
           retention-days: 14
+  observe:
+    name: QRE29 independent provider observation
+    needs: emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout reviewed source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Install native runtime
+        run: python -m pip install -e .
+      - name: Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: SDK signature verification tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 15859902
+          packages: 'build-tools;36.0.0'
+      - name: Authenticate exact producer receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QRE29_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python -B -m devtool.qualification_emulator_hosted observe --repository "$GITHUB_REPOSITORY" --commit "$QRE29_SOURCE" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --sdk "$ANDROID_HOME" --in-run

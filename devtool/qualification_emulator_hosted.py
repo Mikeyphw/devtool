@@ -34,7 +34,7 @@ def produce(root, output):
     (output / "binding.json").write_bytes(q.canonical(binding))
 
 
-def observe(root, client, slug, commit, run_id, attempt, sdk):
+def observe(root, client, slug, commit, run_id, attempt, sdk, *, in_run=False):
     tree, _ = reuse.commit_identity(client, {"repository": slug}, commit)
     local = q.command(["git", "-C", root, "rev-parse", commit + "^{tree}"])
     q.require(local == tree, "source tree mismatch")
@@ -49,17 +49,23 @@ def observe(root, client, slug, commit, run_id, attempt, sdk):
     exact = client.get_run_attempt(slug, run_id, attempt)
     for row in (run, exact):
         q.require(row["id"] == run_id and row["run_attempt"] == attempt and row["head_sha"] == commit and
-                  row["workflow_id"] == workflow["id"] and row["path"] == q.WORKFLOW and row["status"] == "completed" and
-                  row["conclusion"] == "success" and row["head_repository"]["id"] == repo_id and
+                  row["workflow_id"] == workflow["id"] and row["path"] == q.WORKFLOW and
+                  (row["status"], row["conclusion"]) == (("in_progress", None) if in_run else ("completed", "success")) and row["head_repository"]["id"] == repo_id and
                   row["repository"]["id"] == repo_id and row["event"] in ("pull_request", "workflow_dispatch"),
                   "source/run/attempt mismatch")
     jobs = client.run_attempt_jobs(slug, run_id, attempt)
-    q.require(len(jobs) == len(q.APIS), "unexpected job roster")
+    producers = [j for j in jobs if j["name"] != "QRE29 independent provider observation"]
+    observers = [j for j in jobs if j["name"] == "QRE29 independent provider observation"]
+    q.require(len(producers) == len(q.APIS) and len(observers) == 1, "unexpected job roster")
+    observer = observers[0]
+    q.require(observer["run_id"] == run_id and observer["run_attempt"] == attempt and observer["head_sha"] == commit and
+              (observer["status"], observer["conclusion"]) == (("in_progress", None) if in_run else ("completed", "success")),
+              "observer job mismatch")
     inventory = client.run_artifacts(slug, run_id)
     result = {}
     for api in q.APIS:
         name = f"QRE29 API {api}"
-        matched = [j for j in jobs if j["name"] == name]
+        matched = [j for j in producers if j["name"] == name]
         q.require(len(matched) == 1, "missing/duplicate job")
         job = matched[0]
         q.require(job["run_id"] == run_id and job["run_attempt"] == attempt and job["head_sha"] == commit and
@@ -104,10 +110,13 @@ def observe(root, client, slug, commit, run_id, attempt, sdk):
         q.require(client.get_artifact(slug, aid) == raw, "artifact changed")
         result[api] = {"job_id": job["id"], "artifact_id": aid, "artifact_sha256": sha,
                        "review_sha256": receipt["review_sha256"]}
-    q.require(client.get_run(slug, run_id) == run and client.get_run_attempt(slug, run_id, attempt) == exact and
-              client.run_attempt_jobs(slug, run_id, attempt) == jobs and
+    for previous, current in ((run, client.get_run(slug, run_id)), (exact, client.get_run_attempt(slug, run_id, attempt))):
+        q.require(all(current[k] == previous[k] for k in ("id", "run_attempt", "head_sha", "workflow_id", "path", "status", "conclusion", "head_repository", "repository", "event")), "provider run changed")
+    final_jobs = client.run_attempt_jobs(slug, run_id, attempt)
+    q.require([j for j in final_jobs if j["name"] != observer["name"]] == producers and
+              len([j for j in final_jobs if j["id"] == observer["id"] and j["status"] == observer["status"]]) == 1 and
               client.run_artifacts(slug, run_id) == inventory, "provider state changed")
-    return {"status": "HOSTED_EMULATOR_EXECUTED_VERIFIED", "source": source, "run": run_id,
+    return {"status": "HOSTED_EMULATOR_EXECUTED_VERIFIED_PENDING_AGGREGATE" if in_run else "HOSTED_EMULATOR_EXECUTED_VERIFIED", "source": source, "run": run_id,
             "attempt": attempt, "configurations": result, "reuse_eligible": False,
             "physical_qualified": False, "release_qualified": False}
 
@@ -123,6 +132,7 @@ def main():
     v.add_argument("--run", type=int, required=True)
     v.add_argument("--attempt", type=int, required=True)
     v.add_argument("--sdk", type=Path, required=True)
+    v.add_argument("--in-run", action="store_true")
     args = parser.parse_args()
     if args.mode == "produce":
         import signal
@@ -132,9 +142,13 @@ def main():
         signal.signal(signal.SIGINT, cancel)
         produce(Path.cwd(), args.output.resolve())
     else:
+        if args.in_run:
+            q.require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_JOB") == "observe" and
+                      os.environ.get("GITHUB_RUN_ID") == str(args.run) and os.environ.get("GITHUB_RUN_ATTEMPT") == str(args.attempt) and
+                      os.environ.get("GITHUB_REPOSITORY") == args.repository, "not the designated provider observation job")
         token, _ = resolve_token()
         print(q.canonical(observe(Path.cwd(), GitHubActionsClient(token), args.repository, args.commit,
-                                  args.run, args.attempt, args.sdk.resolve())).decode())
+                                  args.run, args.attempt, args.sdk.resolve(), in_run=args.in_run)).decode())
 
 
 if __name__ == "__main__":

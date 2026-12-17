@@ -121,6 +121,8 @@ class ProviderTests(unittest.TestCase):
                          {"name": step, "status": "completed", "conclusion": "success",
                           "started_at": "2026-12-17T10:00:00Z", "completed_at": "2026-12-17T10:10:00Z"}
                          for step in hosted.STEPS]})
+            jobs.append({"id": 88, "name": "QRE29 independent provider observation", "run_attempt": 1, "run_id": 7,
+                         "head_sha": commit, "status": "completed", "conclusion": "success"})
             class Client:
                 def repository(self, slug): return {"id": 3, "full_name": slug}
                 def workflow(self, slug, name): return {"id": 4, "path": q.WORKFLOW}

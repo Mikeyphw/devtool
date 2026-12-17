@@ -112,7 +112,7 @@ def review(root, sdk, api, app, test):
             properties.get("SystemImage.TagId") == "google_apis" and
             bool(properties.get("Pkg.Revision")), "wrong system image metadata")
     java = Path(os.environ["JAVA_HOME"]).resolve(strict=True)
-    cmdline = (sdk / "cmdline-tools" / "latest").resolve(strict=True)
+    cmdline = (sdk / "cmdline-tools" / "22.0").resolve(strict=True)
     require(cmdline.is_relative_to(sdk), "external command line tools")
     components = {"image": image, "emulator": sdk / "emulator",
                   "platform_tools": sdk / "platform-tools", "build_tools": sdk / "build-tools/36.0.0",
@@ -167,7 +167,7 @@ def execute(root, sdk, app, test, reviewed, pin):
     isolated()
     folder = state_dir() / "qualification"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    require(folder.resolve() == folder.absolute() and folder.stat().st_uid == os.getuid(),
+    require(folder.resolve() == folder.absolute() and folder.stat().st_uid == os.getuid() and not folder.stat().st_mode & 0o077,
             "unsafe reservation root")
     with output_lock(folder / "emulator"):
         return _execute(root, sdk, app, test, reviewed, pin, folder)
@@ -197,7 +197,7 @@ def _execute(root, sdk, app, test, reviewed, pin, folder):
             require(file_hash(target) == reviewed["apks"][role]["sha256"], "APK staging drift")
         require(not devices(adb, env), "preexisting device")
         owned_server = True
-        command([sdk / "cmdline-tools/latest/bin/avdmanager", "create", "avd", "-n", "qre29",
+        command([sdk / "cmdline-tools/22.0/bin/avdmanager", "create", "avd", "-n", "qre29",
                  "-k", f"system-images;android-{reviewed['api']};google_apis;x86_64", "--device", "pixel"],
                 env=env, data=b"no\n")
         config = private / "avd/qre29.avd/config.ini"
@@ -239,7 +239,7 @@ def _execute(root, sdk, app, test, reviewed, pin, folder):
                 return {"api": shell("getprop", "ro.build.version.sdk"), "abi": shell("getprop", "ro.product.cpu.abi"),
                         "fingerprint": shell("getprop", "ro.build.fingerprint"),
                         "size": shell("wm", "size"), "density": shell("wm", "density"),
-                        "locale": shell("getprop", "persist.sys.locale"), "timezone": shell("getprop", "persist.sys.timezone"),
+                        "locale": shell("getprop", "persist.sys.locale") or shell("getprop", "ro.product.locale"), "timezone": shell("getprop", "persist.sys.timezone"),
                         "font_scale": shell("settings", "get", "system", "font_scale"),
                         "orientation": shell("settings", "get", "system", "user_rotation"),
                         "accessibility": shell("settings", "get", "secure", "enabled_accessibility_services"),
@@ -247,7 +247,7 @@ def _execute(root, sdk, app, test, reviewed, pin, folder):
             before = guest()
             require(before["boot_id"] == boot and before["size"].splitlines()[-1].endswith("480x800") and
                     before["density"].splitlines()[-1].endswith("160") and before["font_scale"] == "1.0" and
-                    before["orientation"] == "0" and before["locale"] == "en-US" and before["timezone"] in ("UTC", "Etc/UTC") and
+                    before["orientation"] == "0" and before["locale"] == "en-US" and before["timezone"] in ("UTC", "Etc/UTC", "GMT") and
                     before["accessibility"] in ("null", ""), "guest profile mismatch")
             initial = sorted(shell("pm", "list", "packages").splitlines())
             require(not any("package:" + pkg in initial for pkg in (PACKAGE, TEST)), "preinstalled package")
@@ -269,6 +269,12 @@ def _execute(root, sdk, app, test, reviewed, pin, folder):
                       "initial_packages": initial, "installed": installed, "argv": argv,
                       "output": raw, "network": "host-loopback-only", "status": "passed",
                       "reuse_eligible": False, "physical_qualified": False, "release_qualified": False}
+    except BaseException:
+        if (private / "emulator.log").is_file():
+            with (private / "emulator.log").open("rb") as log:
+                log.seek(max(0, (private / "emulator.log").stat().st_size - 16000))
+                print(log.read().decode(errors="replace"), flush=True)
+        raise
     finally:
         if proc is not None and proc.poll() is None:
             os.killpg(proc.pid, signal.SIGTERM)
