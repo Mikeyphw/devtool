@@ -65,6 +65,15 @@ class EmulatorTests(unittest.TestCase):
             with self.assertRaises(q.Refusal):
                 q.install_passed(raw)
 
+    def test_instrumentation_component(self):
+        for component in (q.RUNNER, q.TEST + "/.Probe"):
+            q.instrumentation_present(f"instrumentation:{component} (target={q.PACKAGE})")
+        for raw in ("", f"instrumentation:{q.TEST}/.Other (target={q.PACKAGE})",
+                    f"instrumentation:{q.RUNNER} (target=wrong)",
+                    (f"instrumentation:{q.RUNNER} (target={q.PACKAGE})\n" * 2)):
+            with self.assertRaises(q.Refusal):
+                q.instrumentation_present(raw)
+
     def test_transport(self):
         self.assertEqual(q.transport([["emulator-5554","device","transport_id:3"]]), "3")
         for rows in ([], [["physical","device","transport_id:3"]], [["emulator-5554","offline"]],

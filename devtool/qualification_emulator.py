@@ -160,6 +160,20 @@ def install_passed(raw):
                       ["Performing Push Install", "Success"]), "install failed: " + raw[-500:])
 
 
+def instrumentation_present(raw):
+    matches = []
+    for line in raw.splitlines():
+        parsed = re.fullmatch(r"instrumentation:([^/\s]+)/([^\s]+)\s+\(target=([^\s)]+)\)", line.strip())
+        if not parsed:
+            continue
+        package, name, target = parsed.groups()
+        if name.startswith("."):
+            name = package + name
+        if package == TEST:
+            matches.append((package + "/" + name, target))
+    require(matches == [(RUNNER, PACKAGE)], "installed instrumentation missing or ambiguous: " + raw[-4000:])
+
+
 def output_passed(raw):
     # Exact single case, start + OK, no failure/skipped/extra status or final failure.
     packets = re.split(r"(?m)^INSTRUMENTATION_STATUS_CODE: (-?\d+)\s*$", raw)
@@ -278,8 +292,7 @@ def _execute(root, sdk, app, test, reviewed, pin, folder):
                 require(actual == reviewed["apks"][role]["sha256"], "installed APK drift")
                 installed[role] = actual
             argv = ["am", "instrument", "-w", "-r", "-e", "class", CASE, RUNNER]
-            require(f"instrumentation:{RUNNER} (target={PACKAGE})" in shell("pm", "list", "instrumentation").splitlines(),
-                    "installed instrumentation missing")
+            instrumentation_present(shell("pm", "list", "instrumentation"))
             try:
                 raw = command([adb, "-t", tid, "shell", *argv], env=env, timeout=120)
             except Refusal:
