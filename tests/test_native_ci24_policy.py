@@ -226,6 +226,10 @@ def test_only_source_workflows_can_skip_and_require_read_only_proof():
         assert next(s for s in steps if s['name']==test_name)['if']=="steps.tree_reuse.outputs.reuse != 'true'"
         assert next(s for s in steps if s.get('id')=='tree_reuse')['env']['GH_TOKEN']=='${{ github.token }}'
         assert next(s for s in steps if s['name']=='Record executed source tree proof')['if'].startswith("success() && steps.tree_reuse.outputs.reuse != 'true'")
+        finalize = steps[-2]
+        assert finalize['if'] == "success() && steps.tree_reuse.outputs.reuse == 'true'"
+        assert 'devtool.postmerge_ci finalize' in finalize['run']
+        assert finalize['env']['GH_TOKEN'] == '${{ github.token }}'
         assert 'tree-proof.json' in steps[-1]['with']['path']
     assert not any('tree_reuse' in f.read_text() for f in (ROOT/'.github/workflows').glob('*.yml') if f.name not in p.WORKFLOWS)
 
@@ -267,3 +271,24 @@ def test_qre42_tree_proof_resumes_partial_transfer(data, monkeypatch):
     assert result == api.proof and digest == hashlib.sha256(archive).hexdigest()
     assert api._opener.requests[0].get_header('Range') == f'bytes={cut}-'
     assert not stage.exists()
+
+
+@pytest.mark.parametrize('fault', [None, 'failed-origin', 'changed-proof', 'expired', 'failed-step', 'missing'])
+def test_reused_hosted_check_revalidates_original_before_success(data, tmp_path, fault):
+    root, env, api, _, _ = data
+    proof = tmp_path / 'current-proof.json'
+    origin = p.decide(root, WF, SCOPE, env, api)
+    assert origin is not None
+    p.record(root, WF, SCOPE, env, proof, origin)
+    if fault == 'failed-origin': api.run['conclusion'] = 'failure'
+    elif fault == 'expired': api.expired = True
+    elif fault == 'failed-step': api.jobs[0]['steps'][0]['conclusion'] = 'failure'
+    elif fault == 'changed-proof':
+        row = json.loads(proof.read_text()); row['reused_from']['proof_sha256'] = 'a'*64
+        proof.write_text(json.dumps(row))
+    elif fault == 'missing': proof.unlink()
+    if fault:
+        with pytest.raises(GitHubActionsError):
+            p.finalize(root, WF, SCOPE, env, proof, api)
+    else:
+        assert p.finalize(root, WF, SCOPE, env, proof, api) == origin

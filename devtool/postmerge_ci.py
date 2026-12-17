@@ -165,9 +165,37 @@ def decide(root, workflow, scope, env, client=None):
     return None
 
 
+
+def finalize(root, workflow, scope, env, proof_path, client=None):
+    """Close a reused check against the original provider evidence again.
+
+    No new omission is decided here, and a different eligible origin cannot
+    replace the one that actually justified skipping the payload.
+    """
+    need(env.get('GITHUB_EVENT_NAME') == 'push' and env.get('GITHUB_REF') == 'refs/heads/main'
+         and env.get('GH_TOKEN'), 'Reused check outside eligible push context')
+    current = context(root, workflow, scope, env)
+    need(proof_path.is_file() and not proof_path.is_symlink() and
+         0 < proof_path.stat().st_size <= 16384, 'Missing or unsafe reuse proof')
+    raw = proof_path.read_bytes()
+    row = json.loads(raw)
+    need(isinstance(row, dict) and set(row) == set(current) | {'mode', 'reused_from'}
+         and row['mode'] == 'reused' and all(row[k] == v for k, v in current.items())
+         and isinstance(row['reused_from'], dict), 'Reused check binding changed')
+    origin = row['reused_from']
+    client = client or GitHubActionsClient(env['GH_TOKEN'], timeout=10)
+    wf = client.workflow(REPO, workflow)
+    need(wf.get('path') == current['workflow'], 'Workflow identity differs')
+    need(verify_candidate(client, current, {'id': positive(origin.get('run_id'))}, positive(wf['id'])) == origin,
+         'Original reuse evidence changed')
+    need(context(root, workflow, scope, env) == current and proof_path.read_bytes() == raw,
+         'Reused check changed during verification')
+    return origin
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('decide', 'record'))
+    parser.add_argument('action', choices=('decide', 'record', 'finalize'))
     parser.add_argument('--workflow', required=True, choices=WORKFLOWS)
     parser.add_argument('--scope', required=True, choices=('ubuntu-24.04', 'windows-2022'))
     parser.add_argument('--proof', required=True, type=Path)
@@ -179,6 +207,9 @@ def main():
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
             f.write('reuse=' + ('true' if proof is not None else 'false') + '\n')
         print('POSTMERGE_SOURCE_TREE_REUSED' if proof else 'POSTMERGE_FRESH_SOURCE_TESTS_REQUIRED')
+    elif args.action == 'finalize':
+        finalize(Path.cwd(), args.workflow, args.scope, os.environ, args.proof)
+        print('POSTMERGE_SOURCE_TREE_REUSE_REVERIFIED')
     else:
         record(Path.cwd(), args.workflow, args.scope, os.environ, args.proof)
     return 0

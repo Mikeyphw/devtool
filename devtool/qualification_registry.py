@@ -30,7 +30,7 @@ SCHEMA = 'devtool.qualification-registry-observation.v1'
 MAX_BYTES = 8 * 1024 * 1024
 MAX_FACETS = 20000
 MAX_RESULTS = 1000
-KINDS = ('composition', 'postmerge', 'ci24', 'release')
+KINDS = ('composition', 'postmerge', 'ci24', 'release', 'source-history')
 # Explicit native field names only. Nested paths preserve the original scope,
 # e.g. current run versus original run and target versus tested source.
 DIGEST_FIELDS = frozenset({'sha256', 'source_sha', 'target_sha', 'tested_source_sha',
@@ -209,6 +209,10 @@ def trust_edges(kind, root, ci_root, client, selector, native, slug, rid, source
         reviewed = s.load_policy(root,native['base_sha'],native['head_sha'],slug,rid,native['base'])
         need(reviewed is not None and reviewed['sha256']==native['source_reuse']['policy_sha256'])
         rows = native['source_reuse']['gates']
+    elif kind == 'source-history':
+        link([native['rule'],native['reader_sha256'],native['historical_trust_policy_sha256'],
+              native['current_trust_policy_sha256']],
+             [native['native_receipt_sha256'],native['native_evidence']['artifact_sha256']])
     elif kind == 'release':
         policy = release.load_policy(root,selector['policy'])
         _, proof, reviewed, _, _, _ = release.qualification_context(root,client,policy)
@@ -255,6 +259,14 @@ def observe(kind, root, client, selector, *, ci_root=None):
         slug, source, tree = native['repository'], native['merge']['merge_commit'], native['source_tree']
         rid = native['merge']['repository_id']
         decision = 'NATIVE_QUALIFIED' if native.get('postmerge_policy_qualified') is True else 'NATIVE_NOT_QUALIFIED'
+    elif kind == 'source-history':
+        from . import qualification_policy_evolution as evolution
+        from . import qualification_history_adoption as adoption
+        native = evolution.read_source(root,client,selector)
+        need(native['native_receipt']['mode']=='executed', 'Historical registry requires a direct original')
+        slug, rid = selector['repository'], selector['repository_id']
+        source, tree = adoption.anchor(root,client,selector,selector)
+        decision = 'HISTORICAL_VERIFIED'
     elif kind == 'ci24':
         need(set(selector) == {'run_id','run_attempt'}); run = checked_id(selector['run_id']); attempt = checked_id(selector['run_attempt'])
         source, branch = q._identity(root); slug = q.resolve_repository('', root)
@@ -288,12 +300,19 @@ def observe(kind, root, client, selector, *, ci_root=None):
     need(type(provider.get('id')) is int and provider.get('id') == rid and str(provider.get('full_name','')).casefold() == slug.casefold(), 'Repository identity drift')
     available = artifact_observations(client, slug, native, kind, selector)
     links = trust_edges(kind,root,ci_root,client,selector,native,slug,rid,source)
-    if decision in ('COMPOSITE_QUALIFIED','NATIVE_QUALIFIED'):
+    if kind=='source-history':
+        verifier_modules = (s,composition,q,release,merge,trust,evolution,adoption)
+    else:
+        verifier_modules = (s,composition,q,release,merge,trust)
+    verifier_inventory = {mod.__name__:digest(files('devtool').joinpath(mod.__name__.rsplit('.',1)[-1]+'.py').read_bytes()) for mod in verifier_modules}
+    if kind=='source-history':
+        verifier_inventory['devtool.qualification_registry']=digest(files('devtool').joinpath('qualification_registry.py').read_bytes())
+    if decision in ('COMPOSITE_QUALIFIED','NATIVE_QUALIFIED','HISTORICAL_VERIFIED'):
         trust.guard(rid,native,available,links,s.graph_hash(native))
     return {'schema':SCHEMA,'kind':kind,'repository':slug.casefold(),'repository_id':rid,'source_sha':source,
             'source_tree':tree,'native_decision':decision,'selector':selector,'native_receipt':native,
             'native_receipt_sha256':digest(canonical(native)),'artifact_observations':available,
-            'verifier_code_sha256':s.graph_hash({mod.__name__:digest(files('devtool').joinpath(mod.__name__.rsplit('.',1)[-1]+'.py').read_bytes()) for mod in (s,composition,q,release,merge,trust)}),
+            'verifier_code_sha256':s.graph_hash(verifier_inventory),
             'qualification_conferred':False, **({'trust_edges':links} if links else {})}
 
 
@@ -394,7 +413,7 @@ class Registry:
                 db.execute('INSERT INTO revocations VALUES (?,?)',(rid,raw))
         return {'id':rid,'inserted':existing is None,'qualification_conferred':False}
 
-    def search(self, repository_id, filters=None, *, limit=100, after=None):
+    def search(self, repository_id, filters=None, *, limit=100, after=None, bounded=False):
         checked_id(repository_id); filters=filters or {}
         need(type(limit) is int and 1 <= limit <= MAX_RESULTS and (after is None or s.match(s.HEX,after)))
         need(set(filters) <= DIGEST_FIELDS | NUMERIC_FIELDS | LABEL_FIELDS | {'native_receipt_sha256','observation_id'})
@@ -404,7 +423,11 @@ class Registry:
             revocations=[]
             need(not db.execute('SELECT 1 FROM observations WHERE length(raw)>? LIMIT 1',(MAX_BYTES,)).fetchone(), 'Oversized registry observation')
             need(not db.execute('SELECT 1 FROM revocations WHERE length(raw)>? LIMIT 1',(MAX_BYTES,)).fetchone(), 'Oversized registry revocation')
+            scanned = 0
+            total = 0
             for rid, raw in db.execute('SELECT id,raw FROM revocations'):
+                scanned += 1; total += len(raw)
+                need(not bounded or (scanned <= trust.MAX_OBSERVATIONS and total <= trust.MAX_GRAPH_BYTES), 'Registry history scan exceeds bounds')
                 need(digest(raw)==rid and len(raw)<=MAX_BYTES)
                 r=s.strict_json(raw);need(canonical(r)==raw and r.get('schema')=='devtool.qualification-registry-revocation.v1')
                 if r['repository_id']==repository_id:
@@ -424,6 +447,8 @@ class Registry:
             # Query the immutable primary records, not a possibly incomplete
             # secondary index; verify each candidate's full projection.
             for oid, raw, first_seen in db.execute('SELECT id,raw,first_seen FROM observations WHERE id>? ORDER BY id',(after or '',)):
+                scanned += 1; total += len(raw)
+                need(not bounded or (scanned <= trust.MAX_OBSERVATIONS and total <= trust.MAX_GRAPH_BYTES), 'Registry history scan exceeds bounds')
                 timestamp(first_seen)
                 row, index=self._read(db,oid,raw)
                 if row['repository_id'] != repository_id:
@@ -454,6 +479,8 @@ def main(argv=None):
     record.add_argument('--selector',type=Path,required=True);record.add_argument('--selector-sha256',required=True)
     search=sub.add_parser('search');search.add_argument('--repository-id',type=int,required=True)
     search.add_argument('--filter',action='append',default=[]);search.add_argument('--limit',type=int,default=100);search.add_argument('--after')
+    adopt=sub.add_parser('plan-history');adopt.add_argument('--repo',type=Path,required=True)
+    adopt.add_argument('--selection',type=Path,required=True);adopt.add_argument('--selection-sha256',required=True)
     revoke=sub.add_parser('revoke');revoke.add_argument('--repository-id',type=int,required=True);revoke.add_argument('--key',required=True)
     revoke.add_argument('--value',required=True);revoke.add_argument('--reason',choices=REASONS,required=True)
     try:
@@ -466,11 +493,16 @@ def main(argv=None):
             if args.action=='observe':
                 need(not path.resolve().is_relative_to(args.repo.resolve()) and
                      (args.ci24_repo is None or not path.resolve().is_relative_to(args.ci24_repo.resolve())))
-            ensure_private_storage_dir(path)
-        registry=Registry(path)
+            if args.action!='plan-history':
+                ensure_private_storage_dir(path)
+        registry=None if args.action=='plan-history' and not path.exists() and not path.is_symlink() else Registry(path)
         if args.action=='observe':
             raw=s.strict_json(pinned_read(args.selector,args.selector_sha256,limit=65536))
             result=registry.record(args.kind,args.repo,merge._client('auto'),raw,ci_root=args.ci24_repo)
+        elif args.action=='plan-history':
+            from . import qualification_history_adoption as adoption
+            raw=s.strict_json(pinned_read(args.selection,args.selection_sha256,limit=65536))
+            result=adoption.plan(args.repo,merge._client('auto'),registry,raw)
         elif args.action=='search':
             pairs=[f.split('=',1) for f in args.filter]; filters=dict(pairs);need(len(filters)==len(pairs))
             result=registry.search(args.repository_id,filters,limit=args.limit,after=args.after)

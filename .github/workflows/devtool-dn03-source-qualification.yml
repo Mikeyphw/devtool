@@ -79,6 +79,11 @@ jobs:
       - name: Record executed source tree proof
         if: success() && steps.tree_reuse.outputs.reuse != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         run: python -B -m devtool.postmerge_ci record --workflow devtool-dn03-source-qualification.yml --scope ubuntu-24.04 --proof "${{ runner.temp }}/tree-proof.json"
+      - name: Revalidate original evidence before accepting reused source check
+        if: success() && steps.tree_reuse.outputs.reuse == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B -m devtool.postmerge_ci finalize --workflow devtool-dn03-source-qualification.yml --scope ubuntu-24.04 --proof "${{ runner.temp }}/tree-proof.json"
       - name: Upload scoped source tree evidence (not release acceptance)
         if: success() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
