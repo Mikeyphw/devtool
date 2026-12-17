@@ -52,7 +52,7 @@ def file_hash(path):
 def command(argv, *, env=None, timeout=90, cwd=None, data=None):
     result = subprocess.run([str(a) for a in argv], input=data, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, env=env, cwd=cwd, timeout=timeout)
-    require(result.returncode == 0, f"command failed: {argv[0]}: {result.stderr[-2000:]!r}")
+    require(result.returncode == 0, f"command failed: {argv[0]}: {result.stderr[-2000:]!r}; stdout={result.stdout[-4000:]!r}")
     return result.stdout.decode("utf-8", errors="strict").strip()
 
 
@@ -278,7 +278,13 @@ def _execute(root, sdk, app, test, reviewed, pin, folder):
                 require(actual == reviewed["apks"][role]["sha256"], "installed APK drift")
                 installed[role] = actual
             argv = ["am", "instrument", "-w", "-r", "-e", "class", CASE, RUNNER]
-            raw = command([adb, "-t", tid, "shell", *argv], env=env, timeout=120)
+            require(f"instrumentation:{RUNNER} (target={PACKAGE})" in shell("pm", "list", "instrumentation").splitlines(),
+                    "installed instrumentation missing")
+            try:
+                raw = command([adb, "-t", tid, "shell", *argv], env=env, timeout=120)
+            except Refusal:
+                print(command([adb, "-t", tid, "logcat", "-d", "-t", "300", "ActivityManager:I", "AndroidRuntime:E", "*:S"], env=env)[-16000:], flush=True)
+                raise
             output_passed(raw)
             require(guest() == before and source(root) == reviewed["source"], "execution environment drift")
             isolated()
