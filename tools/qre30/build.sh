@@ -7,7 +7,7 @@ jar="$sdk/platforms/android-36/android.jar"
 out="$1"
 mkdir -p "$out/classes" "$out/app-dex" "$out/test-dex" "$out/evidence"
 javac -source 8 -target 8 -bootclasspath "$jar" -d "$out/classes" tools/qre30/Probe.java tools/qre30/FixtureApp.java tools/qre30/VisualActivity.java
-"$bt/d8" --lib "$jar" --min-api 29 --output "$out/test-dex" "$out/classes/devtool/qre29/fixture/test/Probe.class"
+"$bt/d8" --lib "$jar" --min-api 29 --output "$out/test-dex" "$out/classes/devtool/qre29/fixture/test/"*.class
 "$bt/d8" --lib "$jar" --min-api 29 --output "$out/app-dex" "$out/classes/devtool/qre29/fixture/FixtureApp.class" "$out/classes/devtool/qre29/fixture/VisualActivity.class"
 keytool -genkeypair -keystore "$out/fixture.jks" -storepass fixture-only -keypass fixture-only -alias qre29 -keyalg RSA -keysize 2048 -validity 7 -dname 'CN=QRE29 disposable fixture'
 for role in app test; do

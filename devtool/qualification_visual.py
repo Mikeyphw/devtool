@@ -139,7 +139,7 @@ def semantics(raw, contract):
     bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", nodes[0].get("bounds",""))
     q.require(bounds is not None, "missing semantic bounds")
     x,y,x2,y2=map(int,bounds.groups())
-    q.require(0<=x<x2<=480 and 0<=y<y2<=800 and y<400<y2, "semantic marker geometry changed")
+    q.require(0<=x<x2<=480 and 0<=y<y2<=800 and 360 <= (y+y2)//2 <= 400, "semantic marker geometry changed")
     return {"screen":contract["screen"],"bounds":[x,y,x2,y2],"matches":1}
 
 

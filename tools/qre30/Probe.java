@@ -45,7 +45,8 @@ public final class Probe extends Instrumentation {
                 Activity activity = startActivitySync(intent);
                 waitForIdleSync();
                 final boolean[] passed = {false};
-                runOnMainSync(() -> {
+                runOnMainSync(new Runnable() {
+                    @Override public void run() {
                     FrameLayout root = (FrameLayout) ((android.view.ViewGroup)
                         activity.findViewById(android.R.id.content)).getChildAt(0);
                     TextView marker = (TextView) root.getChildAt(0);
@@ -55,6 +56,7 @@ public final class Probe extends Instrumentation {
                     status.putString("scenario", scenario);
                     status.putString("semantic", expected);
                     activity.finish();
+                    }
                 });
                 if (!passed[0]) throw new AssertionError("semantic fixture mismatch");
             }
