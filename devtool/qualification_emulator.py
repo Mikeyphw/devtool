@@ -111,6 +111,10 @@ def apk_pair(sdk, app, test):
     return {"app": {**a, "sha256": file_hash(app)}, "test": {**t, "sha256": file_hash(test)}}
 
 
+PROFILE = {"width": 480, "height": 800, "density": 160, "locale": "en-US",
+           "timezone": "UTC", "font_scale": "1.0", "orientation": "0"}
+
+
 def review(root, sdk, api, app, test):
     image = image_path(sdk, api)
     properties = dict(line.split("=", 1) for line in (image / "source.properties").read_text().splitlines()
@@ -132,8 +136,7 @@ def review(root, sdk, api, app, test):
             "host": {"os": platform.system(), "arch": platform.machine(), "kernel": platform.release(),
                      "runner_image": os.environ.get("ImageVersion", "unknown"),
                      "acceleration": command([sdk / "emulator/emulator", "-accel-check"])},
-            "profile": {"width": 480, "height": 800, "density": 160, "locale": "en-US",
-                        "timezone": "UTC", "font_scale": "1.0", "orientation": "0"},
+            "profile": dict(PROFILE),
             "network": "host-loopback-only", "snapshot": "none", "gradle": "not-used",
             "roster": [CASE], "apks": apk_pair(sdk, app, test)}
 
@@ -149,6 +152,12 @@ def transport(rows):
     ids = [v.split(":")[1] for v in rows[0][2:] if v.startswith("transport_id:")]
     require(len(ids) == 1 and ids[0].isdigit(), "missing transport identity")
     return ids[0]
+
+
+def install_passed(raw):
+    lines = raw.splitlines()
+    require(lines in (["Success"], ["Performing Streamed Install", "Success"],
+                      ["Performing Push Install", "Success"]), "install failed: " + raw[-500:])
 
 
 def output_passed(raw):
@@ -215,7 +224,7 @@ def _execute(root, sdk, app, test, reviewed, pin, folder):
         with (private / "emulator.log").open("wb") as log:
             proc = subprocess.Popen([str(emulator), "-avd", "qre29", "-port", "5554", "-no-window",
                 "-no-audio", "-no-boot-anim", "-no-snapshot", "-wipe-data", "-gpu", "swiftshader_indirect",
-                "-accel", "on", "-timezone", "UTC"],
+                "-accel", "on", "-timezone", "Etc/UTC"],
                 env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             deadline = time.monotonic() + 360
             tid = None
@@ -262,7 +271,7 @@ def _execute(root, sdk, app, test, reviewed, pin, folder):
             require(not any("package:" + pkg in initial for pkg in (PACKAGE, TEST)), "preinstalled package")
             installed = {}
             for role, pkg, path in zip(("app", "test"), (PACKAGE, TEST), pair):
-                require(command([adb, "-t", tid, "install", str(path)], env=env, timeout=120) == "Success", "install failed")
+                install_passed(command([adb, "-t", tid, "install", str(path)], env=env, timeout=120))
                 location = shell("pm", "path", pkg)
                 require(bool(re.fullmatch(r"package:/[A-Za-z0-9_./=+~-]+\.apk", location)), "invalid installed APK path")
                 actual = shell("sha256sum", location.removeprefix("package:")).split()[0]
@@ -304,6 +313,16 @@ def _execute(root, sdk, app, test, reviewed, pin, folder):
 
 
 def verify(reviewed, receipt):
+    require(reviewed["abi"] == "x86_64" and reviewed["tag"] == "google_apis" and
+            reviewed["profile"] == PROFILE and reviewed["snapshot"] == "none" and reviewed["gradle"] == "not-used" and
+            set(reviewed["components"]) == {"image", "emulator", "platform_tools", "build_tools", "platform", "cmdline", "java"} and
+            all(re.fullmatch(r"[0-9a-f]{64}", v) for v in reviewed["components"].values()) and
+            bool(reviewed["image_revision"]), "incomplete reviewed environment")
+    guest = receipt["guest"]
+    require(guest["size"].splitlines()[-1].endswith("480x800") and guest["density"].splitlines()[-1].endswith("160") and
+            guest["locale"] == "en-US" and guest["timezone"] in ("UTC", "Etc/UTC", "GMT") and
+            guest["font_scale"] == "1.0" and guest["orientation"] == "0" and guest["accessibility"] in ("null", "") and
+            bool(guest["fingerprint"]) and bool(re.fullmatch(r"[0-9a-f-]{36}", guest["boot_id"])), "guest evidence mismatch")
     require(reviewed["schema"] == receipt["schema"] == SCHEMA and
             reviewed["api"] in APIS and reviewed["roster"] == [CASE] and
             receipt["review_sha256"] == digest(canonical(reviewed)) and

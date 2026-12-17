@@ -12,13 +12,21 @@ def output():
     return fields + "INSTRUMENTATION_STATUS_CODE: 1\n" + fields + "INSTRUMENTATION_STATUS_CODE: 0\nINSTRUMENTATION_CODE: -1"
 
 
+def guest(api=29):
+    return {"api": str(api), "abi": "x86_64", "size": "Physical size: 480x800", "density": "Physical density: 160",
+            "locale": "en-US", "timezone": "UTC", "font_scale": "1.0", "orientation": "0", "accessibility": "null",
+            "fingerprint": "fixture", "boot_id": "a"*36}
+
+
 def records():
     review = {"schema": q.SCHEMA, "source": {"commit": "a"*40}, "api": 29,
               "abi": "x86_64", "roster": [q.CASE], "network": "host-loopback-only",
+              "tag": "google_apis", "profile": q.PROFILE, "snapshot": "none", "gradle": "not-used", "image_revision": "1",
+              "components": {k: "a"*64 for k in ("image", "emulator", "platform_tools", "build_tools", "platform", "cmdline", "java")},
               "apks": {"app": {"sha256": "a"*64}, "test": {"sha256": "b"*64}}}
     receipt = {"schema": q.SCHEMA, "review_sha256": q.digest(q.canonical(review)),
                "source": review["source"], "status": "passed", "cleanup": "owned-process-stopped-private-avd-removed",
-               "serial": "emulator-5554", "transport": "1", "guest": {"api": "29", "abi": "x86_64"},
+               "serial": "emulator-5554", "transport": "1", "guest": guest(),
                "network": "host-loopback-only", "reuse_eligible": False, "physical_qualified": False,
                "release_qualified": False, "installed": {"app": "a"*64, "test": "b"*64},
                "initial_packages": [], "argv": ["am", "instrument", "-w", "-r", "-e", "class", q.CASE, q.RUNNER],
@@ -35,7 +43,7 @@ class EmulatorTests(unittest.TestCase):
                            ("status", "failed"), ("cleanup", "unknown"), ("reuse_eligible", True),
                            ("release_qualified", True), ("physical_qualified", True),
                            ("network", "public"), ("initial_packages", ["package:" + q.PACKAGE]),
-                           ("installed", {}), ("argv", []), ("guest", {"api": "36", "abi": "x86_64"}),
+                           ("installed", {}), ("argv", []), ("guest", guest(36)),
                            ("source", {})):
             with self.subTest(key=key):
                 r, e = records()
@@ -49,6 +57,13 @@ class EmulatorTests(unittest.TestCase):
                     output() + "\nINSTRUMENTATION_ABORTED", output() + "\nINSTRUMENTATION_STATUS_CODE: 0"):
             with self.subTest(raw=raw), self.assertRaises(q.Refusal):
                 q.output_passed(raw)
+
+    def test_install_output(self):
+        q.install_passed("Success")
+        q.install_passed("Performing Streamed Install\nSuccess")
+        for raw in ("", "Failure", "Success\nFailure", "Success\nSuccess"):
+            with self.assertRaises(q.Refusal):
+                q.install_passed(raw)
 
     def test_transport(self):
         self.assertEqual(q.transport([["emulator-5554","device","transport_id:3"]]), "3")
@@ -107,7 +122,7 @@ class ProviderTests(unittest.TestCase):
                 r, e = records()
                 r["api"], r["source"] = api, source
                 r["apks"] = {role: {"sha256": q.digest(role.encode())} for role in ("app", "test")}
-                e.update(source=source, guest={"api": str(api), "abi": "x86_64"},
+                e.update(source=source, guest=guest(api),
                          review_sha256=q.digest(q.canonical(r)),
                          installed={role: r["apks"][role]["sha256"] for role in ("app", "test")})
                 members = {"review.json": q.canonical(r), "receipt.json": q.canonical(e),
