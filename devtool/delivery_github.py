@@ -536,7 +536,8 @@ def _pr_head_after_push(client, slug, branch, expected, confirmed):
 def pr(session_id: str, *, yes: bool = False, title: str = '',
        body: str = '', auth: str = 'auto', state_root: Path | None = None,
        client: GitHubActionsClient | None = None, recovery_intent_id: str = '',
-       prior_process_finished: bool = False, acknowledge_original_request: bool = False) -> dict[str, Any]:
+       prior_process_finished: bool = False, acknowledge_original_request: bool = False,
+       all_state_history: bool = False) -> dict[str, Any]:
     item = _checked(session_id, state_root=state_root)
     from .delivery_session import _partition_publication_review
     slug, head, base, sha = (item[x] for x in ('repository','head','base','head_sha'))
@@ -561,10 +562,11 @@ def pr(session_id: str, *, yes: bool = False, title: str = '',
     if pinned_base is not None and base_tip != pinned_base:
         raise DeliverySessionError('Base branch drift: pinned upstream commit differs')
     def inventory_read() -> list[dict[str, Any]]:
-        if item.get('reviewed_merge') is not None:
+        if item.get('reviewed_merge') is not None or all_state_history:
             rows = pull_requests(client, base_repo, head, base, head_repository=head_repo, inventory_state='all')
             if any(row.get('state') != 'open' for row in rows):
-                raise DeliverySessionError('Reviewed merge branch has historical PR disposition; no new PR')
+                raise DeliverySessionError('Reviewed merge branch has historical PR disposition; no new PR' if item.get('reviewed_merge') is not None
+                                           else 'Cumulative branch has historical PR disposition; no new PR')
             return rows
         if base_repo.casefold() == head_repo.casefold():
             return pull_requests(client, base_repo, head, base)

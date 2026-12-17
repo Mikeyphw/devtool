@@ -1,4 +1,4 @@
-"""QRE17: independently reviewed, read-only qualification policy evolution.
+"""QRE17/QRE33: read-only qualification policy evolution and transition planning.
 
 Historical proof verification is not current qualification. Native execution,
 merge, CI24, signing and publication continue to require their current pins.
@@ -20,6 +20,8 @@ from .launcher_v4_package import pinned_read
 POLICY = 'config/qualification-policy-compatibility.json'
 SCHEMA = 'devtool.qualification-policy-compatibility.v1'
 DECISION = 'devtool.qualification-policy-evolution-decision.v1'
+PLAN = 'devtool.qualification-policy-transition-plan.v1'
+VERSIONS = (1, 2, 3, 4)
 READER = 'source-history-v1'
 MAX_RULES = 100
 
@@ -29,7 +31,8 @@ def reader_sha256():
     names = ('qualification_policy_evolution.py', 'actions_artifacts.py', 'actions_runs.py',
              'ci_tree_evidence.py', 'github_actions.py', 'native_source_identity.py',
              'native_runtime_preflight.py', 'delivery_postmerge_policy.py',
-             'delivery_ci_policy.py','delivery_ci_evidence.py','delivery_provider.py','delivery_session.py')
+             'delivery_ci_policy.py','delivery_ci_evidence.py','delivery_provider.py','delivery_session.py',
+             'qualification_impact.py')
     return s.graph_hash({'schema':'devtool.qualification-history-reader-inventory.v1',
         'source_producer': s.producer_sha256(), **{name: s.digest(package.joinpath(name).read_bytes()) for name in names}})
 
@@ -37,7 +40,7 @@ def reader_sha256():
 def policy_version(raw):
     value = s.strict_json(raw)
     s.need(isinstance(value, dict) and type(value.get('schema_version')) is int
-           and value['schema_version'] in (1, 2, 3), 'Unsupported historical policy schema')
+           and value['schema_version'] in VERSIONS, 'Unsupported historical policy schema')
     return value['schema_version']
 
 
@@ -67,7 +70,7 @@ def parse_review(raw, repository, repository_id, branch):
         s.need(isinstance(rule,dict) and set(rule) == {'historical_policy_sha256','historical_producer_sha256','historical_policy_version','historical_gate','historical_format','current_policy_sha256','current_producer_sha256','current_policy_version','current_gate','current_format','decision'}, 'Invalid compatibility rule')
         for side in ('historical','current'):
             s.need(all(s.match(s.HEX,rule[side+'_'+key]) for key in ('policy_sha256','producer_sha256'))
-                   and type(rule[side+'_policy_version']) is int and rule[side+'_policy_version'] in (1,2,3)
+                   and type(rule[side+'_policy_version']) is int and rule[side+'_policy_version'] in VERSIONS
                    and s.match(s.GATE,rule[side+'_gate']), 'Invalid versioned policy binding')
             fmt = rule[side+'_format']
             s.need(isinstance(fmt,dict) and set(fmt)=={'receipt_schema','fingerprint_algorithm'}
@@ -174,7 +177,15 @@ def reviewed(root, client, *, repository, repository_id, branch, review_base, re
     historical['_trust_policy_sha256']=historical_trust.sha256
     historical['_current_trust_policy_sha256']=current.get('_trust_policy_sha256')
     historical['_compatibility_reader_sha256']=reader_sha256()
-    trust.guard(repository_id,rule,s.digest(raw),current['sha256'],current.get('_trust_policy_sha256'),historical_source,tree,
+    # Compatibility covers the entire prerequisite contract, including
+    # producer pins omitted from the semantic comparison. A denial of a
+    # prerequisite must not be hidden by an unchanged dependent contract.
+    bindings = [rule]
+    if rule['decision'] == 'EQUIVALENT_CONTRACT':
+        for gid in _closure(historical, old_gate):
+            bindings.extend((_gate(historical, gid), _gate(current, gid)))
+    historical['_compatibility_bindings']=bindings
+    trust.guard(repository_id,bindings,s.digest(raw),current['sha256'],current.get('_trust_policy_sha256'),historical_source,tree,
                 reviewed=historical['_trust_denials'])
     return historical,old_gate,rule,s.digest(raw),tree,parents
 
@@ -273,7 +284,8 @@ def read_source(root,client,selection):
     s.need(final==(row,evidence),'Historical receipt changed during final readback')
     s.need(client._get(f"/repos/{selection['repository']}/branches/{quote(selection['branch'],safe='')}")['commit']['sha']==selection['review_head'], 'Reviewed branch moved during final readback')
     s.need(reader_sha256()==historical['_compatibility_reader_sha256'],'Compatibility reader bytes changed')
-    s.check_trust(historical,gate,row,evidence,pin,rule,s.graph_hash(row),historical['_current_trust_policy_sha256'])
+    s.check_trust(historical,gate,row,evidence,pin,historical['_compatibility_bindings'],s.graph_hash(row),
+                  historical['_current_trust_policy_sha256'])
     return {'schema':DECISION,'reader':READER,'reader_sha256':historical['_compatibility_reader_sha256'],'review_sha256':pin,
             'historical_trust_policy_sha256':historical['_trust_policy_sha256'],'current_trust_policy_sha256':historical['_current_trust_policy_sha256'],
             'selection':selection,'rule':rule,'historical_source_tree':tree,'native_receipt':row,
@@ -287,11 +299,124 @@ def inspect_migration(root,client,selection):
     fields={'repository','repository_id','branch','review_base','review_head','historical_base','historical_source','gate_id'}
     s.need(isinstance(selection,dict) and set(selection)==fields,'Invalid policy migration selection')
     old,gate,rule,pin,tree,_=reviewed(Path(root).resolve(strict=True),client,**selection)
-    s.check_trust(old,gate,rule,pin,tree)
+    s.check_trust(old,gate,old['_compatibility_bindings'],pin,tree)
     return {'schema':DECISION,'reader':READER,'reader_sha256':reader_sha256(),'review_sha256':pin,
             'selection':selection,'rule':rule,'historical_source_tree':tree,
             'historical_verified':False,'current_validation_required':True,
             'qualification_conferred':False,'dispatch_authorized':False,'release_qualified':False}
+
+
+def _transition_context(root, client, selection):
+    from . import qualification_impact as impact
+    common = {k:selection[k] for k in ('repository','repository_id','branch','review_base','review_head')}
+    context = impact._context(root,client,common['repository'],common['repository_id'],
+                              common['branch'],common['review_head'],None)
+    s.need(context['base']==common['review_base'], 'Transition requires exact current prior base')
+    policy = s.load_policy(root,context['base'],context['source'],common['repository'],
+                           common['repository_id'],common['branch'])
+    s.need(policy is not None, 'Current policy not independently reviewed')
+    return common, context, policy
+
+
+def _transition_row(root, client, common, context, policy, gate, origin):
+    from . import qualification_impact as impact
+    row = {'gate':gate['id'], 'decision':'FRESH_REQUIRED', 'reason':'NO_HISTORICAL_SELECTION',
+           'current_input':None, 'historical_input':None, 'comparison_input':None,
+           'current_run':None, 'current_evidence':None, 'historical_evidence':None}
+    try:
+        s.workflow_identity(client,policy,gate)
+        current = impact._inputs(root,client,policy,gate,context['source'],context['identity'])
+        row['current_input'] = current[2]
+        observed = impact._inventory(client,policy,gate,context)
+        row['current_run'] = observed
+        if observed is not None:
+            # Current executions always take precedence over older proof.
+            if observed['status'] != 'completed':
+                row.update(decision='OBSERVE_CURRENT',reason='CURRENT_RUN_PENDING')
+            elif observed['conclusion'] != 'success':
+                row['reason'] = 'EXECUTION_NOT_SUCCESSFUL'
+            else:
+                checked = impact._completed_evidence(root,client,policy,gate,context,current,observed)
+                row.update(decision='CURRENT_VERIFIED',reason='CURRENT_EVIDENCE_VERIFIED',current_evidence=checked)
+        elif gate.get('reuse_mode') == 'fresh-only':
+            row['reason'] = 'REVIEWED_FRESH_ONLY'
+        elif origin is not None:
+            proof = read_source(root,client,{**common,**origin})
+            rule = proof['rule']
+            s.need(rule['current_gate']==gate['id'] and rule['current_policy_sha256']==policy['sha256'],
+                   'Historical selection does not bind current gate')
+            row['historical_evidence'] = proof
+            receipt = proof['native_receipt']
+            row['historical_input'] = (receipt['build_input_sha256'] if s.fingerprint_gate(gate) and
+                                        'build_input_sha256' in receipt else
+                                        receipt.get('recursive_source_sha256',receipt['source_tree']))
+            if rule['decision'] != 'EQUIVALENT_CONTRACT':
+                row['reason'] = 'REVIEWED_FRESH_REQUIRED'
+            else:
+                # Compare the current authenticated projection using the old
+                # producer pin ONLY after the native reader has validated the
+                # explicit equivalent-contract rule. No other semantic field
+                # is normalized and the original receipt is never rewritten.
+                comparison_gate = {**gate,'producer_sha256':rule['historical_producer_sha256']}
+                comparison = impact._inputs(root,client,policy,comparison_gate,context['source'],context['identity'])
+                row['comparison_input'] = comparison[2]
+                if row['historical_input'] == row['comparison_input']:
+                    row.update(decision='COMPATIBLE_HISTORY_CANDIDATE',reason='REVIEWED_EQUIVALENT_INPUTS')
+                else:
+                    row['reason'] = 'INPUTS_CHANGED'
+        s.need(impact._inventory(client,policy,gate,context)==observed and
+               impact._inputs(root,client,policy,gate,context['source'],context['identity'])==current,
+               'Current transition evidence changed',invalidation='EVIDENCE_CHANGED')
+        s.workflow_identity(client,policy,gate)
+    except s.ERRORS as exc:
+        row.update(decision='FRESH_REQUIRED',reason=s.invalidation_reason(exc),
+                   current_evidence=None,historical_evidence=None,comparison_input=None)
+    return row
+
+
+def plan_transition(root, client, selection):
+    """Classify the actual current roster against explicitly selected old proofs.
+
+    A compatible history candidate is NOT current credit. QRE34 must still
+    authenticate historical lineage and intervening executions; the native
+    current required checks cannot be skipped by this inspection.
+    """
+    root = Path(root).resolve(strict=True)
+    s.need(not Path(__file__).resolve().is_relative_to(root) and
+           not Path(s.__file__).resolve().is_relative_to(root), 'Transition reader must be external to checkout')
+    fields = {'repository','repository_id','branch','review_base','review_head','historical'}
+    origin_fields = {'historical_base','historical_source','gate_id','run_id','run_attempt','event','head','head_branch','pr_number'}
+    s.need(type(selection) is dict and set(selection)==fields and type(selection['historical']) is dict and
+           len(selection['historical'])<=25 and all(type(v) is dict and set(v)==origin_fields for v in selection['historical'].values()),
+           'Invalid transition selection')
+    reader_pin = reader_sha256()
+    common, context, policy = _transition_context(root,client,selection)
+    gates = policy['gates']; origins = selection['historical']
+    s.need(set(origins)<={g['id'] for g in gates}, 'Unknown current transition gate')
+    rows = [_transition_row(root,client,common,context,policy,g,origins.get(g['id'])) for g in gates]
+    # Positive historical and current observations are rechecked after the
+    # roster traversal, rather than retaining stale evidence from an earlier lane.
+    for g,row in zip(gates,rows,strict=True):
+        if row['decision'] in ('COMPATIBLE_HISTORY_CANDIDATE','CURRENT_VERIFIED') and _transition_row(
+                root,client,common,context,policy,g,origins.get(g['id']))!=row:
+            row.update(decision='FRESH_REQUIRED',reason='EVIDENCE_CHANGED',current_evidence=None,
+                       historical_evidence=None,comparison_input=None)
+    # Use the existing prerequisite projection to expose all unresolved native
+    # obligations. Even compatible historical candidates remain unresolved.
+    from . import qualification_impact as impact
+    for row in rows:
+        row['transition_decision'] = row['decision']
+        row['decision'] = 'OBSERVE' if row['decision'] in ('OBSERVE_CURRENT','CURRENT_VERIFIED') else 'EXECUTE'
+    impact.dependency_projection(policy,rows,event='push')
+    for row in rows:
+        row['decision'] = row.pop('transition_decision')
+    s.need(_transition_context(root,client,selection)==(common,context,policy) and reader_sha256()==reader_pin,
+           'Transition context changed',invalidation='EVIDENCE_CHANGED')
+    report = {'schema':PLAN,**common,'source_tree':context['identity'],'policy_sha256':policy['sha256'],
+              'reader_sha256':reader_pin,'gates':rows,'current_validation_required':True,
+              'history_guard_required':True,'qualification_conferred':False,'skip_authorized':False,
+              'dispatch_authorized':False,'release_qualified':False}
+    return {**report,'plan_sha256':s.graph_hash(report)}
 
 
 def registry_history(directory,repository_id,observation_id):
@@ -321,7 +446,7 @@ def registry_history(directory,repository_id,observation_id):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='action',required=True)
-    for action in ('verify-source','inspect-migration'):
+    for action in ('verify-source','inspect-migration','plan-transition'):
         command=sub.add_parser(action)
         command.add_argument('--repo',type=Path,required=True)
         command.add_argument('--selection',type=Path,required=True)
@@ -338,7 +463,7 @@ def main(argv=None):
             result=registry_history(args.registry,args.repository_id,args.observation_id)
         else:
             selection=s.strict_json(pinned_read(args.selection,args.selection_sha256,limit=65536))
-            reader=read_source if args.action=='verify-source' else inspect_migration
+            reader={'verify-source':read_source,'inspect-migration':inspect_migration,'plan-transition':plan_transition}[args.action]
             result=reader(args.repo,_client('auto'),selection)
         print(json.dumps(result,sort_keys=True));return 0
     except s.ERRORS+(RuntimeError,OverflowError,sqlite3.Error):

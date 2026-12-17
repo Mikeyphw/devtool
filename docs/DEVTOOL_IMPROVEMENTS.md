@@ -2922,7 +2922,7 @@ at the independently reviewed base and match the current reviewed head. Schema
 `devtool.qualification-policy-compatibility.v1` binds repository slug and numeric
 ID, base branch, `source-history-v1` reader and its code-inventory SHA-256. Each
 canonical unique rule binds both exact policy and producer digests, policy
-schema version (1–3), gate, receipt schema (source v1–v7), and fingerprint
+schema version (1–4), gate, receipt schema (source v1–v7), and fingerprint
 algorithm. An `EQUIVALENT_CONTRACT` decision requires equal gate semantics and
 complete equivalent prerequisite closure. Changed schema, algorithm or material
 semantics require `FRESH_REQUIRED`. Neither decision confers current admission.
@@ -2945,6 +2945,47 @@ Historical CI24, release and composition observations are audit projections,
 not fresh verification of those old native formats. No read or migration
 inspection grants current qualification, dispatch, merge, signing or release
 permission. Live consumer enrollment and hosted acceptance remain independent.
+
+#### QRE33 — Practical policy transition planning
+
+Use the same history reader and existing compatibility rules, without a new
+configuration service or admission mechanism:
+
+```sh
+devtool-qualification-policy-history plan-transition --repo REPO \
+  --selection SELECTION.json --selection-sha256 HASH
+```
+
+The pinned selection contains `repository`, `repository_id`, `branch`,
+`review_base`, `review_head`, and `historical`. The reviewed head must be the
+current provider branch head, and its first parent must be `review_base`.
+`historical` maps current gate IDs to optional original selectors containing
+`historical_base`, `historical_source`, `gate_id`, `run_id`, `run_attempt`,
+`event`, `head`, `head_branch`, and `pr_number`. An empty map is valid: no old
+evidence is necessary for ordinary fresh qualification. The reader must run
+outside the candidate checkout, as with the existing native impact planner.
+
+The current source policy determines the entire gate roster. Native v4
+workflow graphs, toolchain probes, image identities, execution contracts,
+receipt formats and prerequisite contracts are compared using the existing
+readers. Only an explicitly reviewed equivalent producer change permits
+comparison under the historical producer pin. Other semantic differences
+require fresh execution. The historical and current fingerprints remain
+separate, and the original proof is retained without rewriting it. Unknown
+policy versions or changed reader inventories cannot confer compatibility.
+
+`CURRENT_VERIFIED` means an actual current native receipt was reverified.
+`OBSERVE_CURRENT` means an existing run needs reconciliation.
+`FRESH_REQUIRED` means the gate has no usable compatible historical candidate
+or current proof (including a failed current run).
+`COMPATIBLE_HISTORY_CANDIDATE` means original native evidence and the current
+input projection agree under the exact compatibility rule. This is only a
+candidate for the QRE34 historical-adoption path, not current qualification.
+The report exposes unresolved prerequisites and never authorizes omitted
+hosted checks. Current and intervening execution failure guards remain
+mandatory for any future adoption. The original producer, current native
+observer and CI24 qualification paths are unchanged. Unknown runtime and
+schema migrations remain fresh-only rather than adding a general translator.
 
 ### QRE18 — Artifact retention and recoverability
 
@@ -3146,3 +3187,24 @@ Derive actual local prerequisites from an independently pinned tracked test/gate
 - Structured ledger and immutable partition records, same-repository lanes, native guarded sequential and two-lane execution, reviewed transactional integration, successor re-authoring, rollback/no-replay and prior-base reader/publication checks.
 - Retained local fixture evidence is source/revision-bound, not independent final package or live publication approval. Live ledger schema remains v1; reader enrollment and policy publication are separate reviewed operations.
 - Outstanding: full final-source qualification, independently admitted carrier/profile, exact operator qualification and external acceptance.
+
+### QRE34 — historical source evidence discovery and adoption planning
+
+Use the existing `devtool-qualification-registry` with `plan-history --repo CHECKOUT --selection CONTEXT.json --selection-sha256 SHA256`. The pinned JSON contains only `repository`, `repository_id`, `branch`, `review_base` and `review_head` (the exact current base and head). The checkout must contain the relevant historical Git objects and an existing applicable QRE33 compatibility review. No additional governance or service is required. `observe --kind source-history` optionally indexes a direct original via the existing QRE33 `verify-source` selection; existing composition and postmerge observations can also supply candidates.
+
+Discovery is read-only and bounded (16 first-parent commits, 32 matching observations per gate, existing trust scan limits). It chooses the nearest integrated anchor, prefers a direct push over a PR at the same anchor, and refuses conflicting records rather than choosing an arbitrary success. It checks exact original source, merge association, receipt bytes, current compatible inputs and later relevant workflow inventories; a missing archive, foreign or unrelated root, ambiguous/failed/pending/retried intervening execution or revocation requires fresh work. Empty complete intermediate inventories mean no observed run, not success. Missing prerequisites block historical satisfaction. Unsupported or unmerged roots are not activated. A PR synthetic tree must equal the actual merged anchor tree. Original records and failures are retained.
+
+The `historical_reused` list identifies independently reverified source-gate evidence without executing the historical payload; `fresh_required` identifies outstanding fresh gates. This is not a hosted check result, a dispatch grant, or approval to skip a required workflow. Existing same-policy native reuse remains unchanged; cross-policy live execution omission and integration into the cumulative publication lifecycle remain for QRE44. Enrolled source policies and compatibility reviews bind producer/reader code hashes; a registry implementation update changes those hashes and requires the existing explicit compatibility review for old evidence (or a fresh path). No producer pin is silently rewritten.
+
+### QRE44 — cumulative source publication
+
+The optional `python -m devtool.qualification_cumulative_publication` adapter
+reuses the native delivery journal and exact-attempt CI registrar to publish
+one already-created candidate on an unchanged base and required policy. It
+can run exact-source QRE32 lanes and reverify advisory base history through
+QRE34/QRE33. The required PR CI24 run can satisfy repository regression without
+a redundant manual dispatch when its exact attempt has all 24 shards, the
+aggregate and all 25 artifact identities. Existing workflow/check names and
+CI24 remain unchanged. No historical evidence authorizes required-check
+omission, and no automatic merge or workflow dispatch is performed. See
+[QRE44 cumulative publication](QRE44-CUMULATIVE-PUBLICATION.md).

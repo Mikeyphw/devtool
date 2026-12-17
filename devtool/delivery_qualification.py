@@ -144,6 +144,11 @@ def _regression(client: Any, item: Mapping[str, Any], request_id: str,
     except (GitHubActionsError, OSError, ValueError, AttributeError, TypeError):
         return {'state':'EXACT_RUN_PENDING','passed':False,'scope':'repository_regression',
                 'request_id':request_id,'run_id':rid}
+    return _ci24_coverage(client, item, repository, rid, attempt, workflow, jobs, request_id=request_id)
+
+
+def _ci24_coverage(client, item, repository, rid, attempt, workflow, jobs, *, request_id=''):
+    """Verify the existing fail-closed CI24 roster without another dispatch."""
     if not isinstance(jobs,list) or len(jobs)!=25:
         return {'state':'INCOMPLETE_SHARD_COVERAGE','passed':False,
                 'scope':'repository_regression','request_id':request_id,'run_id':rid,
