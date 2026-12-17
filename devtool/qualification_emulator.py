@@ -65,15 +65,23 @@ def source(root):
             "workflow_sha256": file_hash(root / WORKFLOW)}
 
 
-def component(root):
+def component(root, *, external_roots=()):
     root = Path(root).resolve(strict=True)
     require(root.is_dir(), "missing component")
     rows = []
     for path in sorted(root.rglob("*")):
         name = path.relative_to(root).as_posix()
         if path.is_symlink():
-            require(path.resolve(strict=True).is_relative_to(root), "external component symlink")
-            rows.append([name, "link", os.readlink(path)])
+            target = path.resolve(strict=True)
+            if target.is_relative_to(root):
+                rows.append([name, "link", os.readlink(path)])
+            else:
+                # Hosted SDK/JDK distributions may link to system CA or shared libraries.
+                # Only explicitly reviewed system roots and regular file targets are allowed.
+                require(target.is_file() and any(target.is_relative_to(base) for base in external_roots),
+                        f"unreviewed external component symlink: {root.name}/{name} -> {target}")
+                rows.append([name, "external-file", os.readlink(path), str(target),
+                             target.stat().st_mode & 0o777, target.stat().st_size, file_hash(target)])
         elif path.is_file():
             rows.append([name, path.stat().st_mode & 0o777, path.stat().st_size, file_hash(path)])
         else:
@@ -117,9 +125,10 @@ def review(root, sdk, api, app, test):
     components = {"image": image, "emulator": sdk / "emulator",
                   "platform_tools": sdk / "platform-tools", "build_tools": sdk / "build-tools/36.0.0",
                   "platform": sdk / "platforms/android-36", "cmdline": cmdline, "java": java}
+    external = (sdk, Path("/usr/lib"), Path("/usr/share"), Path("/etc/ssl/certs"), Path("/etc/pki"))
     return {"schema": SCHEMA, "source": source(root), "api": api, "abi": "x86_64",
             "tag": "google_apis", "image_revision": properties["Pkg.Revision"],
-            "components": {k: component(v) for k, v in components.items()},
+            "components": {k: component(v, external_roots=external) for k, v in components.items()},
             "host": {"os": platform.system(), "arch": platform.machine(), "kernel": platform.release(),
                      "runner_image": os.environ.get("ImageVersion", "unknown"),
                      "acceleration": command([sdk / "emulator/emulator", "-accel-check"])},

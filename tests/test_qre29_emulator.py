@@ -65,6 +65,14 @@ class EmulatorTests(unittest.TestCase):
             pin = q.component(root)
             (root / "file").write_bytes(b"b")
             self.assertNotEqual(pin, q.component(root))
+            target = Path(outer) / "system-file"
+            target.write_bytes(b"first")
+            (root / "external").symlink_to(target)
+            with self.assertRaises(q.Refusal):
+                q.component(root)
+            before = q.component(root, external_roots=(Path(outer),))
+            target.write_bytes(b"changed")
+            self.assertNotEqual(before, q.component(root, external_roots=(Path(outer),)))
             (root / "link").symlink_to(Path(outer))
             with self.assertRaises(q.Refusal):
                 q.component(root)
