@@ -396,17 +396,18 @@ def _instrumentation_xml(dump: str, *, test_package: str, target_package: str) -
 
 
 def _inspect_apk(package_file: Path, *, apk_role: str = "application",
-                 expected_target_package: str = "") -> dict[str, Any]:
+                 expected_target_package: str = "", tool_resolver=None) -> dict[str, Any]:
     if apk_role not in ('application', 'instrumentation'):
         raise GitHubActionsError("Unknown APK role")
     if apk_role == 'instrumentation' and not _PACKAGE.fullmatch(expected_target_package):
         raise GitHubActionsError("Instrumentation inspection requires expected target application package")
-    signer = _run([_tool("apksigner"), "verify", "--print-certs", str(package_file)], purpose="APK signature verification")
+    resolve = tool_resolver or _tool
+    signer = _run([resolve("apksigner"), "verify", "--print-certs", str(package_file)], purpose="APK signature verification")
     try:
-        aapt = _tool("aapt")
+        aapt = resolve("aapt")
         aapt2 = False
     except GitHubActionsError:
-        aapt = _tool("aapt2")
+        aapt = resolve("aapt2")
         aapt2 = True
     dump = _run([aapt, "dump", "badging", str(package_file)], purpose="APK manifest inspection")
     pkg, code, name = _apk_badging_identity(dump, role=apk_role)

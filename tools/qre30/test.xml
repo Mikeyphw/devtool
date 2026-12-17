@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="devtool.qre29.fixture.test" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="29"/>
+    <application android:label="Devtool QRE29 probe" android:debuggable="true"/>
+    <instrumentation android:name="devtool.qre29.fixture.test.Probe"
+        android:targetPackage="devtool.qre29.fixture"/>
+</manifest>

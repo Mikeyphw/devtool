@@ -1,0 +1,1 @@
+{"schema":"devtool.qre30.golden.v1","case":"complete","screen":"QRE30 COMPLETE","width":480,"height":800,"density":160,"theme":"material-light-fullscreen","color_pipeline":"png-rgb8-srgb","regions":[{"rect":[40,80,440,240],"rgb":[32,128,64]},{"rect":[40,520,440,680],"rgb":[32,128,64]}],"max_channel_error":2,"max_bad_pixels":0}
