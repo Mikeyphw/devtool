@@ -169,3 +169,24 @@ class ConsumerTests(unittest.TestCase):
                 # Runtime must be outside the candidate checkout.
                 with tempfile.TemporaryDirectory() as d:
                     c.enrollment(Path(d),None,"a"*40,"b"*40,"push",1,1)
+
+    def test_native_planner_progress_does_not_contaminate_receipt_stdout(self):
+        import contextlib
+        import io
+        import sys
+        p=policy()
+        ctx=context(p)
+        with tempfile.TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            root=folder/"consumer"
+            script=root/"scripts/qa/qualification.py"
+            script.parent.mkdir(parents=True)
+            script.write_text("import pathlib,sys\nprint('NATIVE_PROGRESS')\n"
+                              "pathlib.Path(sys.argv[sys.argv.index('--plan')+1]).write_text('{}')\n")
+            out=io.StringIO()
+            with (folder/"diagnostics").open("w+") as diagnostics:
+                with contextlib.redirect_stdout(out),patch.object(sys,"stderr",diagnostics):
+                    self.assertEqual(c.native_plan(root,p,ctx,folder/"plan.json"),{})
+                diagnostics.seek(0)
+                self.assertEqual(diagnostics.read(),"NATIVE_PROGRESS\n")
+            self.assertEqual(out.getvalue(),"")
