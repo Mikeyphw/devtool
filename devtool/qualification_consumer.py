@@ -341,7 +341,9 @@ def native_plan(root,p,ctx,output):
     # No shell, no provider token available to the impact producer: history is
     # independently acquired through the native APIs below, never from stdout.
     env={k:v for k,v in os.environ.items() if k not in ("GH_TOKEN","GITHUB_TOKEN")}
-    subprocess.run(argv,cwd=root,env=env,check=True,timeout=120)
+    # The CLI's stdout is a machine-readable receipt. Native planner progress
+    # must never become a prefix in the JSON observation artifact.
+    subprocess.run(argv,cwd=root,env=env,check=True,timeout=120,stdout=sys.stderr)
     return safe_file(output)
 
 
