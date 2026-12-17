@@ -191,20 +191,42 @@ def receipt(contract, guest, installed, png_bytes, xml_bytes, raw_output):
             "status":"passed","mode":"executed","physical_qualified":False,"release_qualified":False}
 
 
+def settled_capture(shell,binary,output,case):
+    """Bounded rendering stabilization independent of expected pixels."""
+    previous=None
+    # Android's starting window and compositor may outlive am start -W;
+    # three unchanged full frames over at least one second are required.
+    stable=0
+    for _ in range(12):
+        time.sleep(0.5)
+        image=binary("screencap","-p")
+        (output/f"{case}.png").write_bytes(image)
+        stable=stable+1 if image==previous else 1
+        previous=image
+        if stable==3:
+            shell("uiautomator","dump","/data/local/tmp/qre30.xml")
+            xml=binary("cat","/data/local/tmp/qre30.xml")
+            (output/f"{case}.xml").write_bytes(xml)
+            final=binary("screencap","-p")
+            (output/f"{case}.png").write_bytes(final)
+            q.require(final==image,"frame changed during semantic acquisition")
+            return final,xml
+    raise q.Refusal("fixture never reached a stable rendered frame")
+
+
 def collect(root, output, review, shell, binary, guest, installed):
     for case in CASES:
         c=contract(root,review["source"]["commit"],case,review)
         raw=shell(*argv(case)).encode()
         # Reopen the same case after instrumentation has verified its actual views.
-        result=shell("am","start","-W","-n",ACTIVITY,"--es","scenario",case)
+        result=shell("am","start","-W","-S","-n",ACTIVITY,"--es","scenario",case)
         q.require("Status: ok" in result,"fixture activity launch failed")
-        time.sleep(1)
-        shell("uiautomator","dump","/data/local/tmp/qre30.xml")
-        xml=binary("cat","/data/local/tmp/qre30.xml")
-        image=binary("screencap","-p")
+        (output/f"{case}.txt").write_bytes(raw)
+        image,xml=settled_capture(shell,binary,output,case)
+        # Only judge the single settled frame. Never select a screenshot by
+        # comparing to the golden, or retry a visual/semantic failure.
         row=receipt(c,guest,installed,image,xml,raw)
-        for ext,data in (("png",image),("xml",xml),("txt",raw),("json",q.canonical(row))):
-            (output/f"{case}.{ext}").write_bytes(data)
+        (output/f"{case}.json").write_bytes(q.canonical(row))
 
 
 def verify(root, commit, review, emulator_receipt, payload):

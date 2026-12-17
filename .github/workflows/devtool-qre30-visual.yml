@@ -64,6 +64,7 @@ jobs:
           # Private host networking: only loopback, no external routes.
           sudo --preserve-env=PATH,ANDROID_HOME,ANDROID_SDK_ROOT,JAVA_HOME,GITHUB_REPOSITORY,GITHUB_REPOSITORY_ID,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_JOB,QRE29_JOB_ID,QRE29_API,QRE29_SOURCE,ImageVersion,RUNNER_TEMP,HOME unshare --net -- bash -c 'ip link set lo up && runuser -u "$1" --preserve-environment -- "$2" -B -m devtool.qualification_emulator_hosted produce --visual --output "$RUNNER_TEMP/qre30/evidence"' _ "$USER" "$(command -v python)"
       - name: Upload exact emulator evidence
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: devtool-qre30-api-${{ matrix.api }}-${{ github.run_id }}-${{ github.run_attempt }}
