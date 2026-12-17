@@ -1,0 +1,1 @@
+{"schema":"devtool.qre31.benchmark.v1","case":"complete","warmup":2,"samples":7,"unit":"microseconds","median_ceiling":1500000,"hard_ceiling":4000000,"spread_ceiling":3000000,"freshness_seconds":86400,"max_load_per_cpu_milli":1000}
