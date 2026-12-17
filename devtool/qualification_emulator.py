@@ -56,13 +56,13 @@ def command(argv, *, env=None, timeout=90, cwd=None, data=None):
     return result.stdout.decode("utf-8", errors="strict").strip()
 
 
-def source(root):
+def source(root, workflow=WORKFLOW):
     git = lambda *args: command(["git", "-C", root, *args])
     require(not git("status", "--porcelain", "--untracked-files=all"), "dirty source")
     require(all(
         line.startswith("H ") for line in git("ls-files", "-v").splitlines()), "hidden source inputs")
     return {"commit": git("rev-parse", "HEAD"), "tree": git("rev-parse", "HEAD^{tree}"),
-            "workflow_sha256": file_hash(root / WORKFLOW)}
+            "workflow_sha256": file_hash(root / workflow)}
 
 
 def component(root, *, external_roots=()):
@@ -115,7 +115,7 @@ PROFILE = {"width": 480, "height": 800, "density": 160, "locale": "en-US",
            "timezone": "UTC", "font_scale": "1.0", "orientation": "0"}
 
 
-def review(root, sdk, api, app, test):
+def review(root, sdk, api, app, test, *, workflow=WORKFLOW):
     image = image_path(sdk, api)
     properties = dict(line.split("=", 1) for line in (image / "source.properties").read_text().splitlines()
                       if "=" in line)
@@ -130,7 +130,7 @@ def review(root, sdk, api, app, test):
                   "platform_tools": sdk / "platform-tools", "build_tools": sdk / "build-tools/36.0.0",
                   "platform": sdk / "platforms/android-36", "cmdline": cmdline, "java": java}
     external = (sdk, Path("/usr/lib"), Path("/usr/share"), Path("/etc/ssl/certs"), Path("/etc/pki"))
-    return {"schema": SCHEMA, "source": source(root), "api": api, "abi": "x86_64",
+    return {"schema": SCHEMA, "source": source(root, workflow), "api": api, "abi": "x86_64",
             "tag": "google_apis", "image_revision": properties["Pkg.Revision"],
             "components": {k: component(v, external_roots=external) for k, v in components.items()},
             "host": {"os": platform.system(), "arch": platform.machine(), "kernel": platform.release(),
@@ -193,19 +193,19 @@ def isolated():
     require(Path("/dev/kvm").exists() and os.access("/dev/kvm", os.R_OK | os.W_OK), "KVM unavailable")
 
 
-def execute(root, sdk, app, test, reviewed, pin):
+def execute(root, sdk, app, test, reviewed, pin, *, workflow=WORKFLOW, capture=None):
     require(digest(canonical(reviewed)) == pin, "review digest mismatch")
-    require(review(root, sdk, reviewed["api"], app, test) == reviewed, "review drift")
+    require(review(root, sdk, reviewed["api"], app, test, workflow=workflow) == reviewed, "review drift")
     isolated()
     folder = state_dir() / "qualification"
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(folder.resolve() == folder.absolute() and folder.stat().st_uid == os.getuid() and not folder.stat().st_mode & 0o077,
             "unsafe reservation root")
     with output_lock(folder / "emulator"):
-        return _execute(root, sdk, app, test, reviewed, pin, folder)
+        return _execute(root, sdk, app, test, reviewed, pin, folder, workflow=workflow, capture=capture)
 
 
-def _execute(root, sdk, app, test, reviewed, pin, folder):
+def _execute(root, sdk, app, test, reviewed, pin, folder, *, workflow=WORKFLOW, capture=None):
     adb = sdk / "platform-tools/adb"
     emulator = sdk / "emulator/emulator"
     # A stale resource is never adopted or deleted by a later attempt.
@@ -299,7 +299,16 @@ def _execute(root, sdk, app, test, reviewed, pin, folder):
                 print(command([adb, "-t", tid, "logcat", "-d", "-t", "300", "ActivityManager:I", "AndroidRuntime:E", "*:S"], env=env)[-16000:], flush=True)
                 raise
             output_passed(raw)
-            require(guest() == before and source(root) == reviewed["source"], "execution environment drift")
+            if capture is not None:
+                def binary(*args):
+                    require(transport(devices(adb, env)) == tid and proc.poll() is None, "transport changed")
+                    result = subprocess.run([str(adb), "-t", tid, "exec-out", *args], env=env,
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+                    require(result.returncode == 0 and 0 < len(result.stdout) <= 4 * 1024 * 1024,
+                            "capture failed")
+                    return result.stdout
+                capture(shell, binary, before, installed)
+            require(guest() == before and source(root, workflow) == reviewed["source"], "execution environment drift")
             isolated()
             result = {"schema": SCHEMA, "review_sha256": pin, "source": reviewed["source"],
                       "guest": before, "transport": tid, "serial": "emulator-5554",

@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="devtool.qre29.fixture" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="29"/>
+    <application android:label="Devtool QRE29 fixture" android:debuggable="true" android:name="devtool.qre29.fixture.FixtureApp" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".VisualActivity" android:exported="true" android:screenOrientation="portrait"/>
+    </application>
+</manifest>
