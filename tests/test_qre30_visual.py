@@ -91,3 +91,25 @@ class QRE30Tests(unittest.TestCase):
         with self.assertRaises(q.Refusal): v.verify(ROOT,"fixture",r,e,{k:b for k,b in payload.items() if k!="ready.png"})
         payload["ready.png"]=payload["complete.png"]
         with self.assertRaises(q.Refusal): v.verify(ROOT,"fixture",r,e,payload)
+
+
+    def test_settled_capture_uses_no_golden_and_retains_wrong_frame(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(v.time,"sleep"):
+            wrong=image((255,255,255)); initial=image()
+            frames=iter([initial,wrong,wrong,wrong,wrong])
+            def binary(*args):
+                return xml() if args[0]=="cat" else next(frames)
+            stable,sem=v.settled_capture(lambda *args: "",binary,Path(d),"ready")
+            self.assertEqual(stable,wrong)
+            self.assertEqual((Path(d)/"ready.png").read_bytes(),wrong)
+            with self.assertRaises(q.Refusal): v.visual(stable,golden())
+
+    def test_settled_capture_refuses_transition_during_semantic_capture(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(v.time,"sleep"):
+            good=image(); wrong=image((0,0,0))
+            frames=iter([good,good,good,wrong])
+            def binary(*args):
+                return xml() if args[0]=="cat" else next(frames)
+            with self.assertRaisesRegex(q.Refusal,"frame changed"):
+                v.settled_capture(lambda *args: "",binary,Path(d),"ready")
+            self.assertEqual((Path(d)/"ready.png").read_bytes(),wrong)

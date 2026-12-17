@@ -1,0 +1,533 @@
+{
+  "schema": "devtool.consumer-qualification.v1",
+  "repository": "Mikeyphw/MikeysHookLab",
+  "repository_id": 1466229536,
+  "base_branch": "main",
+  "workflow": {
+    "id": 425729236,
+    "path": ".github/workflows/android.yml",
+    "name": "HookLab Android CI"
+  },
+  "inputs": [
+    ".github/workflows/android.yml",
+    ".github/workflows",
+    ".github/actions",
+    "scripts/qa",
+    "config"
+  ],
+  "native": {
+    "schema": "hooklab.qualification.plan.v1",
+    "receipt_schema": "hooklab.qualification.receipt.v1",
+    "command": [
+      "python",
+      "scripts/qa/qualification.py",
+      "plan",
+      "--head",
+      "@HEAD",
+      "--base",
+      "@BASE",
+      "--event",
+      "@EVENT",
+      "--run-id",
+      "@RUN",
+      "--attempt",
+      "@ATTEMPT",
+      "--plan",
+      "@PLAN"
+    ]
+  },
+  "gates": {
+    "source": {
+      "needs": [],
+      "jobs": [
+        "HookLab / source contracts"
+      ],
+      "skipped": [
+        "HookLab / source contracts"
+      ],
+      "steps": {}
+    },
+    "android": {
+      "needs": [
+        "source"
+      ],
+      "jobs": [
+        "Android build, unit tests and lint"
+      ],
+      "skipped": [
+        "Android build, unit tests and lint"
+      ],
+      "steps": {
+        "Android build, unit tests and lint": [
+          "Prepare dependencies and execute complete offline Android graph",
+          "Verify APK and record source",
+          "Publish exact shared Android test APKs"
+        ]
+      }
+    },
+    "terminal": {
+      "needs": [
+        "source"
+      ],
+      "jobs": [
+        "HookLab / terminal contract"
+      ],
+      "skipped": [
+        "HookLab / terminal contract"
+      ],
+      "steps": {}
+    },
+    "go": {
+      "needs": [
+        "source"
+      ],
+      "jobs": [
+        "HookLab / Go qualification"
+      ],
+      "skipped": [
+        "HookLab / Go qualification"
+      ],
+      "steps": {}
+    },
+    "design": {
+      "needs": [
+        "source"
+      ],
+      "jobs": [
+        "design / Frozen browser reference and semantic gate"
+      ],
+      "skipped": [
+        "design"
+      ],
+      "steps": {}
+    },
+    "functional": {
+      "needs": [
+        "source",
+        "android"
+      ],
+      "jobs": [
+        "functional / Production Activity selected fixtures"
+      ],
+      "skipped": [
+        "functional"
+      ],
+      "steps": {
+        "functional / Production Activity selected fixtures": [
+          "Real Activity functional fixtures",
+          "Independently verify selected fixtures"
+        ]
+      }
+    },
+    "visual": {
+      "needs": [
+        "source",
+        "android",
+        "design"
+      ],
+      "jobs": [
+        "visual / Real Activity native visual candidate gate",
+        "visual / Workspace calibration on isolated API36 emulator",
+        "visual / Exact visual calibration partition aggregate",
+        "visual / Exact predecessor and candidate Settings timing comparison"
+      ],
+      "skipped": [
+        "visual"
+      ],
+      "steps": {
+        "visual / Real Activity native visual candidate gate": [
+          "Real Activity on isolated API36 emulator (candidate baseline)",
+          "Independently verify screenshot hashes, identity and route evidence",
+          "Enforce all admitted UX-M fidelity and journey gates"
+        ],
+        "visual / Workspace calibration on isolated API36 emulator": [
+          "Acquire exact large viewport and workspace evidence on isolated emulator",
+          "Verify exact M01 candidate timing inputs"
+        ],
+        "visual / Exact predecessor and candidate Settings timing comparison": [
+          "Recompute source-bound comparison"
+        ]
+      }
+    },
+    "ci24": {
+      "needs": [
+        "source",
+        "android"
+      ],
+      "jobs": [
+        "ci24 / JVM / shard 1/24",
+        "ci24 / JVM / shard 2/24",
+        "ci24 / JVM / shard 3/24",
+        "ci24 / JVM / shard 4/24",
+        "ci24 / JVM / shard 5/24",
+        "ci24 / JVM / shard 6/24",
+        "ci24 / JVM / shard 7/24",
+        "ci24 / JVM / shard 8/24",
+        "ci24 / JVM / shard 9/24",
+        "ci24 / JVM / shard 10/24",
+        "ci24 / JVM / shard 11/24",
+        "ci24 / JVM / shard 12/24",
+        "ci24 / JVM / shard 13/24",
+        "ci24 / JVM / shard 14/24",
+        "ci24 / JVM / shard 15/24",
+        "ci24 / JVM / shard 16/24",
+        "ci24 / JVM / shard 17/24",
+        "ci24 / JVM / shard 18/24",
+        "ci24 / JVM / shard 19/24",
+        "ci24 / JVM / shard 20/24",
+        "ci24 / JVM / shard 21/24",
+        "ci24 / JVM / shard 22/24",
+        "ci24 / JVM / shard 23/24",
+        "ci24 / JVM / shard 24/24",
+        "ci24 / Summarize all 24 shards (fail closed)"
+      ],
+      "skipped": [
+        "ci24"
+      ],
+      "steps": {
+        "ci24 / Summarize all 24 shards (fail closed)": [
+          "Independently verify class/method roster, source, exact attempt and XML hashes"
+        ],
+        "ci24 / JVM / shard 1/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 2/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 3/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 4/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 5/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 6/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 7/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 8/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 9/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 10/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 11/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 12/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 13/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 14/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 15/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 16/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 17/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 18/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 19/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 20/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 21/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 22/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 23/24": [
+          "Run exact selected classes on hosted runner"
+        ],
+        "ci24 / JVM / shard 24/24": [
+          "Run exact selected classes on hosted runner"
+        ]
+      },
+      "active_skipped": [
+        "ci24 / Standalone dependency preparation"
+      ]
+    },
+    "adaptive": {
+      "needs": [
+        "source",
+        "android"
+      ],
+      "jobs": [],
+      "skipped": [],
+      "steps": {}
+    }
+  },
+  "matrix": {
+    "gate": "adaptive",
+    "field": "adaptive_cases",
+    "cases": {
+      "api29-compact": 29,
+      "api29-standard": 29,
+      "api36-compact": 36,
+      "api36-360": 36,
+      "api36-390": 36,
+      "api36-393": 36,
+      "api36-landscape": 36
+    },
+    "priority": [
+      "api36-compact",
+      "api36-landscape"
+    ],
+    "phases": {
+      "priority": {
+        "template": "adaptive_priority / Adaptive UI / {case}",
+        "jobs": [
+          "adaptive_priority / Extended UI / exact matrix aggregate"
+        ],
+        "skipped": [
+          "adaptive_priority / Extended UI / exact shared APK build"
+        ],
+        "inactive": [
+          "adaptive_priority"
+        ]
+      },
+      "remaining": {
+        "template": "adaptive / Adaptive UI / {case}",
+        "jobs": [
+          "adaptive / Extended UI / exact matrix aggregate"
+        ],
+        "skipped": [
+          "adaptive / Extended UI / exact shared APK build"
+        ],
+        "inactive": [
+          "adaptive"
+        ]
+      }
+    },
+    "steps": [
+      "Actual production Activity matrix case",
+      "Independently verify the case"
+    ]
+  },
+  "deferred": {
+    "gate": "ci24",
+    "field": "ci24_execution",
+    "value": "manual-deferred",
+    "events": [
+      "push",
+      "pull_request"
+    ]
+  },
+  "selection": {
+    "functional_tests": [
+      "diagnostics",
+      "framework",
+      "termux",
+      "packs"
+    ]
+  },
+  "always_jobs": [
+    "HookLab / impact plan",
+    "HookLab / targeted qualification"
+  ],
+  "aggregate": "HookLab / targeted qualification",
+  "capabilities": [
+    "dynamic-python",
+    "android",
+    "adaptive-matrix",
+    "visual",
+    "instrumentation",
+    "performance",
+    "ci24",
+    "inheritance-retained"
+  ],
+  "artifact_families": [
+    {
+      "family": "hooklab-m01-settings-comparison-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-native-baseline-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-mod02-art-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-mod03-visual-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-visual-candidate-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-uxm-candidate-campaign-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-uxm-m02-candidate-performance-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-qualification-{run}-{attempt}",
+      "gate": "source",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-uxm-calibration-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-uxm-m01-candidate-performance-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-uxm-m05-candidate-performance-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-uxm-m04-candidate-performance-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-uxm-calibration-workspace-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-uxm-m03-candidate-performance-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-uxm-evidence-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-uxm-calibration-legacy-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-extended-summary-{run}-{attempt}",
+      "gate": "adaptive",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-native-reference-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-extended-{run}-{attempt}-{case}",
+      "gate": "adaptive",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-go-{run}-{attempt}",
+      "gate": "go",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-source-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-debug-{attempt}",
+      "gate": "android",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-matrix-apks-{run}-{attempt}",
+      "gate": "android",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-browser-reference-{attempt}",
+      "gate": "design",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-mod02-personal-signing-inputs-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-mod02-test-packs-{run}-{attempt}",
+      "gate": "visual",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-impact-{run}-{attempt}",
+      "gate": "source",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-priority-summary-{run}-{attempt}",
+      "gate": "adaptive",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-reports-{attempt}",
+      "gate": "android",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-dependencies-{run}-{attempt}",
+      "gate": "android",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-uxm-design-{run}-{attempt}",
+      "gate": "design",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-mod01-probe-{run}-{attempt}",
+      "gate": "android",
+      "transfer": null
+    },
+    {
+      "family": "hooklab-shared-release-{run}-{attempt}",
+      "gate": "android",
+      "transfer": null
+    }
+  ],
+  "always_steps": {
+    "HookLab / impact plan": [
+      "Compute exact Git-tree impact"
+    ],
+    "HookLab / targeted qualification": [
+      "Recompute impact and verify every required or excluded gate"
+    ]
+  },
+  "aggregate_job_id": "qualification"
+}

@@ -1,0 +1,108 @@
+name: Devtool QRE31 reviewed performance qualification
+on:
+  pull_request:
+    paths:
+      - 'devtool/qualification_emulator*.py'
+      - 'devtool/actions_android.py'
+      - 'tools/qre30/**'
+      - 'tools/qre31/**'
+      - 'devtool/qualification_performance.py'
+      - 'tests/test_qre31_performance.py'
+      - 'tests/test_qre29_emulator.py'
+      - 'tests/test_qre30_visual.py'
+      - 'devtool/qualification_visual.py'
+      - '.github/workflows/devtool-qre31-performance.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emulator:
+    name: QRE31 API ${{ matrix.api }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [29, 36]
+    steps:
+      - name: Checkout reviewed source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Install native runtime
+        run: python -m pip install -e . pytest
+      - name: Regression and Android safety tests
+        run: python -m pytest -q tests/test_qre31_performance.py tests/test_qre30_visual.py tests/test_qre29_emulator.py tests/test_qre43_android_receipt.py tests/test_android_g1_environment_device_gate.py tests/test_android_g2_instrumentation_device_gate.py tests/test_remed_r03b_destructive_fixed_point.py
+      - name: Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 15859902
+          packages: 'platforms;android-36 build-tools;36.0.0 platform-tools emulator system-images;android-${{ matrix.api }};google_apis;x86_64'
+      - name: Build signed fixtures
+        run: bash tools/qre30/build.sh "$RUNNER_TEMP/qre31"
+      - name: Execute isolated emulator
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QRE29_API: ${{ matrix.api }}
+          QRE29_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          QRE29_JOB_ID="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --jq '.jobs[] | select(.name == "QRE31 API '"$QRE29_API"'") | .id')"
+          [[ "$QRE29_JOB_ID" =~ ^[0-9]+$ ]]
+          export QRE29_JOB_ID
+          unset GH_TOKEN
+          test -c /dev/kvm
+          sudo chown "$USER" /dev/kvm
+          # Private host networking: only loopback, no external routes.
+          sudo --preserve-env=PATH,ANDROID_HOME,ANDROID_SDK_ROOT,JAVA_HOME,GITHUB_REPOSITORY,GITHUB_REPOSITORY_ID,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT,GITHUB_JOB,QRE29_JOB_ID,QRE29_API,QRE29_SOURCE,ImageVersion,RUNNER_TEMP,HOME unshare --net -- bash -c 'ip link set lo up && runuser -u "$1" --preserve-environment -- "$2" -B -m devtool.qualification_emulator_hosted produce --performance --output "$RUNNER_TEMP/qre31/evidence"' _ "$USER" "$(command -v python)"
+      - name: Upload exact emulator evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: devtool-qre31-api-${{ matrix.api }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qre31/evidence/
+          if-no-files-found: error
+          retention-days: 14
+  observe:
+    name: QRE31 independent provider observation
+    needs: emulator
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout reviewed source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Install native runtime
+        run: python -m pip install -e .
+      - name: Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: SDK signature verification tools
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          cmdline-tools-version: 15859902
+          packages: 'build-tools;36.0.0'
+      - name: Authenticate exact producer receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          QRE29_SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python -B -m devtool.qualification_emulator_hosted observe --performance --repository "$GITHUB_REPOSITORY" --commit "$QRE29_SOURCE" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --sdk "$ANDROID_HOME" --in-run

@@ -1,0 +1,38 @@
+{
+  "producer": "Android build, unit tests and lint",
+  "consumers": [
+    "adaptive_priority / Adaptive UI / api36-compact",
+    "adaptive_priority / Adaptive UI / api36-landscape",
+    "adaptive / Adaptive UI / api29-compact",
+    "adaptive / Adaptive UI / api29-standard",
+    "adaptive / Adaptive UI / api36-360",
+    "adaptive / Adaptive UI / api36-390",
+    "adaptive / Adaptive UI / api36-393",
+    "visual / Real Activity native visual candidate gate",
+    "visual / Workspace calibration on isolated API36 emulator",
+    "functional / Production Activity selected fixtures"
+  ],
+  "producer_source": {
+    "workflow": ".github/workflows/android.yml",
+    "job": "android",
+    "upload_uses": "actions/upload-artifact@v7.0.2"
+  },
+  "upload_step": "Run actions/upload-artifact@v7.0.2",
+  "upload_number": 12,
+  "name": "hooklab-matrix-apks-{run}-{attempt}",
+  "receipt": {
+    "path": "apk-build.json",
+    "schema": "hooklab.uxr04.shared-apks.v1",
+    "fields": {
+      "repository": ["repository"],
+      "source_sha": ["source_sha"],
+      "source_tree": ["source_tree"],
+      "run_id": ["run_id"],
+      "run_attempt": ["run_attempt"]
+    }
+  },
+  "members": {
+    "app.apk": {"sha256": ["apks", "app", "sha256"], "size": ["apks", "app", "size"], "max_bytes": 67108864},
+    "android-test.apk": {"sha256": ["apks", "test", "sha256"], "size": ["apks", "test", "size"], "max_bytes": 67108864}
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "schema": "devtool.consumer-qualification.v1",
+  "repository": "Mikeyphw/scriptexts",
+  "repository_id": 1307955853,
+  "base_branch": "main",
+  "workflow": {
+    "id": 317669398,
+    "path": ".github/workflows/validate.yml",
+    "name": "Validate"
+  },
+  "inputs": [
+    ".github/workflows/validate.yml"
+  ],
+  "native": {
+    "schema": "devtool.consumer-static-plan.v1",
+    "receipt_schema": "devtool.consumer-observation.v1",
+    "command": []
+  },
+  "gates": {
+    "validate": {
+      "needs": [],
+      "jobs": [
+        "validate"
+      ],
+      "skipped": [],
+      "steps": {
+        "validate": [
+          "Run npm install",
+          "Run npm run build:mrm-reimagined:write",
+          "Run npm run build",
+          "Run npm run check",
+          "Run git diff --exit-code"
+        ]
+      }
+    }
+  },
+  "matrix": null,
+  "deferred": null,
+  "selection": {},
+  "always_jobs": [],
+  "aggregate": "validate",
+  "capabilities": [
+    "static-javascript"
+  ],
+  "artifact_families": [],
+  "always_steps": {},
+  "aggregate_job_id": "validate"
+}
