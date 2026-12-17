@@ -82,6 +82,8 @@ CLASSIFIED_FILES: dict[str, str] = {
 # removed destructive call requires fresh review, without freezing unrelated
 # lines or resurrecting historical source SHA assertions.
 NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
+    # QRE29: removes only its mkdtemp-owned AVD after owned process exit and transport release.
+    'devtool/qualification_emulator.py': ('shutil.rmtree(private)',),
     'devtool/local_source_qualification.py': ('if os.path.exists(name): os.unlink(name)', 'path.unlink(); changed = True'),
     'devtool/partial_rerun_artifacts.py': ('transfer_path.unlink(missing_ok=True)', 'transfer_path.unlink(missing_ok=True)'),
     'devtool/qualification_artifact_tree.py': ('path.unlink(); continue', 'if os.path.lexists(name): os.unlink(name)', 'path.unlink(); q.sync_dir(root)'),
@@ -184,6 +186,7 @@ NEW_REVIEWED_DESTRUCTIVE_CALLS: dict[str, tuple[str, ...]] = {
                                'if os.path.exists(name): os.unlink(name)')}
 
 NEW_REVIEWED_RATIONALES: dict[str, str] = {
+    "devtool/qualification_emulator.py": "Only the exclusive private AVD directory allocated by this attempt is removed after the owned process exits and transport release is checked; stale resources are preserved.",
     'devtool/local_source_qualification.py': 'Create-only publication cleans its exclusive mkstemp staging name; recovery under campaign lease removes only recognized unpublished staging regular files with owner, mode and link-count checks. No published receipt deletion or general cleanup authority.',
     'devtool/partial_rerun_artifacts.py': 'Under the destination output lease, removes only the identity-derived recovery transfer after verified retained or atomically published archive and receipt. No deletion of published artifacts or unrelated downloads.',
     'devtool/qualification_artifact_tree.py': 'Under graph store lease, removes recognized owner-only pending CAS entries and exclusive ingestion staging; explicit reference-aware GC additionally holds graph leases, verifies roster and object identities and rechecks candidates before removal. No generic artifact pruning authority.',
